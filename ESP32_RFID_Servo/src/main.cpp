@@ -53,7 +53,7 @@ const unsigned long PIN_LOCK_MS   = 30000; // Khóa bàn phím 30 giây nếu sa
 const char* WIFI_SSID   = "Thanh_Nhan_2.4G";
 const char* WIFI_PASS   = "13052004";
 const String SERVER_URL = "https://lvtn-mvac.onrender.com/api/the-ra-vao/iot";
-const String DEVICE_KEY = "IOT_SECRET_KEY_CS1";
+const String DEVICE_KEY = "9xK4mP_2vQ8nL-5wR7zT1cB_6jF3hY-0dS9gA4uE2xM8pV6n";
 const int    MA_KHU     = 1;
 
 const byte TARGET_BLOCK = 4;
