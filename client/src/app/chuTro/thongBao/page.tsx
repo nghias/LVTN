@@ -504,7 +504,7 @@ export function ThongBaoList({
                   } ${
                     isUnread
                       ? "bg-[#00FFCC]/10"
-                      : "bg-white hover:bg-slate-50/60"
+                      : "bg-white hover:bg-slate-50"
                   }`}
                 >
                   {/* Hàng 1: Badges + Nút thao tác */}

@@ -88,9 +88,15 @@ export default function ThongKeNguoiThuePage() {
 
         if (typeof window !== 'undefined') {
           token =
-            localStorage.getItem('token') ||
             localStorage.getItem('accessToken') ||
+            localStorage.getItem('token') ||
+            sessionStorage.getItem('accessToken') ||
             sessionStorage.getItem('token');
+
+          if (!token) {
+            const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
+            token = match ? decodeURIComponent(match[1]) : null;
+          }
 
           const rawUser =
             localStorage.getItem('user') ||
@@ -406,7 +412,7 @@ export default function ThongKeNguoiThuePage() {
                     </p>
                   </div>
 
-                  <div className="h-52 flex items-end gap-2 sm:gap-4 pt-6 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
+                  <div className="h-56 flex items-end gap-2 sm:gap-4 pt-4 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
                     {chartChiPhi.map((item) => {
                       const hPct = Math.round(
                         ((Number(item.tongTien) || 0) / maxChiPhi) * 100
@@ -414,24 +420,28 @@ export default function ThongKeNguoiThuePage() {
                       return (
                         <div
                           key={item.thangNam}
-                          className="flex-1 min-w-[46px] flex flex-col items-center justify-end h-full"
+                          className="flex-1 min-w-[52px] flex flex-col items-center justify-end h-full"
                         >
-                          <span className="text-[10px] font-bold text-teal-800 mb-1">
-                            {item.tongTien > 0
-                              ? formatCompactVND(item.tongTien)
-                              : ''}
-                          </span>
-                          <div
-                            style={{
-                              height: `${Math.max(
-                                hPct,
-                                item.tongTien > 0 ? 8 : 2
-                              )}%`,
-                            }}
-                            title={`${item.nhan}: ${formatVND(item.tongTien)}`}
-                            className="w-7 sm:w-9 bg-teal-500 hover:bg-teal-600 rounded-t-md transition-all"
-                          />
-                          <span className="text-xs font-bold text-slate-600 mt-2">
+                          <div className="w-full flex-1 flex flex-col items-center justify-end min-h-0">
+                            <span className="text-[10px] font-bold text-teal-800 mb-1 whitespace-nowrap">
+                              {item.tongTien > 0
+                                ? formatCompactVND(item.tongTien)
+                                : ''}
+                            </span>
+                            <div className="w-7 sm:w-9 flex-1 flex items-end">
+                              <div
+                                style={{
+                                  height: `${Math.max(
+                                    hPct,
+                                    item.tongTien > 0 ? 8 : 2
+                                  )}%`,
+                                }}
+                                title={`${item.nhan}: ${formatVND(item.tongTien)}`}
+                                className="w-full bg-teal-500 hover:bg-teal-600 rounded-t-md transition-all"
+                              />
+                            </div>
+                          </div>
+                          <span className="text-xs font-bold text-slate-600 mt-2 whitespace-nowrap">
                             {item.nhan}
                           </span>
                         </div>
@@ -463,7 +473,7 @@ export default function ThongKeNguoiThuePage() {
                     </div>
                   </div>
 
-                  <div className="h-52 flex items-end gap-2 sm:gap-4 pt-6 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
+                  <div className="h-56 flex items-end gap-2 sm:gap-4 pt-4 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
                     {chartDienNuoc.map((item) => {
                       const hDien = Math.round(
                         ((Number(item.soDien) || 0) / maxDien) * 100
@@ -474,39 +484,46 @@ export default function ThongKeNguoiThuePage() {
                       return (
                         <div
                           key={item.thangNam}
-                          className="flex-1 min-w-[48px] flex flex-col items-center justify-end h-full"
+                          className="flex-1 min-w-[54px] flex flex-col items-center justify-end h-full"
                         >
-                          <div className="w-full flex items-end justify-center gap-1 h-full">
+                          <div className="w-full flex-1 flex items-end justify-center gap-1.5 min-h-0">
                             <div className="flex flex-col items-center justify-end h-full w-4 sm:w-5">
-                              <span className="text-[10px] font-bold text-amber-700 mb-1">
+                              <span className="text-[10px] font-bold text-amber-700 mb-1 whitespace-nowrap">
                                 {item.soDien > 0 ? item.soDien : ''}
                               </span>
-                              <div
-                                style={{
-                                  height: `${Math.max(
-                                    hDien,
-                                    item.soDien > 0 ? 6 : 2
-                                  )}%`,
-                                }}
-                                className="w-full bg-amber-500 rounded-t-md"
-                              />
+                              <div className="w-full flex-1 flex items-end">
+                                <div
+                                  style={{
+                                    height: `${Math.max(
+                                      hDien,
+                                      item.soDien > 0 ? 6 : 2
+                                    )}%`,
+                                  }}
+                                  title={`Điện ${item.nhan}: ${item.soDien} kWh`}
+                                  className="w-full bg-amber-500 hover:bg-amber-600 rounded-t-md transition-all"
+                                />
+                              </div>
                             </div>
+
                             <div className="flex flex-col items-center justify-end h-full w-4 sm:w-5">
-                              <span className="text-[10px] font-bold text-teal-700 mb-1">
+                              <span className="text-[10px] font-bold text-teal-700 mb-1 whitespace-nowrap">
                                 {item.soNuoc > 0 ? item.soNuoc : ''}
                               </span>
-                              <div
-                                style={{
-                                  height: `${Math.max(
-                                    hNuoc,
-                                    item.soNuoc > 0 ? 6 : 2
-                                  )}%`,
-                                }}
-                                className="w-full bg-teal-500 rounded-t-md"
-                              />
+                              <div className="w-full flex-1 flex items-end">
+                                <div
+                                  style={{
+                                    height: `${Math.max(
+                                      hNuoc,
+                                      item.soNuoc > 0 ? 6 : 2
+                                    )}%`,
+                                  }}
+                                  title={`Nước ${item.nhan}: ${item.soNuoc} m³`}
+                                  className="w-full bg-teal-500 hover:bg-teal-600 rounded-t-md transition-all"
+                                />
+                              </div>
                             </div>
                           </div>
-                          <span className="text-xs font-bold text-slate-600 mt-2">
+                          <span className="text-xs font-bold text-slate-600 mt-2 whitespace-nowrap">
                             {item.nhan}
                           </span>
                         </div>

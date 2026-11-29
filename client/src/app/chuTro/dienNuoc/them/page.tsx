@@ -509,7 +509,7 @@ export default function ThemChiSoDienNuocPage() {
                                 ? 'bg-slate-50/90 opacity-75'
                                 : isRowFilled
                                 ? 'bg-teal-50/40'
-                                : 'hover:bg-slate-50/60'
+                                : 'hover:bg-slate-50'
                             }`}
                           >
                             {/* Tên phòng & Trạng thái */}

@@ -362,7 +362,7 @@ export default function SuaHoaDonPage() {
           </div>
 
           {/* Khu vực Thêm / Bỏ Phí phát sinh */}
-          <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-4">
+          <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">

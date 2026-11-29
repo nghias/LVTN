@@ -279,7 +279,7 @@ function TaoHoaDonThangContent() {
             </div>
 
             {/* Chọn Kỳ tháng, Ngày lập & Cơ sở */}
-            <div className="p-5 rounded-3xl border border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-5 rounded-3xl border border-slate-200 bg-slate-50 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Kỳ tính hóa đơn (Tháng/Năm) <span className="text-red-500">*</span>

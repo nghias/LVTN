@@ -157,7 +157,7 @@ export default function QuanLyKhachThuePage() {
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
-        <div className="min-h-screen bg-slate-50/60 flex flex-col">
+        <div className="min-h-screen bg-slate-50 flex flex-col">
           <QuanLyHeader user={user} />
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -229,7 +229,7 @@ export default function QuanLyKhachThuePage() {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Tìm theo Họ tên, SĐT, CCCD, Nghề nghiệp, Tên tài khoản hoặc Phòng..."
-                className="flex-1 px-4 py-2.5 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                className="flex-1 px-4 py-2.5 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
               />
               <div className="text-xs text-slate-600 font-medium px-2 whitespace-nowrap">
                 Tổng số:{' '}

@@ -1,34 +1,42 @@
+// client/src/services/auth.service.ts
 import { ApiResponse, LoginPayload, UserProfile } from '@/types/auth.type';
 
-const RAW_ENV_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const API_URL = RAW_ENV_URL.endsWith('/auth')
-  ? RAW_ENV_URL
-  : `${RAW_ENV_URL.replace(/\/+$/, '')}/auth`;
+const getAuthApiUrl = () => {
+  const raw = (
+    process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
+  ).replace(/\/+$/, '');
+  if (raw.endsWith('/auth')) return raw;
+  const apiBase = raw.endsWith('/api') ? raw : `${raw}/api`;
+  return `${apiBase}/auth`;
+};
 
-// 1. Lưu Token vào Cookie của tên miền Frontend (Vercel) để middleware.ts đọc được
+const API_URL = getAuthApiUrl();
+
+// 1. Lưu Token vào Cookie của tên miền Frontend (Vercel) & localStorage
 function setClientAuthToken(token?: string) {
   if (!token || typeof window === 'undefined') return;
 
-  // Lưu vào localStorage để các service khác (như khachThue.service) dùng chung
   localStorage.setItem('accessToken', token);
   localStorage.setItem('token', token);
 
-  // Gắn vào document.cookie của tên miền hiện tại (thexomtro.vercel.app)
   const isHttps = window.location.protocol === 'https:';
   const maxAge = 7 * 24 * 60 * 60; // 7 ngày
-  document.cookie = `accessToken=${token}; path=/; max-age=${maxAge}; SameSite=Lax${
-    isHttps ? '; Secure' : ''
-  }`;
+  document.cookie = `accessToken=${encodeURIComponent(
+    token
+  )}; path=/; max-age=${maxAge}; SameSite=Lax${isHttps ? '; Secure' : ''}`;
 }
 
-// 2. Xóa Token khỏi Cookie và localStorage khi đăng xuất
+// 2. Xóa Token khỏi Cookie và storage khi đăng xuất
 function clearClientAuthToken() {
   if (typeof window === 'undefined') return;
 
   localStorage.removeItem('accessToken');
   localStorage.removeItem('token');
+  localStorage.removeItem('user');
+  localStorage.removeItem('userProfile');
+  sessionStorage.removeItem('accessToken');
   sessionStorage.removeItem('token');
+  sessionStorage.removeItem('user');
 
   document.cookie =
     'accessToken=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT';
@@ -36,13 +44,14 @@ function clearClientAuthToken() {
     'refreshToken=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT';
 }
 
-// 3. Lấy Token từ Cookie hoặc localStorage để đính kèm vào Header Authorization
+// 3. Lấy Token từ storage hoặc Cookie để đính kèm vào Header Authorization
 function getClientAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
 
   const storageToken =
     localStorage.getItem('accessToken') ||
     localStorage.getItem('token') ||
+    sessionStorage.getItem('accessToken') ||
     sessionStorage.getItem('token');
 
   if (storageToken) return storageToken;
@@ -99,15 +108,26 @@ export const AuthService = {
     });
 
     const result = await parseJsonResponse<
-      ApiResponse<{ user: UserProfile; accessToken?: string }>
+      ApiResponse<{ user: UserProfile; accessToken?: string; token?: string }>
     >(res, 'Đăng nhập thất bại!');
 
-    // Lưu ngay accessToken vào Cookie của Vercel để vượt qua middleware.ts
+    // Lưu ngay token (hỗ trợ cả accessToken lẫn token) vào Cookie & localStorage
+    const rawResult = result as unknown as {
+      accessToken?: string;
+      token?: string;
+    };
     const token =
       result?.data?.accessToken ||
-      (result as unknown as { accessToken?: string })?.accessToken;
+      result?.data?.token ||
+      rawResult?.accessToken ||
+      rawResult?.token;
+
     if (token) {
       setClientAuthToken(token);
+    }
+
+    if (typeof window !== 'undefined' && result?.data?.user) {
+      localStorage.setItem('user', JSON.stringify(result.data.user));
     }
 
     return result;
@@ -127,7 +147,6 @@ export const AuthService = {
         'Đăng xuất thất bại!'
       );
     } finally {
-      // Luôn xóa sạch Cookie & localStorage ở Frontend dù mạng hay server có lỗi
       clearClientAuthToken();
     }
   },

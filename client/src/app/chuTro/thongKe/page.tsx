@@ -53,12 +53,19 @@ export default function ThongKeChuTroPage() {
     }) => {
       try {
         setLoading(true);
-        const token =
-          typeof window !== 'undefined'
-            ? localStorage.getItem('token') ||
-              localStorage.getItem('accessToken') ||
-              sessionStorage.getItem('token')
-            : null;
+        let token: string | null = null;
+        if (typeof window !== 'undefined') {
+          token =
+            localStorage.getItem('accessToken') ||
+            localStorage.getItem('token') ||
+            sessionStorage.getItem('accessToken') ||
+            sessionStorage.getItem('token');
+
+          if (!token) {
+            const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
+            token = match ? decodeURIComponent(match[1]) : null;
+          }
+        }
 
         const headers: Record<string, string> = {
           'Content-Type': 'application/json',
@@ -185,7 +192,7 @@ export default function ThongKeChuTroPage() {
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
-        <div className="min-h-screen bg-slate-50/60 flex flex-col">
+        <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
           <QuanLyHeader user={user} />
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -224,7 +231,7 @@ export default function ThongKeChuTroPage() {
               </div>
             </div>
 
-            {/* Các nút lọc theo cơ sở (Giống trang Quản lý Khách thuê) */}
+            {/* Các nút lọc theo cơ sở */}
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -268,7 +275,7 @@ export default function ThongKeChuTroPage() {
                     type="month"
                     value={tuThang}
                     onChange={(e) => setTuThang(e.target.value)}
-                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
                   />
                 </div>
 
@@ -280,7 +287,7 @@ export default function ThongKeChuTroPage() {
                     type="month"
                     value={denThang}
                     onChange={(e) => setDenThang(e.target.value)}
-                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
                   />
                 </div>
               </div>
@@ -301,7 +308,7 @@ export default function ThongKeChuTroPage() {
               </div>
             </form>
 
-            {/* 5 Thẻ thống kê cốt lõi (Bắt buộc) */}
+            {/* 5 Thẻ thống kê cốt lõi */}
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
               {/* 1. Doanh thu */}
               <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-2xs">
@@ -402,7 +409,7 @@ export default function ThongKeChuTroPage() {
               </div>
             </div>
 
-            {/* Khung Tiến độ vận hành tháng hiện tại (Nền sáng đồng bộ hệ thống) */}
+            {/* Khung Tiến độ vận hành tháng hiện tại */}
             <div className="bg-white rounded-2xl border border-teal-200 p-4 sm:p-5 shadow-2xs space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
@@ -421,7 +428,7 @@ export default function ThongKeChuTroPage() {
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <Link
                   href="/chuTro/dienNuoc"
-                  className="p-3.5 rounded-xl bg-slate-50/80 hover:bg-teal-50/60 border border-slate-200 transition no-underline"
+                  className="p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 transition no-underline"
                 >
                   <div className="text-xs text-slate-500">Chốt chỉ số Điện Nước</div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 mt-1">
@@ -432,7 +439,7 @@ export default function ThongKeChuTroPage() {
 
                 <Link
                   href="/chuTro/hoaDon"
-                  className="p-3.5 rounded-xl bg-slate-50/80 hover:bg-teal-50/60 border border-slate-200 transition no-underline"
+                  className="p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 transition no-underline"
                 >
                   <div className="text-xs text-slate-500">Lập hóa đơn kỳ này</div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 mt-1">
@@ -443,7 +450,7 @@ export default function ThongKeChuTroPage() {
 
                 <Link
                   href="/chuTro/hopDong"
-                  className="p-3.5 rounded-xl bg-amber-50/60 hover:bg-amber-50 border border-amber-200 transition no-underline"
+                  className="p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100/70 border border-amber-200 transition no-underline"
                 >
                   <div className="text-xs text-amber-800">HĐ sắp hết hạn (30 ngày)</div>
                   <div className="text-sm sm:text-base font-bold text-amber-700 mt-1">
@@ -453,7 +460,7 @@ export default function ThongKeChuTroPage() {
 
                 <Link
                   href="/chuTro/thanhToan"
-                  className="p-3.5 rounded-xl bg-teal-50/60 hover:bg-teal-50 border border-teal-200 transition no-underline"
+                  className="p-3.5 rounded-xl bg-teal-50 hover:bg-teal-100/70 border border-teal-200 transition no-underline"
                 >
                   <div className="text-xs text-teal-800">Giao dịch chờ xác nhận</div>
                   <div className="text-sm sm:text-base font-bold text-teal-800 mt-1">
@@ -463,7 +470,7 @@ export default function ThongKeChuTroPage() {
               </div>
             </div>
 
-            {/* Thanh chọn nhóm biểu đồ (Tối ưu vuốt ngang trên điện thoại) */}
+            {/* Thanh chọn nhóm biểu đồ */}
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               {[
                 { id: 'TONG_QUAN', label: 'Tất cả thống kê' },
@@ -518,7 +525,7 @@ export default function ThongKeChuTroPage() {
                         </div>
                       </div>
 
-                      <div className="h-56 sm:h-64 flex items-end gap-2 sm:gap-4 pt-6 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
+                      <div className="h-56 sm:h-64 flex items-end gap-2 sm:gap-4 pt-4 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
                         {chartDoanhThuList.map((item) => {
                           const hThu = Math.round(
                             ((Number(item.thucThu) || 0) / maxMoneyChart) * 100
@@ -529,46 +536,50 @@ export default function ThongKeChuTroPage() {
                           return (
                             <div
                               key={item.thangNam}
-                              className="flex-1 min-w-[50px] flex flex-col items-center h-full justify-end"
+                              className="flex-1 min-w-[60px] flex flex-col items-center h-full justify-end"
                             >
-                              <div className="w-full flex items-end justify-center gap-1 sm:gap-1.5 h-full">
+                              <div className="w-full flex-1 flex items-end justify-center gap-1.5 sm:gap-2 min-h-0">
                                 <div className="flex flex-col items-center justify-end h-full w-4 sm:w-6">
-                                  <span className="text-[10px] font-bold text-emerald-700 mb-1">
+                                  <span className="text-[10px] font-bold text-emerald-700 mb-1 whitespace-nowrap">
                                     {item.thucThu > 0
                                       ? formatCompactVND(item.thucThu)
                                       : ''}
                                   </span>
-                                  <div
-                                    style={{
-                                      height: `${Math.max(
-                                        hThu,
-                                        item.thucThu > 0 ? 6 : 2
-                                      )}%`,
-                                    }}
-                                    title={`Thực thu ${item.nhan}: ${formatVND(item.thucThu)}`}
-                                    className="w-full bg-emerald-500 hover:bg-emerald-600 rounded-t-md transition-all"
-                                  />
+                                  <div className="w-full flex-1 flex items-end">
+                                    <div
+                                      style={{
+                                        height: `${Math.max(
+                                          hThu,
+                                          item.thucThu > 0 ? 6 : 2
+                                        )}%`,
+                                      }}
+                                      title={`Thực thu ${item.nhan}: ${formatVND(item.thucThu)}`}
+                                      className="w-full bg-emerald-500 hover:bg-emerald-600 rounded-t-md transition-all"
+                                    />
+                                  </div>
                                 </div>
 
                                 <div className="flex flex-col items-center justify-end h-full w-4 sm:w-6">
-                                  <span className="text-[10px] font-bold text-red-600 mb-1">
+                                  <span className="text-[10px] font-bold text-red-600 mb-1 whitespace-nowrap">
                                     {item.congNo > 0
                                       ? formatCompactVND(item.congNo)
                                       : ''}
                                   </span>
-                                  <div
-                                    style={{
-                                      height: `${Math.max(
-                                        hNo,
-                                        item.congNo > 0 ? 6 : 2
-                                      )}%`,
-                                    }}
-                                    title={`Công nợ ${item.nhan}: ${formatVND(item.congNo)}`}
-                                    className="w-full bg-red-500 hover:bg-red-600 rounded-t-md transition-all"
-                                  />
+                                  <div className="w-full flex-1 flex items-end">
+                                    <div
+                                      style={{
+                                        height: `${Math.max(
+                                          hNo,
+                                          item.congNo > 0 ? 6 : 2
+                                        )}%`,
+                                      }}
+                                      title={`Công nợ ${item.nhan}: ${formatVND(item.congNo)}`}
+                                      className="w-full bg-red-500 hover:bg-red-600 rounded-t-md transition-all"
+                                    />
+                                  </div>
                                 </div>
                               </div>
-                              <span className="text-xs font-bold text-slate-600 mt-2">
+                              <span className="text-xs font-bold text-slate-600 mt-2 whitespace-nowrap">
                                 {item.nhan}
                               </span>
                             </div>
@@ -649,7 +660,7 @@ export default function ThongKeChuTroPage() {
                   </div>
                 )}
 
-                {/* BẢNG DANH SÁCH CÔNG NỢ (ĐỒNG BỘ BẢNG KHÁCH THUÊ) */}
+                {/* BẢNG DANH SÁCH CÔNG NỢ */}
                 {(activeTab === 'TONG_QUAN' || activeTab === 'DOANH_THU_NO') && (
                   <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
                     <div className="p-4 sm:p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1011,7 +1022,7 @@ export default function ThongKeChuTroPage() {
                         </div>
                       </div>
 
-                      <div className="h-56 sm:h-64 flex items-end gap-2 sm:gap-4 pt-6 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
+                      <div className="h-56 sm:h-64 flex items-end gap-2 sm:gap-4 pt-4 pb-2 px-1 border-b border-slate-200 overflow-x-auto">
                         {chartDienNuocList.map((item) => {
                           const hDien = Math.round(
                             ((Number(item.soDien) || 0) / maxDienChart) * 100
@@ -1022,42 +1033,46 @@ export default function ThongKeChuTroPage() {
                           return (
                             <div
                               key={item.thangNam}
-                              className="flex-1 min-w-[50px] flex flex-col items-center h-full justify-end"
+                              className="flex-1 min-w-[60px] flex flex-col items-center h-full justify-end"
                             >
-                              <div className="w-full flex items-end justify-center gap-1 sm:gap-1.5 h-full">
+                              <div className="w-full flex-1 flex items-end justify-center gap-1.5 sm:gap-2 min-h-0">
                                 <div className="flex flex-col items-center justify-end h-full w-4 sm:w-6">
-                                  <span className="text-[10px] font-bold text-amber-700 mb-1">
+                                  <span className="text-[10px] font-bold text-amber-700 mb-1 whitespace-nowrap">
                                     {item.soDien > 0 ? item.soDien : ''}
                                   </span>
-                                  <div
-                                    style={{
-                                      height: `${Math.max(
-                                        hDien,
-                                        item.soDien > 0 ? 6 : 2
-                                      )}%`,
-                                    }}
-                                    title={`Điện ${item.nhan}: ${item.soDien} kWh`}
-                                    className="w-full bg-amber-500 hover:bg-amber-600 rounded-t-md transition-all"
-                                  />
+                                  <div className="w-full flex-1 flex items-end">
+                                    <div
+                                      style={{
+                                        height: `${Math.max(
+                                          hDien,
+                                          item.soDien > 0 ? 6 : 2
+                                        )}%`,
+                                      }}
+                                      title={`Điện ${item.nhan}: ${item.soDien} kWh`}
+                                      className="w-full bg-amber-500 hover:bg-amber-600 rounded-t-md transition-all"
+                                    />
+                                  </div>
                                 </div>
 
                                 <div className="flex flex-col items-center justify-end h-full w-4 sm:w-6">
-                                  <span className="text-[10px] font-bold text-teal-700 mb-1">
+                                  <span className="text-[10px] font-bold text-teal-700 mb-1 whitespace-nowrap">
                                     {item.soNuoc > 0 ? item.soNuoc : ''}
                                   </span>
-                                  <div
-                                    style={{
-                                      height: `${Math.max(
-                                        hNuoc,
-                                        item.soNuoc > 0 ? 6 : 2
-                                      )}%`,
-                                    }}
-                                    title={`Nước ${item.nhan}: ${item.soNuoc} m³`}
-                                    className="w-full bg-teal-500 hover:bg-teal-600 rounded-t-md transition-all"
-                                  />
+                                  <div className="w-full flex-1 flex items-end">
+                                    <div
+                                      style={{
+                                        height: `${Math.max(
+                                          hNuoc,
+                                          item.soNuoc > 0 ? 6 : 2
+                                        )}%`,
+                                      }}
+                                      title={`Nước ${item.nhan}: ${item.soNuoc} m³`}
+                                      className="w-full bg-teal-500 hover:bg-teal-600 rounded-t-md transition-all"
+                                    />
+                                  </div>
                                 </div>
                               </div>
-                              <span className="text-xs font-bold text-slate-600 mt-2">
+                              <span className="text-xs font-bold text-slate-600 mt-2 whitespace-nowrap">
                                 {item.nhan}
                               </span>
                             </div>

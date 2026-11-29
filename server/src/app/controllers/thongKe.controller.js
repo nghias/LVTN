@@ -175,9 +175,13 @@ const ThongKeController = {
 
       // A. THỐNG KÊ TÌNH TRẠNG PHÒNG
       const tongSoPhong = allowedRooms.length;
-      const phongDangThue = allowedRooms.filter(
+      const rentedRooms = allowedRooms.filter(
         (r) => r.TrangThai === 'DangThue'
-      ).length;
+      );
+      const rentedRoomIds = new Set(
+        rentedRooms.map((r) => Number(r.MaPhong))
+      );
+      const phongDangThue = rentedRooms.length;
       const phongTrong = allowedRooms.filter(
         (r) => r.TrangThai === 'Trong'
       ).length;
@@ -363,17 +367,16 @@ const ThongKeController = {
       let gioiTinhNu = 0;
       for (const id of uniqueActiveTenantIds) {
         const prof = profileMap.get(id);
-        if (prof && String(prof.GioiTinh || '').toLowerCase().includes('nữ')) {
+        const gt = String(prof?.GioiTinh || '').toLowerCase();
+        if (gt.includes('nữ') || gt === 'nu') {
           gioiTinhNu += 1;
         } else {
           gioiTinhNam += 1;
         }
       }
 
-      const todayStr = new Date().toISOString().slice(0, 10);
-      const next30Days = new Date(Date.now() + 30 * 86400000)
-        .toISOString()
-        .slice(0, 10);
+      const todayStr = toYMD(new Date());
+      const next30Days = toYMD(new Date(Date.now() + 30 * 86400000));
 
       const hopDongSapHetHan = activeContracts
         .filter(
@@ -503,16 +506,24 @@ const ThongKeController = {
         .sort((a, b) => b.TongTienDienNuoc - a.TongTienDienNuoc)
         .slice(0, 5);
 
-      // E. TIẾN ĐỘ VẬN HÀNH KỲ HIỆN TẠI
+      // E. TIẾN ĐỘ VẬN HÀNH KỲ HIỆN TẠI (Chỉ đếm trên tập các phòng đang thuê)
       const soPhongDaGhiDienNuocKyNay = new Set(
         dsChiSo
-          .filter((cs) => cs.NgayGhiStr.startsWith(thangHienTai))
+          .filter(
+            (cs) =>
+              rentedRoomIds.has(Number(cs.MaPhong)) &&
+              cs.NgayGhiStr.startsWith(thangHienTai)
+          )
           .map((cs) => Number(cs.MaPhong))
       ).size;
 
       const soPhongDaLapHoaDonKyNay = new Set(
         dsHoaDon
-          .filter((hd) => hd.NgayTinhStr.startsWith(thangHienTai))
+          .filter(
+            (hd) =>
+              rentedRoomIds.has(Number(hd.MaPhong)) &&
+              hd.NgayTinhStr.startsWith(thangHienTai)
+          )
           .map((hd) => Number(hd.MaPhong))
       ).size;
 
@@ -865,7 +876,7 @@ const ThongKeController = {
 
       let soNgayHopDongConLai = null;
       if (hopDongHienTai && hopDongHienTai.NgayKT) {
-        const todayStr = new Date().toISOString().slice(0, 10);
+        const todayStr = toYMD(new Date());
         soNgayHopDongConLai = Math.ceil(
           (new Date(hopDongHienTai.NgayKT).getTime() -
             new Date(todayStr).getTime()) /

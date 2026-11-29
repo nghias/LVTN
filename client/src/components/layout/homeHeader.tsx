@@ -15,20 +15,21 @@ const getApiBaseUrl = () => {
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
 };
 
-const getAuthHeaders = (): Record<string, string> => {
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-  };
-  if (typeof window !== "undefined") {
-    const token =
-      localStorage.getItem("token") ||
-      localStorage.getItem("accessToken") ||
-      sessionStorage.getItem("token");
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
+const getClientAuthToken = (): string | null => {
+  if (typeof window === "undefined") return null;
+
+  const storageToken =
+    localStorage.getItem("accessToken") ||
+    localStorage.getItem("token") ||
+    sessionStorage.getItem("accessToken") ||
+    sessionStorage.getItem("token");
+
+  if (storageToken && storageToken !== "undefined" && storageToken !== "null") {
+    return storageToken;
   }
-  return headers;
+
+  const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
+  return match ? decodeURIComponent(match[1]) : null;
 };
 
 interface HomeHeaderProps {
@@ -59,13 +60,25 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
       return;
     }
 
+    const token = getClientAuthToken();
+
+    // Chưa có token -> khách chưa đăng nhập, bỏ qua gọi /auth/profile để tránh lỗi 401
+    if (!token) {
+      setUser(null);
+      setAuthChecked(true);
+      return;
+    }
+
     let isMounted = true;
 
     const checkAuthSession = async () => {
       try {
         const res = await fetch(`${getApiBaseUrl()}/auth/profile`, {
           method: "GET",
-          headers: getAuthHeaders(),
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
           credentials: "include",
           cache: "no-store",
         });
@@ -76,9 +89,14 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
         }
 
         const result = await res.json();
-        const profile = result?.data?.user || result?.data || result?.user || null;
+        const profile =
+          result?.data?.user || result?.data || result?.user || null;
 
-        if (isMounted && profile && (profile.TenTK || profile.MaND || profile.Quyen)) {
+        if (
+          isMounted &&
+          profile &&
+          (profile.TenTK || profile.MaND || profile.Quyen)
+        ) {
           setUser(profile as UserProfile);
         } else if (isMounted) {
           setUser(null);
@@ -111,7 +129,9 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
         : "Khách Thuê Phòng";
 
   const dashboardHref = isManager ? "/chuTro/thongKe" : "/nguoiThue/thongKe";
-  const dashboardLabel = isManager ? "Vào trang Quản lý" : "Vào trang Người thuê";
+  const dashboardLabel = isManager
+    ? "Vào trang Quản lý"
+    : "Vào trang Người thuê";
   const dashboardShortLabel = isManager ? "Quản lý" : "Người thuê";
 
   const handleMobileLogout = () => {
@@ -286,6 +306,9 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
                   Hệ thống nhà trọ thông minh & thẻ từ RFID
                 </p>
               </div>
+              <span className="px-2.5 py-1 text-[10px] font-bold rounded-full bg-[#00FFCC] text-slate-900 shrink-0">
+                Khách xem phòng
+              </span>
             </div>
           )}
 

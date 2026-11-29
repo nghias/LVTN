@@ -1579,7 +1579,7 @@ export default function ThemChiSoDienNuocPage() {
                                 ? 'bg-slate-50/90 opacity-75'
                                 : isRowFilled
                                 ? 'bg-teal-50/40'
-                                : 'hover:bg-slate-50/60'
+                                : 'hover:bg-slate-50'
                             }`}
                           >
                             {/* Tên phòng & Trạng thái */}
@@ -3078,7 +3078,7 @@ export default function SuaHoaDonPage() {
           </div>
 
           {/* Khu vực Thêm / Bỏ Phí phát sinh */}
-          <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50/60 space-y-4">
+          <div className="p-5 rounded-2xl border border-slate-200 bg-slate-50 space-y-4">
             <div className="flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-slate-900">
@@ -3426,7 +3426,7 @@ function TaoHoaDonThangContent() {
             </div>
 
             {/* Chọn Kỳ tháng, Ngày lập & Cơ sở */}
-            <div className="p-5 rounded-3xl border border-slate-200 bg-slate-50/60 grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="p-5 rounded-3xl border border-slate-200 bg-slate-50 grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Kỳ tính hóa đơn (Tháng/Năm) <span className="text-red-500">*</span>
@@ -5368,7 +5368,7 @@ export default function QuanLyHopDongPage() {
                     value={tuKhoa}
                     onChange={(e) => setTuKhoa(e.target.value)}
                     onKeyDown={(e) => e.key === "Enter" && taiDanhSachHopDong()}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 py-2.5 pr-8 pl-3.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 py-2.5 pr-8 pl-3.5 text-xs text-slate-800 placeholder:text-slate-400 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
                   />
 
                   {tuKhoa && (
@@ -5390,7 +5390,7 @@ export default function QuanLyHopDongPage() {
                   <select
                     value={maPhongLoc}
                     onChange={(e) => xuLyChonPhong(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
                   >
                     <option value="">-- Tất cả phòng --</option>
                     {danhSachPhongTheoKhu.map((phong) => (
@@ -5406,7 +5406,7 @@ export default function QuanLyHopDongPage() {
                   <select
                     value={trangThaiLoc}
                     onChange={(e) => xuLyChonTrangThai(e.target.value)}
-                    className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
+                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
                   >
                     <option value="">-- Trạng thái --</option>
                     <option value="ConHieuLuc">Còn hiệu lực</option>
@@ -6039,7 +6039,7 @@ export default function QuanLyKhachThuePage() {
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
-        <div className="min-h-screen bg-slate-50/60 flex flex-col">
+        <div className="min-h-screen bg-slate-50 flex flex-col">
           <QuanLyHeader user={user} />
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -6111,7 +6111,7 @@ export default function QuanLyKhachThuePage() {
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Tìm theo Họ tên, SĐT, CCCD, Nghề nghiệp, Tên tài khoản hoặc Phòng..."
-                className="flex-1 px-4 py-2.5 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                className="flex-1 px-4 py-2.5 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
               />
               <div className="text-xs text-slate-600 font-medium px-2 whitespace-nowrap">
                 Tổng số:{' '}
@@ -11839,7 +11839,7 @@ export function ThongBaoList({
                   className={`p-5 sm:p-6 transition ${
                     isUnread
                       ? "bg-[#00FFCC]/10"
-                      : "bg-white hover:bg-slate-50/60"
+                      : "bg-white hover:bg-slate-50"
                   }`}
                 >
                   {/* Hàng 1: Badges + Nút thao tác */}
@@ -12253,7 +12253,7 @@ export default function ThongKeChuTroPage() {
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
-        <div className="min-h-screen bg-slate-50/60 flex flex-col">
+        <div className="min-h-screen bg-slate-50 flex flex-col">
           <QuanLyHeader user={user} />
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -12336,7 +12336,7 @@ export default function ThongKeChuTroPage() {
                     type="month"
                     value={tuThang}
                     onChange={(e) => setTuThang(e.target.value)}
-                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
                   />
                 </div>
 
@@ -12348,7 +12348,7 @@ export default function ThongKeChuTroPage() {
                     type="month"
                     value={denThang}
                     onChange={(e) => setDenThang(e.target.value)}
-                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50/60 focus:bg-white focus:outline-none focus:border-teal-500 transition"
+                    className="flex-1 px-3.5 py-2 rounded-full border border-slate-200 text-xs text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-500 transition"
                   />
                 </div>
               </div>
