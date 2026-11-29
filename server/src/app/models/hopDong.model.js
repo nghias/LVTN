@@ -1,6 +1,78 @@
-// C:\Users\nhat nguyen\Desktop\LVTN\server\src\app\models\hopDong.model.js
+// server/src/app/models/hopDong.model.js
 const db = require('../../database/db');
 const ChiTietHopDongModel = require('./chiTietHopDong.model');
+
+// Helper chuẩn hóa danh sách dịch vụ nhận từ Frontend (hỗ trợ cả number[] lẫn { MaDV, MaPDV, SoLuong }[])
+const chuanHoaMapDichVu = (rawList = [], fallbackSoLuongMap = null) => {
+  const mapDichVu = new Map();
+  if (!Array.isArray(rawList)) return mapDichVu;
+
+  for (const item of rawList) {
+    const isObject = typeof item === 'object' && item !== null;
+    const rawMaDV = isObject ? item.MaDV ?? item.MaPDV : item;
+    const maDV = Number(rawMaDV);
+    if (Number.isNaN(maDV) || maDV <= 0) continue;
+
+    let soLuong = 1;
+    if (isObject && item.SoLuong !== undefined && item.SoLuong !== null) {
+      soLuong = Math.max(1, Math.floor(Number(item.SoLuong)) || 1);
+    } else if (fallbackSoLuongMap instanceof Map && fallbackSoLuongMap.has(maDV)) {
+      soLuong = Math.max(1, Number(fallbackSoLuongMap.get(maDV)) || 1);
+    }
+
+    mapDichVu.set(maDV, soLuong);
+  }
+
+  return mapDichVu;
+};
+
+// Helper đồng bộ lại trạng thái phòng an toàn (không ghi đè BaoTri hoặc phòng đang có đơn DaDatCoc)
+const dongBoTrangThaiPhong = async (conn, maPhong) => {
+  const [phongRows] = await conn.execute(
+    `SELECT TrangThai FROM phong WHERE MaPhong = ? LIMIT 1`,
+    [Number(maPhong)]
+  );
+  if (!phongRows.length) return;
+
+  const trangThaiHienTai = phongRows[0].TrangThai;
+  if (trangThaiHienTai === 'BaoTri') return;
+
+  const [activeHD] = await conn.execute(
+    `SELECT COUNT(*) AS cnt
+     FROM hopdongthue
+     WHERE MaPhong = ? AND TrangThai = 'ConHieuLuc'`,
+    [Number(maPhong)]
+  );
+
+  if (Number(activeHD[0]?.cnt || 0) > 0) {
+    await conn.execute(
+      `UPDATE phong SET TrangThai = 'DangThue' WHERE MaPhong = ?`,
+      [Number(maPhong)]
+    );
+    return;
+  }
+
+  // Nếu không còn hợp đồng hiệu lực, kiểm tra xem phòng có đang giữ cọc đặt phòng không
+  let trangThaiMoi = 'Trong';
+  try {
+    const [activeDatCoc] = await conn.execute(
+      `SELECT COUNT(*) AS cnt
+       FROM datphong
+       WHERE MaPhong = ? AND TrangThai = 'DaDatCoc'`,
+      [Number(maPhong)]
+    );
+    if (Number(activeDatCoc[0]?.cnt || 0) > 0) {
+      trangThaiMoi = 'DaDatCoc';
+    }
+  } catch {
+    trangThaiMoi = 'Trong';
+  }
+
+  await conn.execute(`UPDATE phong SET TrangThai = ? WHERE MaPhong = ?`, [
+    trangThaiMoi,
+    Number(maPhong),
+  ]);
+};
 
 const HopDongModel = {
   getAll: async () => {
@@ -15,6 +87,7 @@ const HopDongModel = {
     );
     return rows;
   },
+
   // 0. Các hàm phục vụ xác thực và phân quyền ChuTro / QuanLy
   getNguoiDungById: async (maND) => {
     const [rows] = await db.execute(
@@ -85,7 +158,10 @@ const HopDongModel = {
   }) => {
     let sql = `
       SELECT 
-        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu, hdt.NgayBD, hdt.NgayKT, hdt.NgayKy, 
+        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu,
+        DATE_FORMAT(hdt.NgayBD, '%Y-%m-%d') AS NgayBD,
+        DATE_FORMAT(hdt.NgayKT, '%Y-%m-%d') AS NgayKT,
+        DATE_FORMAT(hdt.NgayKy, '%Y-%m-%d') AS NgayKy,
         hdt.TienCoc, hdt.TrangThai,
         p.TenPhong, p.DienTich, p.Gia AS GiaPhong, p.TrangThai AS TrangThaiPhong,
         kt.MaKhu, kt.TenKhu, kt.DiaChi AS DiaChiKhu,
@@ -111,7 +187,6 @@ const HopDongModel = {
     `;
     const params = [];
 
-    // Nếu không phải Chủ trọ thì chỉ lấy hợp đồng thuộc khu trọ do người đó quản lý
     if (quyen !== 'ChuTro') {
       sql += ` AND kt.MaND = ?`;
       params.push(maND);
@@ -159,11 +234,15 @@ const HopDongModel = {
     return rows;
   },
 
-  // 2. Lấy chi tiết đầy đủ của 1 hợp đồng để hiển thị PDF và xuất bản cứng
+  // 2. Lấy chi tiết đầy đủ của 1 hợp đồng để hiển thị PDF, trang Sửa và xuất bản cứng
   getChiTietHopDongById: async (maHDT) => {
     const sqlHopDong = `
       SELECT 
-        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu, hdt.NgayBD, hdt.NgayKT, hdt.NgayKy, 
+        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu,
+        DATE_FORMAT(hdt.NgayBD, '%Y-%m-%d') AS NgayBD,
+        DATE_FORMAT(hdt.NgayKT, '%Y-%m-%d') AS NgayKT,
+        DATE_FORMAT(hdt.NgayKy, '%Y-%m-%d') AS NgayKy,
+        DATE_FORMAT(hdtCu.NgayKy, '%Y-%m-%d') AS NgayKyHopDongCu,
         hdt.TienCoc, hdt.TrangThai,
         p.TenPhong, p.DienTich, p.Gia AS GiaPhong, p.TrangThai AS TrangThaiPhong,
         kt.MaKhu, kt.TenKhu, kt.DiaChi AS DiaChiKhuTro,
@@ -171,13 +250,14 @@ const HopDongModel = {
         COALESCE(ttcnChuTro.HoTen, chuTro.TenTK) AS TenChuTro,
         ttcnChuTro.GioiTinh AS GioiTinhChuTro,
         ttcnChuTro.CCCD AS CCCDChuTro,
-        ttcnChuTro.NgayCap AS NgayCapChuTro,
+        DATE_FORMAT(ttcnChuTro.NgayCap, '%Y-%m-%d') AS NgayCapChuTro,
         ttcnChuTro.NoiCap AS NoiCapChuTro,
         ttcnChuTro.NamSinh AS NamSinhChuTro,
         ttcnChuTro.SDT AS SDTChuTro, 
         ttcnChuTro.Email AS EmailChuTro,
         ttcnChuTro.DiaChi AS DiaChiChuTro
       FROM hopdongthue hdt
+      LEFT JOIN hopdongthue hdtCu ON hdt.MaHDTCu = hdtCu.MaHDT
       INNER JOIN phong p ON hdt.MaPhong = p.MaPhong
       INNER JOIN khutro kt ON p.MaKhu = kt.MaKhu
       INNER JOIN nguoidung chuTro ON kt.MaND = chuTro.MaND
@@ -189,9 +269,15 @@ const HopDongModel = {
     if (!hdRows.length) return null;
     const hopDong = hdRows[0];
 
+    // Ưu tiên tài khoản ngân hàng của người quản lý khu; nếu chưa có thì fallback về tài khoản Chủ trọ tổng
     const [nganHangRows] = await db.execute(
-      `SELECT TenNganHang, STK, ChuTaiKhoan FROM thongtinthanhtoan WHERE MaND = ? LIMIT 1`,
-      [hopDong.MaChuTro]
+      `SELECT tt.TenNganHang, tt.STK, tt.ChuTaiKhoan
+       FROM thongtinthanhtoan tt
+       INNER JOIN nguoidung nd ON tt.MaND = nd.MaND
+       WHERE tt.MaND = ? OR nd.Quyen = 'ChuTro'
+       ORDER BY (tt.MaND = ?) DESC, (nd.MaND = 1) DESC, tt.MaTT ASC
+       LIMIT 1`,
+      [hopDong.MaChuTro, hopDong.MaChuTro]
     );
     hopDong.ThongTinThanhToan = nganHangRows[0] || null;
 
@@ -212,6 +298,7 @@ const HopDongModel = {
     );
     hopDong.DanhSachTienIch = tienIchRows;
 
+    // Khớp 100% bảng PhiDichVu mới (MaDV, TenDV, DonGia, DonViTinh, MoTa) + alias tương thích ngược
     const [phiDichVuRows] = await db.execute(
       `SELECT 
          pdv.MaDV AS MaPDV,
@@ -226,20 +313,22 @@ const HopDongModel = {
          ctpdv.SoLuong
        FROM chitietphidichvu ctpdv
        INNER JOIN phidichvu pdv ON ctpdv.MaDV = pdv.MaDV
-       WHERE ctpdv.MaHDT = ?`,
+       WHERE ctpdv.MaHDT = ?
+       ORDER BY pdv.MaDV ASC`,
       [maHDT]
     );
     hopDong.DanhSachPhiDichVu = phiDichVuRows;
 
     const [giaDienNuocRows] = await db.execute(
-      `SELECT MaGia, GiaDien, GiaNuoc, NgayApDung 
+      `SELECT MaGia, GiaDien, GiaNuoc, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung
        FROM giadiennuoc 
        ORDER BY NgayApDung DESC, MaGia DESC LIMIT 1`
     );
     hopDong.GiaDienNuoc = giaDienNuocRows[0] || { GiaDien: 3500, GiaNuoc: 15000 };
 
     const [chiSoDauRows] = await db.execute(
-      `SELECT MaCS, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, NgayGhi
+      `SELECT MaCS, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi,
+              DATE_FORMAT(NgayGhi, '%Y-%m-%d') AS NgayGhi
        FROM chisodiennuoc
        WHERE MaPhong = ?
        ORDER BY ABS(DATEDIFF(NgayGhi, ?)) ASC, MaCS DESC
@@ -256,7 +345,10 @@ const HopDongModel = {
 
     const [hoaDonRows] = await db.execute(
       `SELECT 
-         hd.*, csdn.SoDienCu, csdn.SoDienMoi, csdn.SoNuocCu, csdn.SoNuocMoi, csdn.NgayGhi,
+         hd.*,
+         DATE_FORMAT(hd.NgayTinh, '%Y-%m-%d') AS NgayTinh,
+         csdn.SoDienCu, csdn.SoDienMoi, csdn.SoNuocCu, csdn.SoNuocMoi,
+         DATE_FORMAT(csdn.NgayGhi, '%Y-%m-%d') AS NgayGhi,
          gdn.GiaDien, gdn.GiaNuoc
        FROM hoadon hd
        INNER JOIN chisodiennuoc csdn ON hd.MaCS = csdn.MaCS
@@ -271,10 +363,32 @@ const HopDongModel = {
     return hopDong;
   },
 
-  // 3. Lấy dữ liệu khởi tạo cho Modal Tạo/Sửa hợp đồng (Lọc phòng & HĐ cũ theo quyền)
+  // 3. Lấy dữ liệu khởi tạo cho Trang Tạo/Sửa hợp đồng (Lọc phòng & HĐ cũ theo quyền)
   getDuLieuTaoMoi: async (maND = null, quyen = '') => {
     let sqlPhong = `
-      SELECT p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.TrangThai, kt.TenKhu, kt.DiaChi
+      SELECT 
+        p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.TrangThai,
+        kt.TenKhu, kt.DiaChi,
+        COALESCE(
+          (
+            SELECT csdn.SoDienMoi
+            FROM chisodiennuoc csdn
+            WHERE csdn.MaPhong = p.MaPhong
+            ORDER BY csdn.NgayGhi DESC, csdn.MaCS DESC
+            LIMIT 1
+          ),
+          0
+        ) AS ChiSoDienGanNhat,
+        COALESCE(
+          (
+            SELECT csdn.SoNuocMoi
+            FROM chisodiennuoc csdn
+            WHERE csdn.MaPhong = p.MaPhong
+            ORDER BY csdn.NgayGhi DESC, csdn.MaCS DESC
+            LIMIT 1
+          ),
+          0
+        ) AS ChiSoNuocGanNhat
       FROM phong p
       INNER JOIN khutro kt ON p.MaKhu = kt.MaKhu
     `;
@@ -293,7 +407,7 @@ const HopDongModel = {
         COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
         ttcn.GioiTinh,
         ttcn.CCCD,
-        ttcn.NgayCap,
+        DATE_FORMAT(ttcn.NgayCap, '%Y-%m-%d') AS NgayCap,
         ttcn.NoiCap,
         ttcn.NamSinh,
         ttcn.SDT,
@@ -322,13 +436,17 @@ const HopDongModel = {
     `);
 
     const [giaDienNuoc] = await db.execute(`
-      SELECT MaGia, GiaDien, GiaNuoc, NgayApDung
+      SELECT MaGia, GiaDien, GiaNuoc, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung
       FROM giadiennuoc
       ORDER BY NgayApDung DESC, MaGia DESC LIMIT 1
     `);
 
     let sqlHopDongCu = `
-      SELECT hdt.MaHDT, hdt.MaPhong, p.TenPhong, hdt.NgayBD, hdt.NgayKT, hdt.TrangThai
+      SELECT 
+        hdt.MaHDT, hdt.MaPhong, p.TenPhong,
+        DATE_FORMAT(hdt.NgayBD, '%Y-%m-%d') AS NgayBD,
+        DATE_FORMAT(hdt.NgayKT, '%Y-%m-%d') AS NgayKT,
+        hdt.TrangThai
       FROM hopdongthue hdt
       INNER JOIN phong p ON hdt.MaPhong = p.MaPhong
       INNER JOIN khutro kt ON p.MaKhu = kt.MaKhu
@@ -363,6 +481,7 @@ const HopDongModel = {
       KieuHopDong = 'DaiDienChung',
       DanhSachThanhVien = [],
       DanhSachMaPDV = [],
+      DanhSachDichVu = null,
       ChiSoDienBanGiao = null,
       ChiSoNuocBanGiao = null,
     } = payload;
@@ -371,25 +490,28 @@ const HopDongModel = {
     try {
       await conn.beginTransaction();
 
+      // Kiểm tra trạng thái phòng trước khi lập hợp đồng
+      const [phongRows] = await conn.execute(
+        `SELECT MaPhong, TenPhong, TrangThai FROM phong WHERE MaPhong = ? LIMIT 1`,
+        [Number(MaPhong)]
+      );
+      if (!phongRows.length) {
+        throw new Error('Không tìm thấy phòng trọ đã chọn!');
+      }
+      if (phongRows[0].TrangThai === 'BaoTri') {
+        throw new Error(
+          `Phòng ${phongRows[0].TenPhong} đang ở trạng thái Bảo trì, không thể lập hợp đồng mới!`
+        );
+      }
+
       // Lọc danh sách thành viên duy nhất thông qua ChiTietHopDongModel
       const danhSachTVDuyNhat =
         ChiTietHopDongModel.filterUniqueMembers(DanhSachThanhVien);
 
-      const mapDichVu = new Map();
-      for (const item of DanhSachMaPDV) {
-        const rawMaDV =
-          typeof item === 'object' && item !== null
-            ? item.MaDV ?? item.MaPDV
-            : item;
-        const maDV = Number(rawMaDV);
-        const soLuong =
-          typeof item === 'object' && item !== null && item.SoLuong
-            ? Math.max(1, Number(item.SoLuong))
-            : 1;
-        if (!Number.isNaN(maDV) && maDV > 0) {
-          mapDichVu.set(maDV, soLuong);
-        }
-      }
+      const nguonDichVu = Array.isArray(DanhSachDichVu)
+        ? DanhSachDichVu
+        : DanhSachMaPDV;
+      const mapDichVu = chuanHoaMapDichVu(nguonDichVu);
 
       const danhSachMaHDTTaoMoi = [];
 
@@ -399,22 +521,21 @@ const HopDongModel = {
             `INSERT INTO hopdongthue (MaPhong, MaHDTCu, NgayBD, NgayKT, NgayKy, TienCoc, TrangThai)
              VALUES (?, ?, ?, ?, ?, ?, ?)`,
             [
-              MaPhong,
-              MaHDTCu || null,
+              Number(MaPhong),
+              MaHDTCu ? Number(MaHDTCu) : null,
               NgayBD,
               NgayKT,
               NgayKy,
-              TienCoc || 0,
+              Number(TienCoc) || 0,
               TrangThai,
             ]
           );
           const maHDTMoi = resHD.insertId;
           danhSachMaHDTTaoMoi.push(maHDTMoi);
 
-          // Lưu chi tiết hợp đồng thông qua ChiTietHopDongModel
           await ChiTietHopDongModel.create(
             {
-              MaND: tv.MaND,
+              MaND: Number(tv.MaND),
               MaHDT: maHDTMoi,
               NgayVao: tv.NgayVao || NgayBD,
               NgayDi: tv.NgayDi || null,
@@ -436,19 +557,18 @@ const HopDongModel = {
           `INSERT INTO hopdongthue (MaPhong, MaHDTCu, NgayBD, NgayKT, NgayKy, TienCoc, TrangThai)
            VALUES (?, ?, ?, ?, ?, ?, ?)`,
           [
-            MaPhong,
-            MaHDTCu || null,
+            Number(MaPhong),
+            MaHDTCu ? Number(MaHDTCu) : null,
             NgayBD,
             NgayKT,
             NgayKy,
-            TienCoc || 0,
+            Number(TienCoc) || 0,
             TrangThai,
           ]
         );
         const maHDTMoi = resHD.insertId;
         danhSachMaHDTTaoMoi.push(maHDTMoi);
 
-        // Lưu toàn bộ thành viên của hợp đồng thông qua ChiTietHopDongModel
         await ChiTietHopDongModel.insertManyForHopDong(
           maHDTMoi,
           danhSachTVDuyNhat,
@@ -464,20 +584,30 @@ const HopDongModel = {
         }
       }
 
-      if (ChiSoDienBanGiao !== null || ChiSoNuocBanGiao !== null) {
-        const dienDau = Number(ChiSoDienBanGiao || 0);
-        const nuocDau = Number(ChiSoNuocBanGiao || 0);
+      // Lưu chỉ số điện nước bàn giao đầu kỳ (nếu có nhập từ form)
+      const coChiSoDien =
+        ChiSoDienBanGiao !== null &&
+        ChiSoDienBanGiao !== undefined &&
+        String(ChiSoDienBanGiao).trim() !== '';
+      const coChiSoNuoc =
+        ChiSoNuocBanGiao !== null &&
+        ChiSoNuocBanGiao !== undefined &&
+        String(ChiSoNuocBanGiao).trim() !== '';
+
+      if (coChiSoDien || coChiSoNuoc) {
+        const dienDau = Math.max(0, Number(ChiSoDienBanGiao) || 0);
+        const nuocDau = Math.max(0, Number(ChiSoNuocBanGiao) || 0);
         await conn.execute(
           `INSERT INTO chisodiennuoc (MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, NgayGhi)
            VALUES (?, ?, ?, ?, ?, ?)`,
-          [MaPhong, dienDau, dienDau, nuocDau, nuocDau, NgayBD]
+          [Number(MaPhong), dienDau, dienDau, nuocDau, nuocDau, NgayBD]
         );
       }
 
       if (TrangThai === 'ConHieuLuc') {
         await conn.execute(
           `UPDATE phong SET TrangThai = 'DangThue' WHERE MaPhong = ?`,
-          [MaPhong]
+          [Number(MaPhong)]
         );
       }
 
@@ -503,6 +633,7 @@ const HopDongModel = {
       TrangThai,
       DanhSachThanhVien = [],
       DanhSachMaPDV = [],
+      DanhSachDichVu = null,
     } = payload;
 
     const conn = await db.getConnection();
@@ -511,30 +642,30 @@ const HopDongModel = {
 
       const [oldRows] = await conn.execute(
         `SELECT MaPhong FROM hopdongthue WHERE MaHDT = ?`,
-        [maHDT]
+        [Number(maHDT)]
       );
       if (!oldRows.length) throw new Error('Không tìm thấy hợp đồng cần sửa');
-      const maPhongCu = oldRows[0].MaPhong;
+      const maPhongCu = Number(oldRows[0].MaPhong);
 
       await conn.execute(
         `UPDATE hopdongthue
          SET MaPhong = ?, MaHDTCu = ?, NgayBD = ?, NgayKT = ?, NgayKy = ?, TienCoc = ?, TrangThai = ?
          WHERE MaHDT = ?`,
         [
-          MaPhong,
-          MaHDTCu || null,
+          Number(MaPhong),
+          MaHDTCu ? Number(MaHDTCu) : null,
           NgayBD,
           NgayKT,
           NgayKy,
-          TienCoc || 0,
+          Number(TienCoc) || 0,
           TrangThai,
-          maHDT,
+          Number(maHDT),
         ]
       );
 
-      // Thay thế danh sách thành viên trong chitiethopdongthue thông qua ChiTietHopDongModel
+      // Thay thế danh sách thành viên trong chitiethopdongthue (giữ đủ NgayVao, NgayDi, TamTru)
       await ChiTietHopDongModel.replaceByMaHDT(
-        maHDT,
+        Number(maHDT),
         DanhSachThanhVien,
         NgayBD,
         conn
@@ -542,49 +673,29 @@ const HopDongModel = {
 
       const [oldPdvRows] = await conn.execute(
         `SELECT MaDV, SoLuong FROM chitietphidichvu WHERE MaHDT = ?`,
-        [maHDT]
+        [Number(maHDT)]
       );
       const mapSoLuongCu = new Map(
         oldPdvRows.map((r) => [Number(r.MaDV), Number(r.SoLuong) || 1])
       );
 
-      const mapDichVuMoi = new Map();
-      for (const item of DanhSachMaPDV) {
-        const rawMaDV =
-          typeof item === 'object' && item !== null
-            ? item.MaDV ?? item.MaPDV
-            : item;
-        const maDV = Number(rawMaDV);
-        const soLuong =
-          typeof item === 'object' && item !== null && item.SoLuong
-            ? Math.max(1, Number(item.SoLuong))
-            : mapSoLuongCu.get(maDV) || 1;
-        if (!Number.isNaN(maDV) && maDV > 0) {
-          mapDichVuMoi.set(maDV, soLuong);
-        }
-      }
+      const nguonDichVu = Array.isArray(DanhSachDichVu)
+        ? DanhSachDichVu
+        : DanhSachMaPDV;
+      const mapDichVuMoi = chuanHoaMapDichVu(nguonDichVu, mapSoLuongCu);
 
       await conn.execute(`DELETE FROM chitietphidichvu WHERE MaHDT = ?`, [
-        maHDT,
+        Number(maHDT),
       ]);
       for (const [maDV, soLuong] of mapDichVuMoi.entries()) {
         await conn.execute(
           `INSERT INTO chitietphidichvu (MaHDT, MaDV, SoLuong) VALUES (?, ?, ?)`,
-          [maHDT, maDV, soLuong]
+          [Number(maHDT), maDV, soLuong]
         );
       }
 
-      for (const idPhong of new Set([maPhongCu, MaPhong])) {
-        const [activeCount] = await conn.execute(
-          `SELECT COUNT(*) AS cnt FROM hopdongthue WHERE MaPhong = ? AND TrangThai = 'ConHieuLuc'`,
-          [idPhong]
-        );
-        const trangThaiPhongMoi =
-          activeCount[0].cnt > 0 ? 'DangThue' : 'Trong';
-        await conn.execute(
-          `UPDATE phong SET TrangThai = ? WHERE MaPhong = ?`,
-          [trangThaiPhongMoi, idPhong]
-        );
+      for (const idPhong of new Set([maPhongCu, Number(MaPhong)])) {
+        await dongBoTrangThaiPhong(conn, idPhong);
       }
 
       await conn.commit();
@@ -605,33 +716,23 @@ const HopDongModel = {
 
       const [rows] = await conn.execute(
         `SELECT MaPhong FROM hopdongthue WHERE MaHDT = ?`,
-        [maHDT]
+        [Number(maHDT)]
       );
       if (!rows.length) return false;
-      const maPhong = rows[0].MaPhong;
+      const maPhong = Number(rows[0].MaPhong);
 
       await conn.execute(`DELETE FROM chitietphidichvu WHERE MaHDT = ?`, [
-        maHDT,
+        Number(maHDT),
       ]);
 
-      // Xóa chi tiết hợp đồng thông qua ChiTietHopDongModel
-      await ChiTietHopDongModel.deleteByMaHDT(maHDT, conn);
+      await ChiTietHopDongModel.deleteByMaHDT(Number(maHDT), conn);
 
       const [delRes] = await conn.execute(
         `DELETE FROM hopdongthue WHERE MaHDT = ?`,
-        [maHDT]
+        [Number(maHDT)]
       );
 
-      const [activeCount] = await conn.execute(
-        `SELECT COUNT(*) AS cnt FROM hopdongthue WHERE MaPhong = ? AND TrangThai = 'ConHieuLuc'`,
-        [maPhong]
-      );
-      if (activeCount[0].cnt === 0) {
-        await conn.execute(
-          `UPDATE phong SET TrangThai = 'Trong' WHERE MaPhong = ?`,
-          [maPhong]
-        );
-      }
+      await dongBoTrangThaiPhong(conn, maPhong);
 
       await conn.commit();
       return delRes.affectedRows > 0;
@@ -664,14 +765,17 @@ const HopDongModel = {
   getDanhSachHopDongCuaToi: async (maND, { trangThai = '', tuKhoa = '' } = {}) => {
     let sql = `
       SELECT 
-        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu, hdt.NgayBD, hdt.NgayKT, hdt.NgayKy, 
+        hdt.MaHDT, hdt.MaPhong, hdt.MaHDTCu,
+        DATE_FORMAT(hdt.NgayBD, '%Y-%m-%d') AS NgayBD,
+        DATE_FORMAT(hdt.NgayKT, '%Y-%m-%d') AS NgayKT,
+        DATE_FORMAT(hdt.NgayKy, '%Y-%m-%d') AS NgayKy,
         hdt.TienCoc, hdt.TrangThai,
         p.TenPhong, p.DienTich, p.Gia AS GiaPhong, p.TrangThai AS TrangThaiPhong,
         kt.MaKhu, kt.TenKhu, kt.DiaChi AS DiaChiKhu,
         ctCuaToi.VaiTro AS VaiTroCuaToi,
         ctCuaToi.TamTru AS TamTruCuaToi,
-        ctCuaToi.NgayVao AS NgayVaoCuaToi,
-        ctCuaToi.NgayDi AS NgayDiCuaToi,
+        DATE_FORMAT(ctCuaToi.NgayVao, '%Y-%m-%d') AS NgayVaoCuaToi,
+        DATE_FORMAT(ctCuaToi.NgayDi, '%Y-%m-%d') AS NgayDiCuaToi,
         quanLy.MaND AS MaQuanLy,
         COALESCE(ttcnQL.HoTen, quanLy.TenTK) AS TenQuanLy,
         ttcnQL.SDT AS SDTQuanLy,
@@ -722,7 +826,6 @@ const HopDongModel = {
 
   // 9. Lấy danh sách Quản lý trực tiếp của Khu trọ + Chủ trọ để nhận thông báo hủy HĐ
   getNguoiNhanYeuCauHuyHopDong: async (maHDT, excludeMaND) => {
-    // Lấy thông tin người quản lý trực tiếp khu trọ của hợp đồng này
     const [khuRows] = await db.execute(
       `SELECT kt.MaND AS MaQuanLy, p.TenPhong, kt.TenKhu
        FROM hopdongthue hdt
@@ -734,18 +837,19 @@ const HopDongModel = {
     );
 
     const recipientSet = new Set();
-    if (khuRows[0]?.MaQuanLy && Number(khuRows[0].MaQuanLy) !== Number(excludeMaND)) {
+    if (
+      khuRows[0]?.MaQuanLy &&
+      Number(khuRows[0].MaQuanLy) !== Number(excludeMaND)
+    ) {
       recipientSet.add(Number(khuRows[0].MaQuanLy));
     }
 
-    // Lấy thêm tài khoản Chủ trọ tổng (Quyen = 'ChuTro') để cùng nắm thông tin
     const [chuTroRows] = await db.execute(
       `SELECT MaND FROM nguoidung WHERE Quyen = 'ChuTro' AND MaND != ?`,
       [Number(excludeMaND)]
     );
     chuTroRows.forEach((r) => recipientSet.add(Number(r.MaND)));
 
-    // Tìm MaLTB phù hợp trong bảng LoaiThongBao (ưu tiên loại Hợp đồng / Phản ánh / Sự cố)
     const [ltbRows] = await db.execute(
       `SELECT MaLTB FROM loaithongbao
        ORDER BY
@@ -786,7 +890,7 @@ const HopDongModel = {
          AND TieuDe LIKE ?
        ORDER BY NgayGui DESC
        LIMIT 1`,
-      [Number(maND), `%[Yêu cầu hủy HĐ]%`]
+      [Number(maND), `%[Yêu cầu hủy HĐ #${Number(maHDT)}]%`]
     );
     return rows[0] || null;
   },

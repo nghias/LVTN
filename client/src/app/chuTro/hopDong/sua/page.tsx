@@ -1,12 +1,28 @@
+// client/src/app/chuTro/hopDong/sua/[id]/page.tsx
 "use client";
 
 import React, { Suspense, useEffect, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import FormPageLayout from "@/components/common/FormPageLayout";
-import HopDongForm, { ThanhVienForm } from "@/components/hopDong/HopDongForm";
+import HopDongForm, {
+  ThanhVienForm,
+  TrangThaiTamTru,
+} from "@/components/hopDong/HopDongForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
 import { PhiDichVuItem } from "@/types/hopDong.type";
+
+interface SuaHopDongInitialData {
+  maPhong?: number | "";
+  maHDTCu?: number | "";
+  ngayKy?: string;
+  ngayBD?: string;
+  ngayKT?: string;
+  tienCoc?: number;
+  trangThai?: string;
+  thanhVienList?: ThanhVienForm[];
+  dichVuList?: Array<{ MaDV?: number; MaPDV?: number; SoLuong?: number }>;
+}
 
 function NoiDungSuaHopDong() {
   const router = useRouter();
@@ -18,7 +34,9 @@ function NoiDungSuaHopDong() {
     searchParams.get("id") ||
     searchParams.get("maHDT") ||
     (params?.id as string);
-  const maHDTSua = rawId ? Number(rawId) : null;
+  const parsedId = rawId ? Number(rawId) : NaN;
+  const maHDTSua =
+    Number.isInteger(parsedId) && parsedId > 0 ? parsedId : null;
 
   const [danhSachPhong, setDanhSachPhong] = useState<any[]>([]);
   const [danhSachKhachThue, setDanhSachKhachThue] = useState<any[]>([]);
@@ -27,17 +45,7 @@ function NoiDungSuaHopDong() {
   const [dangTaiDuLieu, setDangTaiDuLieu] = useState<boolean>(true);
   const [dangLuu, setDangLuu] = useState<boolean>(false);
 
-  const [initialData, setInitialData] = useState<{
-    maPhong?: number | "";
-    maHDTCu?: number | "";
-    ngayKy?: string;
-    ngayBD?: string;
-    ngayKT?: string;
-    tienCoc?: number;
-    trangThai?: string;
-    thanhVienList?: ThanhVienForm[];
-    maPDVList?: number[];
-  }>({});
+  const [initialData, setInitialData] = useState<SuaHopDongInitialData>({});
 
   const [trangThaiGoc, setTrangThaiGoc] = useState<string>("ConHieuLuc");
   const [ngayKyGoc, setNgayKyGoc] = useState<string>("");
@@ -51,6 +59,8 @@ function NoiDungSuaHopDong() {
       return;
     }
 
+    let active = true;
+
     const taiDuLieuBanDau = async () => {
       setDangTaiDuLieu(true);
       try {
@@ -59,46 +69,64 @@ function NoiDungSuaHopDong() {
           hopDongService.xemChiTiet(maHDTSua),
         ]);
 
+        if (!active) return;
+
         setDanhSachPhong(danhMuc.danhSachPhong || []);
         setDanhSachKhachThue(danhMuc.danhSachKhachThue || []);
         setDanhSachPhiDichVu(danhMuc.danhSachPhiDichVu || []);
-        setDanhSachHopDongCu(danhMuc.danhSachHopDongCu || []);
+        // Loại bỏ chính hợp đồng đang sửa khỏi danh sách Hợp đồng kỳ trước
+        setDanhSachHopDongCu(
+          (danhMuc.danhSachHopDongCu || []).filter(
+            (hd: any) => Number(hd.MaHDT) !== maHDTSua
+          )
+        );
 
-        const ngayKTCu = ct.NgayKT ? ct.NgayKT.slice(0, 10) : "";
-        const ngayBDCu = ct.NgayBD ? ct.NgayBD.slice(0, 10) : "";
-        const ngayKyCu = ct.NgayKy ? ct.NgayKy.slice(0, 10) : "";
+        const ngayKTCu = ct.NgayKT ? String(ct.NgayKT).slice(0, 10) : "";
+        const ngayBDCu = ct.NgayBD ? String(ct.NgayBD).slice(0, 10) : "";
+        const ngayKyCu = ct.NgayKy ? String(ct.NgayKy).slice(0, 10) : "";
 
-        setTrangThaiGoc(ct.TrangThai);
+        setTrangThaiGoc(ct.TrangThai || "ConHieuLuc");
         setNgayKyGoc(ngayKyCu);
         setNgayBDGoc(ngayBDCu);
         setNgayKTGoc(ngayKTCu);
 
         setInitialData({
-          maPhong: ct.MaPhong,
-          maHDTCu: ct.MaHDTCu || "",
+          maPhong: Number(ct.MaPhong),
+          maHDTCu: ct.MaHDTCu ? Number(ct.MaHDTCu) : "",
           ngayKy: ngayKyCu,
           ngayBD: ngayBDCu,
           ngayKT: ngayKTCu,
           tienCoc: Number(ct.TienCoc || 0),
-          trangThai: ct.TrangThai,
-          thanhVienList: (ct.DanhSachThanhVien || []).map((tv: any) => ({
-            MaND: tv.MaND,
-            VaiTro: tv.VaiTro,
-            TamTru: tv.TamTru,
-            NgayVao: tv.NgayVao ? tv.NgayVao.slice(0, 10) : ngayBDCu,
-            NgayDi: tv.NgayDi ? tv.NgayDi.slice(0, 10) : "",
+          trangThai: ct.TrangThai || "ConHieuLuc",
+          thanhVienList: (ct.DanhSachThanhVien || []).map(
+            (tv: any): ThanhVienForm => ({
+              MaND: Number(tv.MaND),
+              VaiTro: tv.VaiTro === "DaiDien" ? "DaiDien" : "ThanhVien",
+              TamTru: (tv.TamTru || "ChuaDangKy") as TrangThaiTamTru,
+              NgayVao: tv.NgayVao ? String(tv.NgayVao).slice(0, 10) : ngayBDCu,
+              NgayDi: tv.NgayDi ? String(tv.NgayDi).slice(0, 10) : "",
+            })
+          ),
+          // Giữ đầy đủ MaDV, MaPDV và SoLuong khớp bảng PhiDichVu / chitietphidichvu
+          dichVuList: (ct.DanhSachPhiDichVu || []).map((p: any) => ({
+            MaDV: Number(p.MaDV ?? p.MaPDV),
+            MaPDV: Number(p.MaPDV ?? p.MaDV),
+            SoLuong: Math.max(1, Number(p.SoLuong) || 1),
           })),
-          maPDVList: (ct.DanhSachPhiDichVu || []).map((p: any) => p.MaPDV),
         });
       } catch (error: any) {
+        if (!active) return;
         showError(error?.message || "Không thể tải thông tin hợp đồng cần sửa");
         router.push("/chuTro/hopDong");
       } finally {
-        setDangTaiDuLieu(false);
+        if (active) setDangTaiDuLieu(false);
       }
     };
 
     taiDuLieuBanDau();
+    return () => {
+      active = false;
+    };
   }, [maHDTSua, router, showError]);
 
   return (
@@ -106,8 +134,8 @@ function NoiDungSuaHopDong() {
       allowedRoles={["ChuTro", "QuanLy"]}
       backHref="/chuTro/hopDong"
       backLabel="Quay lại danh sách Hợp đồng"
-      title={`Chỉnh Sửa Hợp Đồng}`}
-      subtitle="Cập nhật thông tin phòng, tiền cọc, thời hạn thuê, dịch vụ và danh sách người lưu trú"
+      title={maHDTSua ? `Chỉnh Sửa Hợp Đồng #${maHDTSua}` : "Chỉnh Sửa Hợp Đồng"}
+      subtitle="Cập nhật thông tin phòng, tiền cọc, thời hạn thuê, dịch vụ (kèm số lượng) và danh sách người lưu trú"
       maxWidth="max-w-4xl"
       loading={dangTaiDuLieu}
       loadingText="Đang tải thông tin hợp đồng..."
@@ -128,11 +156,12 @@ function NoiDungSuaHopDong() {
           submitLabel="Lưu Cập Nhật Hợp Đồng"
           cancelHref="/chuTro/hopDong"
           onSubmit={async (payload) => {
+            if (!maHDTSua) return;
             setDangLuu(true);
             try {
-              const res = await hopDongService.suaHopDong(maHDTSua!, payload);
+              const res = await hopDongService.suaHopDong(maHDTSua, payload);
               showSuccess(
-                res.thongBao || `Đã cập nhật hợp đồng thành công!`,
+                res.thongBao || "Đã cập nhật hợp đồng thành công!",
                 "Thành công",
                 1.5,
                 () => {
@@ -140,7 +169,9 @@ function NoiDungSuaHopDong() {
                 }
               );
             } catch (error: any) {
-              throw new Error(error?.message || "Có lỗi xảy ra khi lưu hợp đồng");
+              showError(
+                error?.message || "Có lỗi xảy ra khi lưu cập nhật hợp đồng"
+              );
             } finally {
               setDangLuu(false);
             }
