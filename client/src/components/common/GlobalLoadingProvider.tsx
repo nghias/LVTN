@@ -2,6 +2,7 @@
 'use client';
 
 import React, {
+  Suspense,
   createContext,
   useCallback,
   useContext,
@@ -9,7 +10,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { usePathname } from 'next/navigation';
+import { usePathname, useSearchParams } from 'next/navigation';
 
 function readClientAccessToken(): string | null {
   if (typeof window === 'undefined') return null;
@@ -28,30 +29,78 @@ function readClientAccessToken(): string | null {
   return match ? decodeURIComponent(match[1]) : null;
 }
 
+function normalizePathname(path: string): string {
+  if (!path) return '/';
+  return path.length > 1 ? path.replace(/\/+$/, '') : path;
+}
+
 interface GlobalLoadingContextType {
   isLoading: boolean;
+  isNavigating: boolean;
   setIsLoading: (loading: boolean, customMessage?: string) => void;
   startLoading: (customMessage?: string) => void;
   stopLoading: () => void;
+  startNavigation: (customMessage?: string) => void;
 }
 
 const GlobalLoadingContext = createContext<
   GlobalLoadingContextType | undefined
 >(undefined);
 
+// Theo dõi đổi route (pathname + query) bên trong Suspense để tránh lỗi build Next.js
+function RouteChangeWatcher({
+  onRouteSettled,
+}: {
+  onRouteSettled: () => void;
+}) {
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const searchKey = searchParams?.toString() || '';
+
+  useEffect(() => {
+    // Chờ 1 khung hình để trang đích render xong rồi mới tắt lớp phủ chờ
+    const rafId = window.requestAnimationFrame(() => {
+      onRouteSettled();
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [pathname, searchKey, onRouteSettled]);
+
+  return null;
+}
+
 export function GlobalLoadingProvider({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const pathname = usePathname();
   const [manualLoading, setManualLoading] = useState<boolean>(false);
   const [activeRequests, setActiveRequests] = useState<number>(0);
+  const [isRouteTransitioning, setIsRouteTransitioning] =
+    useState<boolean>(false);
+  const [activeNavRsc, setActiveNavRsc] = useState<number>(0);
   const [message, setMessage] = useState<string>('Đang xử lý dữ liệu...');
+  const [navMessage, setNavMessage] = useState<string>('Đang chuyển trang...');
   const [showForceClose, setShowForceClose] = useState<boolean>(false);
-  const activeCountRef = useRef<number>(0);
 
-  const isLoading = manualLoading || activeRequests > 0;
+  const activeCountRef = useRef<number>(0);
+  const activeNavRscRef = useRef<number>(0);
+
+  const isNavigating = isRouteTransitioning || activeNavRsc > 0;
+  const isLoading = manualLoading || activeRequests > 0 || isNavigating;
+
+  const resetAllLoading = useCallback(() => {
+    activeCountRef.current = 0;
+    activeNavRscRef.current = 0;
+    setActiveRequests(0);
+    setActiveNavRsc(0);
+    setManualLoading(false);
+    setIsRouteTransitioning(false);
+    setShowForceClose(false);
+    setMessage('Đang xử lý dữ liệu...');
+    setNavMessage('Đang chuyển trang...');
+  }, []);
 
   const startLoading = useCallback((customMessage?: string) => {
     if (customMessage) setMessage(customMessage);
@@ -60,7 +109,13 @@ export function GlobalLoadingProvider({
 
   const stopLoading = useCallback(() => {
     setManualLoading(false);
+    setIsRouteTransitioning(false);
     setMessage('Đang xử lý dữ liệu...');
+  }, []);
+
+  const startNavigation = useCallback((customMessage?: string) => {
+    setNavMessage(customMessage || 'Đang chuyển trang...');
+    setIsRouteTransitioning(true);
   }, []);
 
   const setIsLoading = useCallback(
@@ -68,37 +123,104 @@ export function GlobalLoadingProvider({
       if (loading) {
         if (customMessage) setMessage(customMessage);
         setManualLoading(true);
-            } else {
+      } else {
         setManualLoading(false);
+        setIsRouteTransitioning(false);
         setMessage('Đang xử lý dữ liệu...');
       }
     },
     []
   );
 
-  // Tự động giải phóng trạng thái Loading khi chuyển trang
+  // 1. Bắt sự kiện bấm vào <Link> / <a> nội bộ (capture phase) để bật chờ chuyển trang ngay lập tức
   useEffect(() => {
-    activeCountRef.current = 0;
-    setActiveRequests(0);
-    setManualLoading(false);
-    setShowForceClose(false);
-    setMessage('Đang xử lý dữ liệu...');
-  }, [pathname]);
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
 
-  // Khóa cuộn trang chỉ khi thực sự hiển thị màn hình Loading
+    const handleDocumentClick = (event: MouseEvent) => {
+      if (
+        event.button !== 0 ||
+        event.metaKey ||
+        event.ctrlKey ||
+        event.shiftKey ||
+        event.altKey
+      ) {
+        return;
+      }
+
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest('a[href]') as HTMLAnchorElement | null;
+      if (!anchor) return;
+
+      const rawHref = anchor.getAttribute('href') || '';
+      if (
+        !rawHref ||
+        rawHref.startsWith('#') ||
+        rawHref.startsWith('mailto:') ||
+        rawHref.startsWith('tel:') ||
+        rawHref.startsWith('javascript:') ||
+        rawHref.startsWith('blob:')
+      ) {
+        return;
+      }
+
+      if (
+        (anchor.target && anchor.target !== '_self') ||
+        anchor.hasAttribute('download') ||
+        anchor.getAttribute('data-no-loading') === 'true'
+      ) {
+        return;
+      }
+
+      let currentUrl: URL;
+      let targetUrl: URL;
+      try {
+        currentUrl = new URL(window.location.href);
+        targetUrl = new URL(anchor.href, window.location.href);
+      } catch {
+        return;
+      }
+
+      // Chỉ bật với điều hướng trong cùng website
+      if (targetUrl.origin !== currentUrl.origin) return;
+
+      // Bỏ qua nếu bấm lại đúng trang đang mở
+      if (
+        normalizePathname(targetUrl.pathname) ===
+          normalizePathname(currentUrl.pathname) &&
+        targetUrl.search === currentUrl.search
+      ) {
+        return;
+      }
+
+      setNavMessage('Đang chuyển trang...');
+      setIsRouteTransitioning(true);
+    };
+
+    const handlePageShow = () => {
+      setIsRouteTransitioning(false);
+    };
+
+    document.addEventListener('click', handleDocumentClick, true);
+    window.addEventListener('pageshow', handlePageShow);
+
+    return () => {
+      document.removeEventListener('click', handleDocumentClick, true);
+      window.removeEventListener('pageshow', handlePageShow);
+    };
+  }, []);
+
+  // 2. Khóa cuộn trang khi đang mở màn hình Loading
   useEffect(() => {
     if (typeof document === 'undefined') return;
-    if (isLoading) {
-      document.body.style.overflow = 'hidden';
-    } else {
-      document.body.style.overflow = '';
-    }
+    document.body.style.overflow = isLoading ? 'hidden' : '';
     return () => {
       document.body.style.overflow = '';
     };
   }, [isLoading]);
 
-  // Đánh chặn fetch: Luôn gắn Bearer Token cho mọi API, nhưng CHỈ bật Loading cho các thao tác ghi (POST/PUT/PATCH/DELETE)
+  // 3. Đánh chặn fetch:
+  //    - Gắn Bearer Token cho mọi API, chỉ bật Loading API cho POST/PUT/PATCH/DELETE
+  //    - Tự bắt điều hướng chuyển trang RSC của Next.js (cho cả nút dùng router.push)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -115,10 +237,43 @@ export function GlobalLoadingProvider({
           ? input.toString()
           : input.url || '';
 
+      const reqHeaders = new Headers(
+        init?.headers ||
+          (typeof Request !== 'undefined' && input instanceof Request
+            ? input.headers
+            : undefined)
+      );
+
+      // Phân biệt yêu cầu chuyển trang thật của Next.js với prefetch ngầm
+      const isPrefetch =
+        reqHeaders.has('next-router-prefetch') ||
+        reqHeaders.has('next-router-segment-prefetch') ||
+        reqHeaders.get('purpose') === 'prefetch';
+
+      const isRscRequest =
+        reqHeaders.get('rsc') === '1' || urlString.includes('?_rsc=');
+
+      let isNavToDifferentPath = false;
+      if (!isPrefetch && isRscRequest) {
+        try {
+          const targetUrl = new URL(urlString, window.location.href);
+          if (
+            targetUrl.origin === window.location.origin &&
+            normalizePathname(targetUrl.pathname) !==
+              normalizePathname(window.location.pathname)
+          ) {
+            isNavToDifferentPath = true;
+          }
+        } catch {
+          // Bỏ qua nếu URL không hợp lệ
+        }
+      }
+
       const isNextInternal =
         urlString.includes('/_next/') ||
         urlString.includes('?_rsc=') ||
-        urlString.includes('&__nextjs');
+        urlString.includes('&__nextjs') ||
+        isRscRequest;
 
       const isApiCall =
         !isNextInternal &&
@@ -134,17 +289,9 @@ export function GlobalLoadingProvider({
           : 'GET');
       const method = String(rawMethod || 'GET').toUpperCase();
 
-      // Chỉ các lệnh thay đổi dữ liệu (POST, PUT, PATCH, DELETE) mới cần bật màn hình Loading khóa thao tác
-      // Toàn bộ lệnh GET (tìm kiếm khi gõ chữ, chọn bộ lọc, lấy chi tiết, kiểm tra phiên) chạy ngầm không khóa màn hình
+      // Chỉ bật Loading cho các thao tác ghi dữ liệu (POST, PUT, PATCH, DELETE)
       const isMutationMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
         method
-      );
-
-      const reqHeaders = new Headers(
-        init?.headers ||
-          (typeof Request !== 'undefined' && input instanceof Request
-            ? input.headers
-            : undefined)
       );
 
       const isSilentRequest =
@@ -174,12 +321,45 @@ export function GlobalLoadingProvider({
         }
       }
 
+      if (isNavToDifferentPath) {
+        activeNavRscRef.current += 1;
+        setActiveNavRsc(activeNavRscRef.current);
+        setNavMessage('Đang chuyển trang...');
+        setIsRouteTransitioning(true);
+      }
+
       try {
-        return await originalFetch(input, modifiedInit);
+        const response = await originalFetch(input, modifiedInit);
+
+        // Nếu middleware redirect ngược về đúng trang đang đứng -> tắt cờ chờ
+        if (isNavToDifferentPath && response.redirected && response.url) {
+          try {
+            const finalUrl = new URL(response.url);
+            if (
+              normalizePathname(finalUrl.pathname) ===
+              normalizePathname(window.location.pathname)
+            ) {
+              setIsRouteTransitioning(false);
+            }
+          } catch {
+            // Bỏ qua
+          }
+        }
+
+        return response;
+      } catch (err) {
+        if (isNavToDifferentPath) {
+          setIsRouteTransitioning(false);
+        }
+        throw err;
       } finally {
         if (shouldTrackLoading) {
           activeCountRef.current = Math.max(0, activeCountRef.current - 1);
           setActiveRequests(activeCountRef.current);
+        }
+        if (isNavToDifferentPath) {
+          activeNavRscRef.current = Math.max(0, activeNavRscRef.current - 1);
+          setActiveNavRsc(activeNavRscRef.current);
         }
       }
     };
@@ -189,6 +369,7 @@ export function GlobalLoadingProvider({
     };
   }, []);
 
+  // 4. Chốt an toàn chống treo màn hình chờ
   useEffect(() => {
     if (!isLoading) {
       setShowForceClose(false);
@@ -199,23 +380,39 @@ export function GlobalLoadingProvider({
       setShowForceClose(true);
     }, 8000);
 
+    const safetyTimeoutMs = isNavigating && activeRequests === 0 ? 15000 : 30000;
     const safetyTimer = setTimeout(() => {
-      activeCountRef.current = 0;
-      setActiveRequests(0);
-      setManualLoading(false);
-      setShowForceClose(false);
-    }, 30000);
+      resetAllLoading();
+    }, safetyTimeoutMs);
 
     return () => {
       clearTimeout(slowTimer);
       clearTimeout(safetyTimer);
     };
-  }, [isLoading]);
+  }, [isLoading, isNavigating, activeRequests, resetAllLoading]);
+
+  const isPureNavigation =
+    isNavigating && !manualLoading && activeRequests === 0;
+  const displayTitle = isPureNavigation ? navMessage : message;
+  const displaySubtitle = isPureNavigation
+    ? 'Đang tải giao diện trang mới, vui lòng chờ trong giây lát...'
+    : 'Hệ thống đang đồng bộ với máy chủ, vui lòng chờ trong giây lát...';
 
   return (
     <GlobalLoadingContext.Provider
-      value={{ isLoading, setIsLoading, startLoading, stopLoading }}
+      value={{
+        isLoading,
+        isNavigating,
+        setIsLoading,
+        startLoading,
+        stopLoading,
+        startNavigation,
+      }}
     >
+      <Suspense fallback={null}>
+        <RouteChangeWatcher onRouteSettled={resetAllLoading} />
+      </Suspense>
+
       {children}
 
       {isLoading && (
@@ -227,6 +424,11 @@ export function GlobalLoadingProvider({
           onDoubleClick={(e) => e.stopPropagation()}
           className="fixed inset-0 z-[9999] flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] select-none cursor-wait pointer-events-auto"
         >
+          {/* Thanh tiến trình mỏng trên đỉnh màn hình */}
+          <div className="fixed top-0 left-0 right-0 h-1 bg-slate-200/40 overflow-hidden">
+            <div className="h-full w-full bg-[#00FFCC] animate-pulse" />
+          </div>
+
           <div className="w-full max-w-xs sm:max-w-sm mx-4 bg-white text-slate-900 rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
             <div className="w-full h-1.5 bg-[#00FFCC] relative overflow-hidden">
               <div className="absolute inset-0 bg-white/60 animate-pulse" />
@@ -254,20 +456,17 @@ export function GlobalLoadingProvider({
                 </div>
               </div>
 
-              <h3 className="text-base font-bold text-slate-900">{message}</h3>
+              <h3 className="text-base font-bold text-slate-900">
+                {displayTitle}
+              </h3>
               <p className="text-xs font-medium text-slate-500 mt-1.5 leading-relaxed">
-                Hệ thống đang đồng bộ với máy chủ, vui lòng chờ trong giây lát...
+                {displaySubtitle}
               </p>
 
               {showForceClose && (
                 <button
                   type="button"
-                  onClick={() => {
-                    activeCountRef.current = 0;
-                    setActiveRequests(0);
-                    setManualLoading(false);
-                    setShowForceClose(false);
-                  }}
+                  onClick={resetAllLoading}
                   className="mt-4 px-4 py-1.5 rounded-full border border-slate-300 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-600 transition cursor-pointer"
                 >
                   Máy chủ phản hồi chậm — Nhấn để ẩn chờ

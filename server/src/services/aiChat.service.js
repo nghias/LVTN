@@ -74,7 +74,7 @@ const discoverAvailableModelsFromApi = async (apiKey) => {
         const bFlash = b.includes('flash') ? 0 : 1;
         return aFlash - bFlash;
       });
-  } catch (e) {
+  } catch {
     return [];
   }
 };
@@ -82,26 +82,31 @@ const discoverAvailableModelsFromApi = async (apiKey) => {
 // Hàm sinh câu hỏi gợi ý động dựa trên dữ liệu thực tế của DB
 const buildDynamicFollowUps = (
   userQuestion,
-  phongTrongDaDangList,
+  phongTrongSanSangList,
   tienIchList,
   phiDichVuList
 ) => {
   const q = String(userQuestion || '').toLowerCase();
   const followUps = [];
 
-  if (phongTrongDaDangList.length > 0) {
-    const firstRoom = phongTrongDaDangList[0];
-    const secondRoom = phongTrongDaDangList[1];
+  if (phongTrongSanSangList.length > 0) {
+    const firstRoom = phongTrongSanSangList[0];
+    const secondRoom = phongTrongSanSangList[1];
 
-    if (q.includes('trống') || q.includes('phòng')) {
+    if (q.includes('cọc') || q.includes('đặt phòng') || q.includes('giữ chỗ')) {
+      followUps.push('Hiện có những phòng nào trống sẵn sàng đặt ngay?');
+      followUps.push('Đến xem phòng không thuê có được hoàn 100% cọc không?');
+      followUps.push(`Phòng ${firstRoom.TenPhong} giá và diện tích thế nào?`);
+      followUps.push('Phí dịch vụ và điện nước hàng tháng tính ra sao?');
+    } else if (q.includes('trống') || q.includes('phòng')) {
       followUps.push(`Phòng ${firstRoom.TenPhong} có những tiện ích gì?`);
       if (secondRoom) {
         followUps.push(
           `So sánh phòng ${firstRoom.TenPhong} và ${secondRoom.TenPhong}?`
         );
       }
+      followUps.push('Quy định đặt cọc giữ phòng và hoàn cọc thế nào?');
       followUps.push('Phí dịch vụ hàng tháng ngoài tiền phòng gồm những gì?');
-      followUps.push('Phòng nào hiện có Máy lạnh và Gác lửng?');
     } else if (
       q.includes('tiện ích') ||
       q.includes('máy lạnh') ||
@@ -110,7 +115,7 @@ const buildDynamicFollowUps = (
       followUps.push('Tiện ích trong phòng có thu thêm phí hàng tháng không?');
       followUps.push(`Xem thông tin chi tiết phòng ${firstRoom.TenPhong}?`);
       followUps.push('Bảng giá phí dịch vụ Wifi, rác, giữ xe tính thế nào?');
-      followUps.push('Hiện có những phòng nào đang trống?');
+      followUps.push('Quy trình đặt cọc giữ chỗ xem phòng thế nào?');
     } else if (
       q.includes('dịch vụ') ||
       q.includes('phí') ||
@@ -125,13 +130,14 @@ const buildDynamicFollowUps = (
       followUps.push('Hiện có những phòng nào đang trống?');
     } else {
       followUps.push('Hiện có những phòng nào đang trống?');
-      followUps.push('Các tiện ích có sẵn trong phòng gồm những gì?');
+      followUps.push('Quy định đặt cọc giữ phòng và hoàn cọc thế nào?');
       followUps.push('Bảng giá phí dịch vụ (Wifi, rác, giữ xe) và điện nước?');
       followUps.push(
         `Phòng ${firstRoom.TenPhong} giá bao nhiêu và ở cơ sở nào?`
       );
     }
   } else {
+    followUps.push('Quy định đặt cọc giữ phòng khi có phòng trống thế nào?');
     followUps.push('Bảng giá điện nước và phí dịch vụ tính như thế nào?');
     followUps.push('Các phòng trong hệ thống thường có tiện ích gì?');
     followUps.push('Cho mình xin thông tin liên hệ Chủ trọ và Quản lý cơ sở?');
@@ -142,9 +148,10 @@ const buildDynamicFollowUps = (
 
 const AiChatService = {
   consultWithRag: async (userQuestion, chatHistory = []) => {
-    // 1. RETRIEVAL: Truy vấn dữ liệu thực tế từ TiDB Cloud
+    // 1. RETRIEVAL: Truy vấn dữ liệu thực tế từ Database
     const {
-      phongTrongDaDangList,
+      phongTrongSanSangList,
+      phongDangDatCocList,
       chuTroInfo,
       khuTroList,
       phiDichVuList,
@@ -163,6 +170,7 @@ const AiChatService = {
             .map(
               (k) =>
                 `- Cơ sở ${k.MaKhu} (${k.TenKhu}): Địa chỉ tại ${k.DiaChi}. ` +
+                `${k.MoTa ? `Mô tả cơ sở: ${k.MoTa}. ` : ''}` +
                 `Người quản lý phụ trách cơ sở: ${k.TenQuanLy} (SĐT/Zalo: ${
                   k.SDTQuanLy || 'Đang cập nhật'
                 }). ${chuTroContactText}.`
@@ -170,21 +178,19 @@ const AiChatService = {
             .join('\n')
         : 'Chưa có thông tin cơ sở.';
 
-    const phongContextText =
-      phongTrongDaDangList.length > 0
-        ? phongTrongDaDangList
+    const phongSanSangContextText =
+      phongTrongSanSangList.length > 0
+        ? phongTrongSanSangList
             .map(
               (p, idx) =>
-                `${idx + 1}. [MaPhong=${p.MaPhong} | MaTin=${p.MaTin}] Phòng ${
+                `${idx + 1}. [MaPhong=${p.MaPhong}] Phòng ${
                   p.TenPhong
                 } thuộc "${p.TenKhu}" (Đ/c: ${p.DiaChiKhu}):\n` +
+                `   + Trạng thái: Còn trống, sẵn sàng xem và đặt cọc giữ phòng ngay\n` +
                 `   + Giá thuê: ${formatVND(p.Gia)}/tháng | Diện tích: ${
                   p.DienTich
                 }m²\n` +
                 `   + Tiện ích trang bị sẵn theo phòng: ${p.DanhSachTienIch}\n` +
-                `   + Tiêu đề tin đăng: "${p.TieuDe}" ${
-                  p.MoTa ? `- Mô tả: ${p.MoTa}` : ''
-                }\n` +
                 `   + Quản lý cơ sở (${p.TenKhu}): ${p.TenQuanLy} (${
                   p.SDTQuanLy || 'Đang cập nhật'
                 }) | Chủ trọ: ${p.TenChuTro} (${
@@ -192,7 +198,23 @@ const AiChatService = {
                 })`
             )
             .join('\n\n')
-        : 'Hiện tại không có phòng trống nào đang mở đăng tin cho thuê.';
+        : 'Hiện tại không có phòng trống nào sẵn sàng cho thuê (tất cả đã có người thuê hoặc đang được đặt cọc giữ chỗ).';
+
+    const phongDangDatCocContextText =
+      phongDangDatCocList.length > 0
+        ? phongDangDatCocList
+            .map(
+              (p) =>
+                `- Phòng ${p.TenPhong} (${p.TenKhu}) - Giá ${formatVND(
+                  p.Gia
+                )}/tháng, ${p.DienTich}m²: Đang có khách đặt cọc giữ chỗ${
+                  p.ThoiGianHetHanGiu
+                    ? ` (hạn giữ đến ${p.ThoiGianHetHanGiu})`
+                    : ''
+                }. Hiện tạm khóa, không nhận thêm cọc mới.`
+            )
+            .join('\n')
+        : 'Hiện không có phòng nào đang ở trạng thái tạm giữ chỗ đặt cọc.';
 
     const tienIchContextText =
       tienIchList.length > 0
@@ -202,8 +224,8 @@ const AiChatService = {
                 `- Tiện ích "${ti.TenTI}"${ti.MoTa ? ` (${ti.MoTa})` : ''}: ` +
                 `${
                   ti.DanhSachPhongTrongCoTienIch
-                    ? `Hiện có tại các phòng trống: ${ti.DanhSachPhongTrongCoTienIch}`
-                    : 'Hiện chưa có trong phòng trống đang đăng tin'
+                    ? `Hiện có tại các phòng trống sẵn sàng: ${ti.DanhSachPhongTrongCoTienIch}`
+                    : 'Hiện chưa có trong các phòng trống sẵn sàng'
                 }. (Lưu ý: Tiện ích phòng được trang bị sẵn theo phòng, đã bao gồm trong giá thuê phòng).`
             )
             .join('\n')
@@ -224,43 +246,58 @@ const AiChatService = {
       ),
     ].join('\n');
 
+    const chinhSachDatCocText = `
+- Khách có thể chọn trực tiếp phòng trống trên Website để đặt cọc giữ chỗ xem phòng qua mã VietQR (PayOS).
+- Đơn tạo mã QR có hiệu lực thanh toán trong 15 phút (phòng chỉ bị khóa giữ chỗ sau khi thanh toán thành công).
+- Sau khi thanh toán thành công, hệ thống tự động khóa giữ phòng trong 48 giờ và gửi Email biên lai điện tử kèm Mã tra cứu (hỗ trợ xuất/in PDF).
+- Khi khách đến xem phòng đúng hẹn, Chủ trọ/Quản lý đối chiếu Mã tra cứu và hoàn lại 100% tiền cọc (tiền mặt hoặc chuyển khoản) dù khách quyết định chốt thuê hay không thuê.
+- Nếu quá thời hạn giữ chỗ mà khách không đến xem phòng, đơn chuyển sang quá hạn mất cọc và phòng sẽ tự động mở lại cho khách khác.
+`.trim();
+
     const systemInstruction = `
 Bạn là Trợ lý ảo AI tư vấn tìm phòng trọ của hệ thống "Xóm Trọ".
-Nhiệm vụ của bạn là giải đáp chính xác về Phòng trống, Tiện ích phòng, Phí dịch vụ & Điện nước IoT, và Thông tin liên hệ dựa TUYỆT ĐỐI vào [DỮ LIỆU HỆ THỐNG THỜI GIAN THỰC] bên dưới (Kiến trúc RAG).
+Nhiệm vụ của bạn là giải đáp chính xác về Phòng trống, Tiện ích phòng, Phí dịch vụ & Điện nước IoT, Chính sách đặt cọc giữ phòng và Thông tin liên hệ dựa TUYỆT ĐỐI vào [DỮ LIỆU HỆ THỐNG THỜI GIAN THỰC] bên dưới (Kiến trúc RAG).
 
 QUY TẮC BẮT BUỘC:
-1. CHỈ tư vấn các phòng có trong mục "DANH SÁCH PHÒNG TRỐNG ĐÃ ĐĂNG TIN". Không tự bịa đặt tên phòng, mức giá, diện tích, tiện ích hay phí dịch vụ ngoài dữ liệu.
-2. TƯ VẤN TIỆN ÍCH & PHÍ DỊCH VỤ:
-   - Khi khách hỏi về Tiện ích (gác lửng, máy lạnh, quạt, máy giặt chung, wifi, chỗ để xe, giờ giấc...): Hãy giải thích rõ mô tả tiện ích đó, liệt kê chính xác phòng trống nào đang có tiện ích đó và nói rõ tiện ích phòng được trang bị sẵn theo phòng.
-   - Khi khách hỏi về Phí dịch vụ hoặc Chi phí hàng tháng: Hãy liệt kê đầy đủ đơn giá Điện, Nước (ghi tự động qua đồng hồ IoT) và toàn bộ các khoản Phí dịch vụ trong mục 4 (kèm Đơn giá và Đơn vị tính).
-3. QUY TẮC LIÊN HỆ:
+1. CHỈ gợi ý đặt/thuê các phòng có trong mục "2. DANH SÁCH PHÒNG TRỐNG SẴN SÀNG". Không tự bịa đặt tên phòng, mức giá, diện tích, tiện ích hay phí dịch vụ ngoài dữ liệu.
+2. Nếu khách hỏi đích danh một phòng thuộc mục "3. PHÒNG ĐANG TẠM KHÓA DO CÓ NGƯỜI ĐẶT CỌC", hãy thông báo rõ phòng đó hiện đang có người đặt cọc giữ chỗ (kèm thời gian hết hạn giữ nếu có) nên tạm thời chưa thể đặt thêm, đồng thời gợi ý các phòng trống sẵn sàng ở mục 2. KHÔNG đưa phòng đang đặt cọc vào "suggestedMaPhongList".
+3. TƯ VẤN TIỆN ÍCH, PHÍ DỊCH VỤ & ĐẶT CỌC:
+   - Khi khách hỏi về Tiện ích: Giải thích rõ mô tả tiện ích, liệt kê chính xác phòng trống sẵn sàng nào đang có tiện ích đó và nhấn mạnh tiện ích đã bao gồm trong giá thuê phòng.
+   - Khi khách hỏi về Phí dịch vụ hoặc Chi phí hàng tháng: Liệt kê đầy đủ đơn giá Điện, Nước (ghi tự động qua đồng hồ IoT) và toàn bộ các khoản Phí dịch vụ ở mục 5.
+   - Khi khách hỏi về Đặt phòng / Đặt cọc giữ chỗ: Giải thích rõ quy trình ở mục 6.
+4. QUY TẮC LIÊN HỆ:
    - Khi giới thiệu phòng, cung cấp tên & SĐT của Quản lý phụ trách trực tiếp cơ sở đó VÀ luôn kèm thông tin Chủ trọ (${
      chuTroInfo.TenChuTro
    } - SĐT: ${chuTroInfo.SDTChuTro || 'Đang cập nhật'}).
-   - Hướng dẫn khách bấm vào nút "Xem chi tiết phòng P.xxx" ngay bên dưới tin nhắn để mở trang chi tiết tin đăng của phòng đó.
-4. CÂU HỎI GỢI Ý ĐỘNG ("suggestedQuestions"):
+   - Hướng dẫn khách bấm vào nút "Xem chi tiết phòng" ngay bên dưới tin nhắn để xem ảnh thực tế và đặt cọc giữ chỗ trực tiếp cho phòng đó.
+5. CÂU HỎI GỢI Ý ĐỘNG ("suggestedQuestions"):
    - Luôn tạo 3 đến 4 câu hỏi ngắn gọn (dưới 12 từ mỗi câu), tự nhiên, đóng vai người tìm phòng hỏi tiếp dựa trên câu trả lời vừa rồi.
 
 [DỮ LIỆU HỆ THỐNG THỜI GIAN THỰC]
 1. CÁC CƠ SỞ & NGƯỜI QUẢN LÝ / CHỦ TRỌ:
 ${khuTroContextText}
 
-2. DANH SÁCH PHÒNG TRỐNG ĐÃ ĐĂNG TIN CÔNG KHAI (${
-      phongTrongDaDangList.length
-    } phòng):
-${phongContextText}
+2. DANH SÁCH PHÒNG TRỐNG SẴN SÀNG (${phongTrongSanSangList.length} phòng):
+${phongSanSangContextText}
 
-3. DANH MỤC TIỆN ÍCH PHÒNG TRỌ (${tienIchList.length} tiện ích):
+3. PHÒNG ĐANG TẠM KHÓA DO CÓ NGƯỜI ĐẶT CỌC (${phongDangDatCocList.length} phòng):
+${phongDangDatCocContextText}
+
+4. DANH MỤC TIỆN ÍCH PHÒNG TRỌ (${tienIchList.length} tiện ích):
 ${tienIchContextText}
 
-4. BẢNG GIÁ ĐIỆN NƯỚC IOT & PHÍ DỊCH VỤ HÀNG THÁNG:
+5. BẢNG GIÁ ĐIỆN NƯỚC IOT & PHÍ DỊCH VỤ HÀNG THÁNG:
 ${dichVuContextText}
+
+6. CHÍNH SÁCH ĐẶT CỌC GIỮ PHÒNG TRỰC TUYẾN:
+${chinhSachDatCocText}
 `.trim();
 
     if (!env.gemini.apiKey) {
       return AiChatService.buildFallbackResponse(
         userQuestion,
-        phongTrongDaDangList,
+        phongTrongSanSangList,
+        phongDangDatCocList,
         chuTroInfo,
         khuTroList,
         phiDichVuList,
@@ -294,7 +331,7 @@ ${dichVuContextText}
       ];
 
       // 3. GENERATION: Tự động thử danh sách Model + Tự động dò ListModels nếu gặp lỗi 404
-      let candidateModels = getCandidateModels();
+      const candidateModels = getCandidateModels();
       let response = null;
       let lastError = null;
 
@@ -320,13 +357,13 @@ ${dichVuContextText}
                       type: Type.ARRAY,
                       items: { type: Type.INTEGER },
                       description:
-                        'Danh sách MaPhong của các phòng trống liên quan trực tiếp đến câu trả lời.',
+                        'Danh sách MaPhong của các phòng trống SẴN SÀNG (chưa bị đặt cọc) liên quan trực tiếp đến câu trả lời.',
                     },
                     suggestedQuestions: {
                       type: Type.ARRAY,
                       items: { type: Type.STRING },
                       description:
-                        'Danh sách 3-4 câu hỏi gợi ý tiếp theo liên quan đến phòng trống, tiện ích hoặc phí dịch vụ.',
+                        'Danh sách 3-4 câu hỏi gợi ý tiếp theo liên quan đến phòng trống, tiện ích, đặt cọc hoặc phí dịch vụ.',
                     },
                   },
                   required: [
@@ -364,7 +401,6 @@ ${dichVuContextText}
 
       response = await tryGenerateWithModels(candidateModels);
 
-      // Nếu tất cả tên mặc định đều 404, tự động hỏi Google API danh sách model thực tế
       if (!response) {
         const discovered = await discoverAvailableModelsFromApi(
           env.gemini.apiKey
@@ -395,12 +431,13 @@ ${dichVuContextText}
         ? parsed.suggestedMaPhongList.map((id) => Number(id))
         : [];
 
-      let suggestedRooms = phongTrongDaDangList.filter((p) =>
+      // Chỉ lọc trong danh sách phòng trống sẵn sàng (chưa bị khóa cọc)
+      let suggestedRooms = phongTrongSanSangList.filter((p) =>
         maPhongIds.includes(Number(p.MaPhong))
       );
 
       if (suggestedRooms.length === 0) {
-        suggestedRooms = phongTrongDaDangList.filter((p) =>
+        suggestedRooms = phongTrongSanSangList.filter((p) =>
           aiReply.toLowerCase().includes(String(p.TenPhong).toLowerCase())
         );
       }
@@ -411,7 +448,7 @@ ${dichVuContextText}
           ? parsed.suggestedQuestions.slice(0, 4)
           : buildDynamicFollowUps(
               userQuestion,
-              phongTrongDaDangList,
+              phongTrongSanSangList,
               tienIchList,
               phiDichVuList
             );
@@ -425,7 +462,8 @@ ${dichVuContextText}
       console.error('Lỗi khi gọi Gemini Flash API:', error);
       return AiChatService.buildFallbackResponse(
         userQuestion,
-        phongTrongDaDangList,
+        phongTrongSanSangList,
+        phongDangDatCocList,
         chuTroInfo,
         khuTroList,
         phiDichVuList,
@@ -437,7 +475,8 @@ ${dichVuContextText}
 
   buildFallbackResponse: (
     userQuestion,
-    phongTrongDaDangList,
+    phongTrongSanSangList,
+    phongDangDatCocList,
     chuTroInfo,
     khuTroList,
     phiDichVuList,
@@ -447,10 +486,29 @@ ${dichVuContextText}
     const q = String(userQuestion || '').toLowerCase();
     const suggestedQuestions = buildDynamicFollowUps(
       userQuestion,
-      phongTrongDaDangList,
+      phongTrongSanSangList,
       tienIchList,
       phiDichVuList
     );
+
+    if (
+      q.includes('cọc') ||
+      q.includes('đặt phòng') ||
+      q.includes('giữ chỗ') ||
+      q.includes('hoàn tiền')
+    ) {
+      return {
+        reply:
+          `Chính sách đặt cọc giữ phòng trực tuyến tại hệ thống Xóm Trọ:\n` +
+          `• Chọn phòng trống trên website và tạo đơn thanh toán VietQR (mã QR có hiệu lực 15 phút).\n` +
+          `• Phòng chỉ được khóa giữ chỗ trong 48 giờ ngay sau khi thanh toán thành công và hệ thống gửi Email biên lai kèm Mã tra cứu.\n` +
+          `• Khi đến xem phòng đúng hẹn, Chủ trọ/Quản lý sẽ hoàn lại 100% tiền cọc (tiền mặt hoặc chuyển khoản) dù bạn chọn thuê hay không thuê.\n` +
+          `• Quá hạn giữ chỗ không đến xem sẽ mất cọc và phòng tự động mở lại.\n\n` +
+          `Bạn có thể bấm vào các phòng trống sẵn sàng bên dưới để xem chi tiết và đặt giữ chỗ ngay nhé!`,
+        suggestedRooms: phongTrongSanSangList.slice(0, 4),
+        suggestedQuestions,
+      };
+    }
 
     if (
       q.includes('tiện ích') ||
@@ -461,7 +519,7 @@ ${dichVuContextText}
       q.includes('nội thất') ||
       q.includes('giờ giấc')
     ) {
-      const matchedRooms = phongTrongDaDangList.filter((p) => {
+      const matchedRooms = phongTrongSanSangList.filter((p) => {
         const tiLower = String(p.DanhSachTienIch || '').toLowerCase();
         if (q.includes('máy lạnh')) return tiLower.includes('máy lạnh');
         if (q.includes('gác')) return tiLower.includes('gác');
@@ -482,7 +540,7 @@ ${dichVuContextText}
                   }`
               )
               .join('\n')
-          : phongTrongDaDangList
+          : phongTrongSanSangList
               .map((p) => `• Phòng ${p.TenPhong}: ${p.DanhSachTienIch}`)
               .join('\n');
 
@@ -493,7 +551,7 @@ ${dichVuContextText}
           `Bạn có thể bấm vào nút "Xem chi tiết phòng" bên dưới để xem chi tiết từng phòng trống nhé!`,
         suggestedRooms: (matchedRooms.length > 0
           ? matchedRooms
-          : phongTrongDaDangList
+          : phongTrongSanSangList
         ).slice(0, 4),
         suggestedQuestions,
       };
@@ -531,26 +589,30 @@ ${dichVuContextText}
           `• Liên hệ Chủ trọ (hỗ trợ mọi cơ sở): ${chuTroInfo.TenChuTro} (${
             chuTroInfo.SDTChuTro || 'Đang cập nhật'
           })`,
-        suggestedRooms: phongTrongDaDangList.slice(0, 2),
+        suggestedRooms: phongTrongSanSangList.slice(0, 2),
         suggestedQuestions,
       };
     }
 
-    if (phongTrongDaDangList.length === 0) {
+    if (phongTrongSanSangList.length === 0) {
+      const lockedNote =
+        phongDangDatCocList.length > 0
+          ? ` (Hiện có ${phongDangDatCocList.length} phòng đang có khách đặt cọc giữ chỗ).`
+          : '';
       return {
         reply:
-          `Hiện tại hệ thống chưa có phòng trống nào đang mở đăng tin cho thuê. ` +
+          `Hiện tại hệ thống chưa có phòng trống nào sẵn sàng nhận đặt mới${lockedNote} ` +
           `Bạn có thể liên hệ trực tiếp Chủ trọ ${
             chuTroInfo.TenChuTro
           } qua SĐT/Zalo: ${
             chuTroInfo.SDTChuTro || 'Đang cập nhật'
-          } để được hỗ trợ báo phòng sớm nhất nhé!`,
+          } để được báo sớm khi có phòng trống nhé!`,
         suggestedRooms: [],
         suggestedQuestions,
       };
     }
 
-    const topRooms = phongTrongDaDangList.slice(0, 4);
+    const topRooms = phongTrongSanSangList.slice(0, 4);
     const roomLines = topRooms
       .map(
         (p) =>
@@ -566,9 +628,9 @@ ${dichVuContextText}
 
     return {
       reply:
-        `Hiện hệ thống đang có ${phongTrongDaDangList.length} phòng trống đã kiểm tra hoàn tất và mở đăng tin:\n\n` +
+        `Hiện hệ thống đang có ${phongTrongSanSangList.length} phòng trống sẵn sàng xem và đặt cọc giữ chỗ:\n\n` +
         `${roomLines}\n\n` +
-        `Bạn hãy bấm trực tiếp vào nút "Xem chi tiết phòng" bên dưới để mở trang chi tiết tin đăng của phòng đó nhé!`,
+        `Bạn hãy bấm trực tiếp vào nút "Xem chi tiết phòng" bên dưới để xem hình ảnh và đặt giữ phòng nhé!`,
       suggestedRooms: topRooms,
       suggestedQuestions,
     };

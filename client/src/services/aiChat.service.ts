@@ -35,7 +35,7 @@ export interface SharedChatState {
 const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
   id: "welcome-ai",
   sender: "ai",
-  text: "Xin chào! Tôi là Trợ lý ảo AI của hệ thống Xóm Trọ. Bạn cần tìm phòng trống theo mức giá, hỏi chi tiết tiện ích đi kèm, bảng phí dịch vụ hàng tháng hay đơn giá điện nước?",
+  text: "Xin chào! Tôi là Trợ lý ảo AI của hệ thống Xóm Trọ. Bạn cần tìm phòng trống theo mức giá, xem tiện ích, hỏi phí dịch vụ & điện nước hay quy định đặt cọc giữ phòng?",
   time: "Bây giờ",
 };
 
@@ -80,7 +80,11 @@ function hydrateFromStorage() {
     if (Array.isArray(parsed?.messages) && parsed.messages.length > 0) {
       sharedState = {
         ...sharedState,
-        messages: parsed.messages,
+        messages: parsed.messages.map((m: ChatMessage) =>
+          m.id === DEFAULT_WELCOME_MESSAGE.id
+            ? { ...m, text: DEFAULT_WELCOME_MESSAGE.text }
+            : m
+        ),
         dynamicQuestions: Array.isArray(parsed?.dynamicQuestions)
           ? parsed.dynamicQuestions
           : [],
@@ -212,9 +216,13 @@ export const aiChatService = {
           : res?.message ||
             "Hiện tại hệ thống tư vấn đang bận, bạn vui lòng thử lại sau giây lát nhé!";
 
+      // Đảm bảo luôn có MaTin = MaPhong để route /tinDang/[MaPhong] hoạt động ổn định
       const suggestedRooms =
         res?.success && Array.isArray(res?.data?.suggestedRooms)
-          ? res.data.suggestedRooms
+          ? res.data.suggestedRooms.map((room) => ({
+              ...room,
+              MaTin: Number(room.MaPhong || room.MaTin),
+            }))
           : [];
 
       const nextDynamicQuestions =
@@ -244,7 +252,7 @@ export const aiChatService = {
       const errorMsg: ChatMessage = {
         id: `ai-err-${Date.now()}`,
         sender: "ai",
-        text: "Không thể kết nối tới máy chủ AI. Bạn vui lòng kiểm tra lại kết nối hoặc xem trực tiếp danh sách tin đăng trên trang nhé!",
+        text: "Không thể kết nối tới máy chủ AI. Bạn vui lòng kiểm tra lại kết nối hoặc xem trực tiếp danh sách phòng trống trên trang nhé!",
         time: formatCurrentTime(),
       };
 

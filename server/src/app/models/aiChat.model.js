@@ -25,17 +25,10 @@ const safeDecryptPhone = (rawVal) => {
 
 const AiChatModel = {
   getRagContextData: async () => {
-    // 1. Lấy các phòng đang trống VÀ đang mở đăng tin (DangHienThi)
-    const sqlPhongDaDangTin = `
-      SELECT 
-        td.MaTin,
-        td.MaPhong,
-        td.MaND,
-        td.TieuDe,
-        td.MoTa,
-        td.NgayDang,
-        td.NgayHetHan,
-        td.TrangThai,
+    // 1. Lấy trực tiếp các phòng đang trống / đang giữ chỗ từ bảng Phong + kiểm tra khóa cọc từ bảng datphong
+    const sqlPhongTrong = `
+      SELECT
+        p.MaPhong,
         p.TenPhong,
         p.DienTich,
         p.Gia,
@@ -46,28 +39,44 @@ const AiChatModel = {
         k.MoTa AS MoTaKhu,
         ttql.HoTen AS TenQuanLy,
         ttql.SDT AS SDTQuanLy,
+        DATE_FORMAT(dp_lock.ThoiGianHetHanGiu, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanGiu,
+        CASE
+          WHEN p.TrangThai = 'DaDatCoc' OR dp_lock.MaPhong IS NOT NULL THEN 1
+          ELSE 0
+        END AS DangDuocDatCoc,
         GROUP_CONCAT(DISTINCT ti.TenTI ORDER BY ti.TenTI SEPARATOR ', ') AS DanhSachTienIch
-      FROM TinDang td
-      INNER JOIN Phong p ON td.MaPhong = p.MaPhong
+      FROM Phong p
       INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
       LEFT JOIN NguoiDung ndql ON k.MaND = ndql.MaND
       LEFT JOIN ThongTinCaNhan ttql ON ndql.MaND = ttql.MaND
       LEFT JOIN ChiTietTienIch ctti ON p.MaPhong = ctti.MaPhong
       LEFT JOIN TienIch ti ON ctti.MaTI = ti.MaTI
-      WHERE p.TrangThai = 'Trong'
-        AND td.TrangThai = 'DangHienThi'
-        AND (td.NgayHetHan IS NULL OR DATE(td.NgayHetHan) >= CURDATE())
-      GROUP BY 
-        td.MaTin, td.MaPhong, td.MaND, td.TieuDe, td.MoTa, td.NgayDang, td.NgayHetHan, td.TrangThai,
-        p.TenPhong, p.DienTich, p.Gia, p.TrangThai,
+      LEFT JOIN (
+        SELECT MaPhong, MAX(ThoiGianHetHanGiu) AS ThoiGianHetHanGiu
+        FROM datphong
+        WHERE TrangThai = 'DaDatCoc'
+          AND (ThoiGianHetHanGiu IS NULL OR ThoiGianHetHanGiu > NOW())
+        GROUP BY MaPhong
+      ) dp_lock ON p.MaPhong = dp_lock.MaPhong
+      WHERE p.TrangThai IN ('Trong', 'DaDatCoc')
+      GROUP BY
+        p.MaPhong, p.TenPhong, p.DienTich, p.Gia, p.TrangThai,
         k.MaKhu, k.TenKhu, k.DiaChi, k.MoTa,
-        ttql.HoTen, ttql.SDT
+        ttql.HoTen, ttql.SDT,
+        dp_lock.MaPhong, dp_lock.ThoiGianHetHanGiu
       ORDER BY k.MaKhu ASC, p.Gia ASC, p.TenPhong ASC
     `;
 
-    // 2. Lấy thông tin Chủ trọ (hỗ trợ chung mọi cơ sở)
+    // 2. Lấy ảnh đại diện ưu tiên (AnhChinh DESC, MaAnh ASC) của từng phòng
+    const sqlAnhPhong = `
+      SELECT MaPhong, DuongDan
+      FROM anhphong
+      ORDER BY AnhChinh DESC, MaAnh ASC
+    `;
+
+    // 3. Lấy thông tin Chủ trọ (hỗ trợ chung mọi cơ sở)
     const sqlChuTro = `
-      SELECT 
+      SELECT
         nd.MaND,
         tt.HoTen AS TenChuTro,
         tt.SDT AS SDTChuTro,
@@ -79,9 +88,9 @@ const AiChatModel = {
       LIMIT 1
     `;
 
-    // 3. Lấy danh sách Khu trọ
+    // 4. Lấy danh sách Khu trọ
     const sqlKhuTro = `
-      SELECT 
+      SELECT
         k.MaKhu,
         k.MaND,
         k.TenKhu,
@@ -95,36 +104,41 @@ const AiChatModel = {
       ORDER BY k.MaKhu ASC
     `;
 
-    // 4. Lấy bảng Phí dịch vụ (MaDV, TenDV, DonGia, DonViTinh)
+    // 5. Lấy bảng Phí dịch vụ (MaDV, TenDV, DonGia, DonViTinh)
     const sqlPhiDichVu = `
       SELECT MaDV, TenDV, DonGia, DonViTinh
       FROM PhiDichVu
       ORDER BY MaDV ASC
     `;
 
-    // 5. Lấy toàn bộ danh mục Tiện ích (MaTI, TenTI, MoTa) kèm các phòng trống đang có tiện ích đó
+    // 6. Lấy toàn bộ danh mục Tiện ích kèm các phòng trống SẴN SÀNG (chưa bị đặt cọc) có tiện ích đó
     const sqlTienIch = `
-      SELECT 
+      SELECT
         ti.MaTI,
         ti.TenTI,
         ti.MoTa,
         GROUP_CONCAT(
-          DISTINCT CASE 
-            WHEN p.TrangThai = 'Trong' AND td.TrangThai = 'DangHienThi' 
-            THEN p.TenPhong 
-            ELSE NULL 
-          END 
+          DISTINCT CASE
+            WHEN p.TrangThai = 'Trong' AND dp_lock.MaPhong IS NULL
+            THEN p.TenPhong
+            ELSE NULL
+          END
           ORDER BY p.TenPhong SEPARATOR ', '
         ) AS DanhSachPhongTrongCoTienIch
       FROM TienIch ti
       LEFT JOIN ChiTietTienIch ctti ON ti.MaTI = ctti.MaTI
       LEFT JOIN Phong p ON ctti.MaPhong = p.MaPhong
-      LEFT JOIN TinDang td ON p.MaPhong = td.MaPhong AND td.TrangThai = 'DangHienThi'
+      LEFT JOIN (
+        SELECT DISTINCT MaPhong
+        FROM datphong
+        WHERE TrangThai = 'DaDatCoc'
+          AND (ThoiGianHetHanGiu IS NULL OR ThoiGianHetHanGiu > NOW())
+      ) dp_lock ON p.MaPhong = dp_lock.MaPhong
       GROUP BY ti.MaTI, ti.TenTI, ti.MoTa
       ORDER BY ti.MaTI ASC
     `;
 
-    // 6. Lấy đơn giá điện nước hiện hành
+    // 7. Lấy đơn giá điện nước hiện hành
     const sqlGiaDienNuoc = `
       SELECT MaGia, GiaDien, GiaNuoc, NgayApDung
       FROM GiaDienNuoc
@@ -134,19 +148,29 @@ const AiChatModel = {
 
     const [
       [phongRows],
+      [anhRows],
       [chuTroRows],
       [khuTroRows],
       [phiDichVuRows],
       [tienIchRows],
       [giaDienNuocRows],
     ] = await Promise.all([
-      db.execute(sqlPhongDaDangTin),
+      db.execute(sqlPhongTrong),
+      db.execute(sqlAnhPhong).catch(() => [[]]),
       db.execute(sqlChuTro),
       db.execute(sqlKhuTro),
       db.execute(sqlPhiDichVu),
       db.execute(sqlTienIch),
       db.execute(sqlGiaDienNuoc).catch(() => [[]]),
     ]);
+
+    const anhDaiDienMap = new Map();
+    for (const img of anhRows || []) {
+      const maPhong = Number(img.MaPhong);
+      if (!anhDaiDienMap.has(maPhong) && img.DuongDan) {
+        anhDaiDienMap.set(maPhong, img.DuongDan);
+      }
+    }
 
     const rawChuTro = chuTroRows[0] || {};
     const chuTroInfo = {
@@ -163,24 +187,26 @@ const AiChatModel = {
       SDTChuTro: chuTroInfo.SDTChuTro,
     }));
 
-    const phongTrongDaDangList = (phongRows || []).map((row) => {
+    const allCandidateRooms = (phongRows || []).map((row) => {
       const sdtQuanLy = safeDecryptPhone(row.SDTQuanLy);
+      const maPhong = Number(row.MaPhong);
+      const dangDuocDatCoc = Number(row.DangDuocDatCoc) === 1;
+
       return {
-        MaTin: Number(row.MaTin),
-        MaPhong: Number(row.MaPhong),
-        MaND: Number(row.MaND),
-        TieuDe: row.TieuDe || `Cho thuê phòng ${row.TenPhong} - ${row.TenKhu}`,
-        MoTa: row.MoTa || '',
-        NgayDang: row.NgayDang,
-        NgayHetHan: row.NgayHetHan,
-        TrangThai: row.TrangThai || 'DangHienThi',
+        MaTin: maPhong, // Giữ tương thích ngược cho route /tinDang/${MaPhong} và kiểu TinDangItem
+        MaPhong: maPhong,
         TenPhong: row.TenPhong,
+        TieuDe: `Phòng ${row.TenPhong} - ${row.TenKhu}`,
         DienTich: Number(row.DienTich) || 0,
         Gia: Number(row.Gia) || 0,
         TrangThaiPhong: row.TrangThaiPhong || 'Trong',
+        DangDuocDatCoc: dangDuocDatCoc,
+        ThoiGianHetHanGiu: row.ThoiGianHetHanGiu || null,
+        AnhDaiDien: anhDaiDienMap.get(maPhong) || null,
         MaKhu: Number(row.MaKhu),
         TenKhu: row.TenKhu,
         DiaChiKhu: row.DiaChiKhu || '',
+        MoTaKhu: row.MoTaKhu || '',
         DanhSachTienIch: row.DanhSachTienIch || 'Cơ bản',
         TenQuanLy: row.TenQuanLy || `Quản lý ${row.TenKhu}`,
         SDTQuanLy: sdtQuanLy,
@@ -190,8 +216,16 @@ const AiChatModel = {
       };
     });
 
+    const phongTrongSanSangList = allCandidateRooms.filter(
+      (r) => !r.DangDuocDatCoc
+    );
+    const phongDangDatCocList = allCandidateRooms.filter(
+      (r) => r.DangDuocDatCoc
+    );
+
     return {
-      phongTrongDaDangList,
+      phongTrongSanSangList,
+      phongDangDatCocList,
       chuTroInfo,
       khuTroList,
       phiDichVuList: phiDichVuRows || [],
