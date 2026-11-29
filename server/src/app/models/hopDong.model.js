@@ -172,7 +172,7 @@ const HopDongModel = {
         (
           SELECT COUNT(*) 
           FROM chitiethopdongthue ct 
-          WHERE ct.MaHDT = hdt.MaHDT AND ct.NgayDi IS NULL
+          WHERE ct.MaHDT = hdt.MaHDT AND (ct.NgayDi IS NULL OR ct.NgayDi > CURDATE())
         ) AS SoThanhVien
       FROM hopdongthue hdt
       INNER JOIN phong p ON hdt.MaPhong = p.MaPhong

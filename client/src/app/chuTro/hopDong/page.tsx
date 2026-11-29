@@ -209,7 +209,7 @@ export default function QuanLyHopDongPage() {
             <div className="mb-5 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200 pb-4">
               <div>
                 <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-                  Quản Lý Hợp Đồng Thuê Phòng
+                  Quản Lý Hợp Đồng Thuê
                 </h1>
                 <p className="mt-1 text-sm text-slate-500">
                   Thiết lập tạo mới, chỉnh sửa, tra cứu, xem PDF và xuất hợp đồng bản cứng tự động điền thông tin.

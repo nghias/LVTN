@@ -1,5 +1,13 @@
 // client/src/types/hopDong.type.ts
 
+export type TrangThaiTamTru =
+  | "ChuaDangKy"
+  | "DangCho"
+  | "DaDangKy"
+  | "DaGiaHan"
+  | "HetHan"
+  | "DaHuyTamTru";
+
 export interface ThanhVienHopDong {
   MaND: number;
   MaHDT?: number;
@@ -15,8 +23,8 @@ export interface ThanhVienHopDong {
   NgheNghiep?: string | null;
   NgayVao: string;
   NgayDi: string | null;
-  VaiTro: 'DaiDien' | 'ThanhVien';
-  TamTru: 'ChuaDangKy' | 'DaDangKy' | 'DangCho';
+  VaiTro: "DaiDien" | "ThanhVien";
+  TamTru: TrangThaiTamTru;
   DanhSachMaThe?: string;
   SoLuongThe?: number;
 }
@@ -76,11 +84,6 @@ export interface ChiTietHopDongFull extends HopDongItem {
   SDTChuTro: string;
   EmailChuTro: string | null;
   DiaChiChuTro: string | null;
-  ThongTinThanhToan: {
-    TenNganHang: string;
-    STK: string;
-    ChuTaiKhoan: string;
-  } | null;
   DanhSachThanhVien: ThanhVienHopDong[];
   ThanhVienCungPhong: ThanhVienHopDong[];
   DanhSachTienIch: TienIchItem[];

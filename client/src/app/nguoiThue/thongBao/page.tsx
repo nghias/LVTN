@@ -287,357 +287,362 @@ export default function NguoiThueThongBaoPage() {
   return (
     <ProtectedRoute allowedRoles={["KhachThue"]}>
       {(user) => (
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
-          {/* Banner tiêu đề & Nút Báo cáo sự cố */}
+        <div className="min-h-screen bg-slate-50 text-slate-900">
+          {/* Header tràn toàn chiều ngang */}
           <NguoiThueHeader user={user} />
-          <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="text-lg sm:text-xl font-bold text-slate-900">
-                  Thông báo & Phản ánh sự cố
-                </h1>
-                {thongTinPhong && (
-                  <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#00FFCC]/30 text-slate-900 border border-[#00FFCC]">
-                    {thongTinPhong.TenPhong} • {thongTinPhong.TenKhu}
-                  </span>
-                )}
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Theo dõi thông báo từ Ban quản lý và gửi yêu cầu hỗ trợ, báo cáo
-                sự cố kỹ thuật tại phòng của bạn.
-              </p>
-            </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
-              {unreadCount > 0 && (
-                <button
-                  type="button"
-                  onClick={handleMarkAllRead}
-                  className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer transition"
-                >
-                  Đánh dấu đọc tất cả ({unreadCount})
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  setCreateError("");
-                  setOpenCreateModal(true);
-                }}
-                className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 text-slate-900 text-xs font-bold shadow-xs cursor-pointer transition flex items-center gap-1.5"
-              >
-                <span>+ Báo cáo sự cố / Gửi phản ánh</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Thanh công cụ: Tabs + Bộ lọc tìm kiếm */}
-          <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              {/* Chuyển Tab Đã nhận / Đã gửi */}
-              <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTab("da_nhan");
-                    setSelectedDetail(null);
-                  }}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition flex items-center gap-1.5 ${
-                    tab === "da_nhan"
-                      ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
-                >
-                  <span>Hộp thư đến</span>
-                  {unreadCount > 0 && (
-                    <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white">
-                      {unreadCount}
+          {/* Nội dung chính */}
+          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
+            {/* Banner tiêu đề & Nút Báo cáo sự cố */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <div className="flex items-center gap-2.5 flex-wrap">
+                  <h1 className="text-lg sm:text-xl font-bold text-slate-900">
+                    Thông báo & Phản ánh sự cố
+                  </h1>
+                  {thongTinPhong && (
+                    <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#00FFCC]/30 text-slate-900 border border-[#00FFCC]">
+                      {thongTinPhong.TenPhong} • {thongTinPhong.TenKhu}
                     </span>
                   )}
-                </button>
+                </div>
+                <p className="text-xs text-slate-500 mt-1">
+                  Theo dõi thông báo từ Ban quản lý và gửi yêu cầu hỗ trợ, báo
+                  cáo sự cố kỹ thuật tại phòng của bạn.
+                </p>
+              </div>
 
+              <div className="flex items-center gap-2.5 shrink-0">
+                {unreadCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={handleMarkAllRead}
+                    className="px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer transition"
+                  >
+                    Đánh dấu đọc tất cả ({unreadCount})
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
-                    setTab("da_gui");
-                    setSelectedDetail(null);
+                    setCreateError("");
+                    setOpenCreateModal(true);
                   }}
-                  className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
-                    tab === "da_gui"
-                      ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  }`}
+                  className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 text-slate-900 text-xs font-bold shadow-xs cursor-pointer transition flex items-center gap-1.5"
                 >
-                  Phản ánh đã gửi
+                  <span>+ Báo cáo sự cố / Gửi phản ánh</span>
                 </button>
               </div>
+            </div>
 
-              {/* Bộ lọc Trạng thái đọc (Chỉ hiện ở Hộp thư đến) */}
-              {tab === "da_nhan" && (
-                <div className="flex items-center gap-1.5">
-                  {[
-                    { label: "Tất cả", value: "" },
-                    { label: "Chưa đọc", value: "ChuaDoc" },
-                    { label: "Đã đọc", value: "DaDoc" },
-                  ].map((st) => (
-                    <button
-                      key={st.value}
-                      type="button"
-                      onClick={() =>
-                        setTrangThai(st.value as "" | "ChuaDoc" | "DaDoc")
-                      }
-                      className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition ${
-                        trangThai === st.value
-                          ? "bg-slate-900 text-white"
-                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                      }`}
-                    >
-                      {st.label}
-                    </button>
-                  ))}
+            {/* Thanh công cụ: Tabs + Bộ lọc tìm kiếm */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                {/* Chuyển Tab Đã nhận / Đã gửi */}
+                <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("da_nhan");
+                      setSelectedDetail(null);
+                    }}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition flex items-center gap-1.5 ${
+                      tab === "da_nhan"
+                        ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <span>Hộp thư đến</span>
+                    {unreadCount > 0 && (
+                      <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTab("da_gui");
+                      setSelectedDetail(null);
+                    }}
+                    className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
+                      tab === "da_gui"
+                        ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    Phản ánh đã gửi
+                  </button>
                 </div>
-              )}
-            </div>
 
-            {/* Ô tìm kiếm & Chọn Loại thông báo */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-              <div className="sm:col-span-2">
-                <input
-                  type="text"
-                  value={keyword}
-                  onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="Tìm theo tiêu đề, nội dung hoặc tên người gửi..."
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 focus:outline-none focus:border-teal-500"
-                />
-              </div>
-              <div>
-                <select
-                  value={maLTB}
-                  onChange={(e) => setMaLTB(e.target.value)}
-                  className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 bg-white focus:outline-none focus:border-teal-500"
-                >
-                  <option value="">-- Tất cả loại thông báo --</option>
-                  {loaiThongBaoList.map((ltb) => (
-                    <option key={ltb.MaLTB} value={ltb.MaLTB}>
-                      {ltb.TenLTB}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            </div>
-          </div>
-
-          {/* Bố cục 2 cột: Danh sách bên trái - Chi tiết & Phản hồi bên phải */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Cột trái: Danh sách thông báo (5 cột) */}
-            <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
-              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-800">
-                  Danh sách ({items.length})
-                </span>
-              </div>
-
-              <div className="divide-y divide-slate-100 max-h-160 overflow-y-auto">
-                {loading ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
-                    Đang tải danh sách thông báo...
-                  </div>
-                ) : items.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-slate-400">
-                    Không có thông báo nào phù hợp.
-                  </div>
-                ) : (
-                  items.map((item) => {
-                    const isUnread =
-                      tab === "da_nhan" && item.TrangThai === "ChuaDoc";
-                    const isSelected = selectedDetail?.MaTB === item.MaTB;
-
-                    return (
-                      <div
-                        key={item.MaTB}
-                        onClick={() => handleSelectItem(item)}
-                        className={`p-4 cursor-pointer transition ${
-                          isSelected
-                            ? "bg-[#00FFCC]/25 border-l-4 border-teal-500"
-                            : isUnread
-                              ? "bg-[#00FFCC]/10 hover:bg-[#00FFCC]/20"
-                              : "bg-white hover:bg-slate-50"
+                {/* Bộ lọc Trạng thái đọc (Chỉ hiện ở Hộp thư đến) */}
+                {tab === "da_nhan" && (
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      { label: "Tất cả", value: "" },
+                      { label: "Chưa đọc", value: "ChuaDoc" },
+                      { label: "Đã đọc", value: "DaDoc" },
+                    ].map((st) => (
+                      <button
+                        key={st.value}
+                        type="button"
+                        onClick={() =>
+                          setTrangThai(st.value as "" | "ChuaDoc" | "DaDoc")
+                        }
+                        className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition ${
+                          trangThai === st.value
+                            ? "bg-slate-900 text-white"
+                            : "bg-slate-100 text-slate-600 hover:bg-slate-200"
                         }`}
                       >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
-                              {item.TenLTB}
-                            </span>
-                            {(item.SoPhanHoi || 0) > 0 && (
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700">
-                                {item.SoPhanHoi} phản hồi
-                              </span>
-                            )}
-                          </div>
-                          {isUnread && (
-                            <span className="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0 mt-1" />
-                          )}
-                        </div>
+                        {st.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
 
-                        <h3
-                          className={`text-xs text-slate-900 mt-1.5 line-clamp-1 ${
-                            isUnread ? "font-bold" : "font-semibold"
+              {/* Ô tìm kiếm & Chọn Loại thông báo */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div className="sm:col-span-2">
+                  <input
+                    type="text"
+                    value={keyword}
+                    onChange={(e) => setKeyword(e.target.value)}
+                    placeholder="Tìm theo tiêu đề, nội dung hoặc tên người gửi..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-500"
+                  />
+                </div>
+                <div>
+                  <select
+                    value={maLTB}
+                    onChange={(e) => setMaLTB(e.target.value)}
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-200 text-xs text-slate-900 bg-white focus:outline-none focus:border-teal-500"
+                  >
+                    <option value="">-- Tất cả loại thông báo --</option>
+                    {loaiThongBaoList.map((ltb) => (
+                      <option key={ltb.MaLTB} value={ltb.MaLTB}>
+                        {ltb.TenLTB}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            {/* Bố cục 2 cột: Danh sách bên trái - Chi tiết & Phản hồi bên phải */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              {/* Cột trái: Danh sách thông báo (5 cột) */}
+              <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+                <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    Danh sách ({items.length})
+                  </span>
+                </div>
+
+                <div className="divide-y divide-slate-100 max-h-160 overflow-y-auto">
+                  {loading ? (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      Đang tải danh sách thông báo...
+                    </div>
+                  ) : items.length === 0 ? (
+                    <div className="p-8 text-center text-xs text-slate-400">
+                      Không có thông báo nào phù hợp.
+                    </div>
+                  ) : (
+                    items.map((item) => {
+                      const isUnread =
+                        tab === "da_nhan" && item.TrangThai === "ChuaDoc";
+                      const isSelected = selectedDetail?.MaTB === item.MaTB;
+
+                      return (
+                        <div
+                          key={item.MaTB}
+                          onClick={() => handleSelectItem(item)}
+                          className={`p-4 cursor-pointer transition ${
+                            isSelected
+                              ? "bg-[#00FFCC]/25 border-l-4 border-teal-500"
+                              : isUnread
+                                ? "bg-[#00FFCC]/10 hover:bg-[#00FFCC]/20"
+                                : "bg-white hover:bg-slate-50"
                           }`}
                         >
-                          {item.TieuDe}
-                        </h3>
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                                {item.TenLTB}
+                              </span>
+                              {(item.SoPhanHoi || 0) > 0 && (
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700">
+                                  {item.SoPhanHoi} phản hồi
+                                </span>
+                              )}
+                            </div>
+                            {isUnread && (
+                              <span className="w-2.5 h-2.5 rounded-full bg-teal-500 shrink-0 mt-1" />
+                            )}
+                          </div>
 
-                        <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
-                          {item.NoiDung}
-                        </p>
+                          <h3
+                            className={`text-xs text-slate-900 mt-1.5 line-clamp-1 ${
+                              isUnread ? "font-bold" : "font-semibold"
+                            }`}
+                          >
+                            {item.TieuDe}
+                          </h3>
 
-                        <div className="flex items-center justify-between mt-2.5 text-[11px] text-slate-400">
-                          <span>
-                            Người gửi:{" "}
-                            <strong className="text-slate-600">
-                              {item.TenNguoiGui}
-                            </strong>
-                          </span>
-                          <span>{formatDateTime(item.NgayGui)}</span>
+                          <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
+                            {item.NoiDung}
+                          </p>
+
+                          <div className="flex items-center justify-between mt-2.5 text-[11px] text-slate-400">
+                            <span>
+                              Người gửi:{" "}
+                              <strong className="text-slate-600">
+                                {item.TenNguoiGui}
+                              </strong>
+                            </span>
+                            <span>{formatDateTime(item.NgayGui)}</span>
+                          </div>
                         </div>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+
+              {/* Cột phải: Nội dung chi tiết & Trả lời thông báo (7 cột) */}
+              <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col min-h-120">
+                {detailLoading ? (
+                  <div className="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
+                    Đang tải chi tiết thông báo...
+                  </div>
+                ) : !selectedDetail ? (
+                  <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
+                    <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-[#00FFCC] flex items-center justify-center text-slate-700 mb-3 font-bold">
+                      🔔
+                    </div>
+                    <p className="font-bold text-slate-800">
+                      Chọn một thông báo để xem chi tiết
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1 max-w-sm">
+                      Bạn có thể xem toàn bộ nội dung thông báo từ Ban quản lý
+                      và gửi phản hồi trao đổi trực tiếp tại đây.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {/* Header chi tiết */}
+                    <div className="p-5 bg-slate-50 border-b border-slate-200">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900">
+                          {selectedDetail.TenLTB}
+                        </span>
+                        <span className="text-xs text-slate-400">
+                          Ngày gửi: {formatDateTime(selectedDetail.NgayGui)}
+                        </span>
                       </div>
-                    );
-                  })
+                      <h2 className="text-base font-bold text-slate-900 mt-2">
+                        {selectedDetail.TieuDe}
+                      </h2>
+                      <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-600">
+                        <span>
+                          Từ: <strong>{selectedDetail.TenNguoiGui}</strong>
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
+                          {getRoleLabel(selectedDetail.QuyenNguoiGui)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Nội dung chính & Danh sách phản hồi */}
+                    <div className="p-5 space-y-5 flex-1 max-h-105 overflow-y-auto">
+                      {/* Nội dung gốc */}
+                      <div className="p-4 rounded-2xl bg-[#00FFCC]/10 border border-teal-200">
+                        <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
+                          {selectedDetail.NoiDung}
+                        </p>
+                      </div>
+
+                      {/* Luồng trao đổi / Phản hồi */}
+                      <div className="space-y-3">
+                        <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                          Trao đổi & Phản hồi (
+                          {selectedDetail.dsPhanHoi?.length || 0})
+                        </h4>
+
+                        {selectedDetail.dsPhanHoi?.length === 0 ? (
+                          <p className="text-xs text-slate-400 italic">
+                            Chưa có phản hồi nào cho thông báo này.
+                          </p>
+                        ) : (
+                          selectedDetail.dsPhanHoi.map((rep) => (
+                            <div
+                              key={rep.MaTB}
+                              className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
+                            >
+                              <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <div className="flex items-center gap-2">
+                                  <span className="text-xs font-bold text-slate-900">
+                                    {rep.TenNguoiGui}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
+                                    {getRoleLabel(rep.QuyenNguoiGui)}
+                                  </span>
+                                </div>
+                                <span className="text-[11px] text-slate-400">
+                                  {formatDateTime(rep.NgayGui)}
+                                </span>
+                              </div>
+                              <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                                {rep.NoiDung}
+                              </p>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Khung nhập trả lời thông báo */}
+                    <form
+                      onSubmit={handleReplySubmit}
+                      className="p-4 bg-slate-50 border-t border-slate-200 space-y-2"
+                    >
+                      {replyMessage && (
+                        <p
+                          className={`text-xs font-semibold ${
+                            replyMessage.type === "success"
+                              ? "text-teal-700"
+                              : "text-red-600"
+                          }`}
+                        >
+                          {replyMessage.text}
+                        </p>
+                      )}
+
+                      <div className="flex items-end gap-2.5">
+                        <textarea
+                          rows={2}
+                          value={replyText}
+                          onChange={(e) => setReplyText(e.target.value)}
+                          placeholder="Nhập nội dung phản hồi cho thông báo này..."
+                          className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-teal-500 resize-none"
+                        />
+                        <button
+                          type="submit"
+                          disabled={sendingReply || !replyText.trim()}
+                          className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold shrink-0 cursor-pointer transition"
+                        >
+                          {sendingReply ? "Đang gửi..." : "Gửi trả lời"}
+                        </button>
+                      </div>
+                    </form>
+                  </>
                 )}
               </div>
             </div>
-
-            {/* Cột phải: Nội dung chi tiết & Trả lời thông báo (7 cột) */}
-            <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col min-h-120">
-              {detailLoading ? (
-                <div className="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
-                  Đang tải chi tiết thông báo...
-                </div>
-              ) : !selectedDetail ? (
-                <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-                  <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-[#00FFCC] flex items-center justify-center text-slate-700 mb-3 font-bold">
-                    🔔
-                  </div>
-                  <p className="font-bold text-slate-800">
-                    Chọn một thông báo để xem chi tiết
-                  </p>
-                  <p className="text-xs text-slate-400 mt-1 max-w-sm">
-                    Bạn có thể xem toàn bộ nội dung thông báo từ Ban quản lý và
-                    gửi phản hồi trao đổi trực tiếp tại đây.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  {/* Header chi tiết */}
-                  <div className="p-5 bg-slate-50 border-b border-slate-200">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                      <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900">
-                        {selectedDetail.TenLTB}
-                      </span>
-                      <span className="text-xs text-slate-400">
-                        Ngày gửi: {formatDateTime(selectedDetail.NgayGui)}
-                      </span>
-                    </div>
-                    <h2 className="text-base font-bold text-slate-900 mt-2">
-                      {selectedDetail.TieuDe}
-                    </h2>
-                    <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-600">
-                      <span>
-                        Từ: <strong>{selectedDetail.TenNguoiGui}</strong>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-200 text-slate-700">
-                        {getRoleLabel(selectedDetail.QuyenNguoiGui)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Nội dung chính & Danh sách phản hồi */}
-                  <div className="p-5 space-y-5 flex-1 max-h-105 overflow-y-auto">
-                    {/* Nội dung gốc */}
-                    <div className="p-4 rounded-2xl bg-[#00FFCC]/10 border border-teal-200">
-                      <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
-                        {selectedDetail.NoiDung}
-                      </p>
-                    </div>
-
-                    {/* Luồng trao đổi / Phản hồi */}
-                    <div className="space-y-3">
-                      <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
-                        Trao đổi & Phản hồi (
-                        {selectedDetail.dsPhanHoi?.length || 0})
-                      </h4>
-
-                      {selectedDetail.dsPhanHoi?.length === 0 ? (
-                        <p className="text-xs text-slate-400 italic">
-                          Chưa có phản hồi nào cho thông báo này.
-                        </p>
-                      ) : (
-                        selectedDetail.dsPhanHoi.map((rep) => (
-                          <div
-                            key={rep.MaTB}
-                            className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
-                          >
-                            <div className="flex items-center justify-between gap-2 mb-1.5">
-                              <div className="flex items-center gap-2">
-                                <span className="text-xs font-bold text-slate-900">
-                                  {rep.TenNguoiGui}
-                                </span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
-                                  {getRoleLabel(rep.QuyenNguoiGui)}
-                                </span>
-                              </div>
-                              <span className="text-[11px] text-slate-400">
-                                {formatDateTime(rep.NgayGui)}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
-                              {rep.NoiDung}
-                            </p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Khung nhập trả lời thông báo */}
-                  <form
-                    onSubmit={handleReplySubmit}
-                    className="p-4 bg-slate-50 border-t border-slate-200 space-y-2"
-                  >
-                    {replyMessage && (
-                      <p
-                        className={`text-xs font-semibold ${
-                          replyMessage.type === "success"
-                            ? "text-teal-700"
-                            : "text-red-600"
-                        }`}
-                      >
-                        {replyMessage.text}
-                      </p>
-                    )}
-
-                    <div className="flex items-end gap-2.5">
-                      <textarea
-                        rows={2}
-                        value={replyText}
-                        onChange={(e) => setReplyText(e.target.value)}
-                        placeholder="Nhập nội dung phản hồi cho thông báo này..."
-                        className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 focus:outline-none focus:border-teal-500 resize-none"
-                      />
-                      <button
-                        type="submit"
-                        disabled={sendingReply || !replyText.trim()}
-                        className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold shrink-0 cursor-pointer transition"
-                      >
-                        {sendingReply ? "Đang gửi..." : "Gửi trả lời"}
-                      </button>
-                    </div>
-                  </form>
-                </>
-              )}
-            </div>
-          </div>
+          </main>
 
           {/* Modal Báo cáo sự cố / Gửi phản ánh mới */}
           {openCreateModal && (
@@ -696,7 +701,7 @@ export default function NguoiThueThongBaoPage() {
                       value={formTieuDe}
                       onChange={(e) => setFormTieuDe(e.target.value)}
                       placeholder="VD: Hỏng vòi nước phòng tắm / Báo sự cố mất điện..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-teal-500"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-500"
                     />
                   </div>
 
@@ -709,7 +714,7 @@ export default function NguoiThueThongBaoPage() {
                       value={formNoiDung}
                       onChange={(e) => setFormNoiDung(e.target.value)}
                       placeholder="Mô tả chi tiết tình trạng sự cố hoặc nội dung cần Ban quản lý hỗ trợ..."
-                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-xs text-slate-900 focus:outline-none focus:border-teal-500 resize-none"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 focus:outline-none focus:border-teal-500 resize-none"
                     />
                   </div>
 

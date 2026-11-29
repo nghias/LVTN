@@ -431,29 +431,6 @@ export function HopDongA4View({
               {nfc(hopDong.SDTChuTro, "........................")}
             </strong>
           </div>
-          <div className="clause-item">
-            - Tài khoản ngân hàng nhận thanh toán: Số tài khoản:{" "}
-            <strong>
-              {nfc(
-                hopDong.ThongTinThanhToan?.STK,
-                "................................",
-              )}
-            </strong>{" "}
-            tại Ngân hàng:{" "}
-            <strong>
-              {nfc(
-                hopDong.ThongTinThanhToan?.TenNganHang,
-                "................................",
-              )}
-            </strong>{" "}
-            – Chủ tài khoản:{" "}
-            <strong>
-              {nfc(
-                hopDong.ThongTinThanhToan?.ChuTaiKhoan || hopDong.TenChuTro,
-                "................................",
-              )}
-            </strong>
-          </div>
 
           {/* MỤC II: BÊN B */}
           <div className="avoid-break">

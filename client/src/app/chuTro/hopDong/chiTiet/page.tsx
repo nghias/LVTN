@@ -49,7 +49,6 @@ function NoiDungChiTietHopDong() {
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [dangTaoPdf, setDangTaoPdf] = useState<boolean>(false);
   const [dangTaiVe, setDangTaiVe] = useState<boolean>(false);
-  const [maNDDungTen, setMaNDDungTen] = useState<number | null>(null);
 
   // 1. Tải dữ liệu chi tiết hợp đồng
   useEffect(() => {
@@ -64,14 +63,6 @@ function NoiDungChiTietHopDong() {
       .xemChiTiet(maHDT)
       .then((data) => {
         setHopDong(data);
-        const ds =
-          data.ThanhVienCungPhong && data.ThanhVienCungPhong.length > 0
-            ? data.ThanhVienCungPhong
-            : data.DanhSachThanhVien || [];
-        if (ds.length > 0) {
-          const daiDien = ds.find((tv) => tv.VaiTro === "DaiDien") || ds[0];
-          setMaNDDungTen(daiDien.MaND);
-        }
       })
       .catch((error: any) => {
         alert(error.message || "Không thể tải chi tiết hợp đồng");
@@ -113,7 +104,7 @@ function NoiDungChiTietHopDong() {
     capNhatKichThuocManHinh();
     window.addEventListener("resize", capNhatKichThuocManHinh);
     return () => window.removeEventListener("resize", capNhatKichThuocManHinh);
-  }, [hopDong, tabHienThi, maNDDungTen, cheDoPhongToMobile, cheDoXem]);
+  }, [hopDong, tabHienThi, cheDoPhongToMobile, cheDoXem]);
 
   useEffect(() => {
     if (!paperContentRef.current) return;
@@ -123,7 +114,7 @@ function NoiDungChiTietHopDong() {
       }
     }, 150);
     return () => clearTimeout(timer);
-  }, [hopDong, tabHienThi, maNDDungTen, tyLeThuPhong]);
+  }, [hopDong, tabHienThi, tyLeThuPhong]);
 
   const layCauHinhHtml2Pdf = (tenFile: string) => ({
     margin: [15, 18, 15, 15],
@@ -200,7 +191,7 @@ function NoiDungChiTietHopDong() {
       }, 250);
       return () => clearTimeout(timer);
     }
-  }, [hopDong, maNDDungTen, tabHienThi, cheDoXem, laManHinhNho]);
+  }, [hopDong, tabHienThi, cheDoXem, laManHinhNho]);
 
   const tatCaThanhVien =
     hopDong?.ThanhVienCungPhong && hopDong.ThanhVienCungPhong.length > 0
@@ -208,9 +199,7 @@ function NoiDungChiTietHopDong() {
       : hopDong?.DanhSachThanhVien || [];
 
   const nguoiDaiDien =
-    tatCaThanhVien.find((tv) => tv.MaND === maNDDungTen) ||
-    tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien") ||
-    tatCaThanhVien[0];
+    tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien") || tatCaThanhVien[0];
 
   const xuLyTaiFilePdf = async () => {
     if (!pdfExportRef.current || !hopDong) return;
@@ -271,31 +260,6 @@ function NoiDungChiTietHopDong() {
 
                 {hopDong && (
                   <div className="flex flex-wrap items-center gap-2">
-                    {tatCaThanhVien.length > 1 && (
-                      <div className="flex w-full items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs sm:w-auto">
-                        <span className="font-semibold text-slate-600">
-                          Đứng tên:
-                        </span>
-                        <select
-                          value={maNDDungTen || ""}
-                          onChange={(e) =>
-                            setMaNDDungTen(Number(e.target.value))
-                          }
-                          className="max-w-[180px] truncate rounded-lg border border-slate-200 bg-white px-2 py-1 font-bold text-[#0F172A] outline-none focus:border-[#00E6B8] sm:max-w-none"
-                        >
-                          {tatCaThanhVien.map((tv) => (
-                            <option key={tv.MaND} value={tv.MaND}>
-                              {nfc(tv.HoTen)} (
-                              {tv.VaiTro === "DaiDien"
-                                ? "Đại diện"
-                                : "Thành viên"}
-                              )
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
                     <div className="flex w-full rounded-xl bg-slate-100 p-1 text-xs sm:w-auto">
                       <button
                         type="button"
@@ -361,7 +325,7 @@ function NoiDungChiTietHopDong() {
                       disabled={dangTaiVe}
                       className="flex-1 cursor-pointer rounded-xl bg-[#00F5C4] px-4 py-2 text-center text-xs font-bold text-[#0F172A] shadow-2xs transition hover:bg-[#00E0B0] disabled:opacity-60 sm:flex-initial"
                     >
-                      {dangTaiVe ? "Đang tạo PDF..." : "⬇ Tải hợp đồng (PDF A4)"}
+                      {dangTaiVe ? "Đang tạo PDF..." : "Tải hợp đồng (PDF A4)"}
                     </button>
                   </div>
                 )}
@@ -423,7 +387,6 @@ function NoiDungChiTietHopDong() {
                     >
                       <HopDongA4View
                         hopDong={hopDong}
-                        maNDDungTen={maNDDungTen}
                         tabHienThi={tabHienThi}
                       />
                     </div>
@@ -434,7 +397,6 @@ function NoiDungChiTietHopDong() {
                 <div className="pointer-events-none fixed top-0 -left-[9999px] w-[177mm] bg-white text-black">
                   <HopDongA4View
                     hopDong={hopDong}
-                    maNDDungTen={maNDDungTen}
                     tabHienThi={tabHienThi}
                     contractRef={pdfExportRef}
                   />

@@ -1,11 +1,11 @@
 // server/src/app/controllers/hopDong.controller.js
-const HopDongModel = require('../models/hopDong.model');
-const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
-const ThongBaoModel = require('../models/thongBao.model');
-const TamTruModel = require('../models/tamTru.model');
-const { emitThongBaoMoi } = require('../../services/socket.service');
+const HopDongModel = require("../models/hopDong.model");
+const ChiTietHopDongModel = require("../models/chiTietHopDong.model");
+const ThongBaoModel = require("../models/thongBao.model");
+const TamTruModel = require("../models/tamTru.model");
+const { emitThongBaoMoi } = require("../../services/socket.service");
 
-const TRANG_THAI_HOP_LE = ['ConHieuLuc', 'HetHan', 'DaHuy'];
+const TRANG_THAI_HOP_LE = ["ConHieuLuc", "HetHan", "DaHuy"];
 
 // Hàm phụ lấy MaND từ JWT Cookie (req.user.maND) hoặc từ query/body
 function extractCurrentMaND(req) {
@@ -18,6 +18,19 @@ function extractCurrentMaND(req) {
   );
 }
 
+// Lấy ngày hiện tại YYYY-MM-DD chuẩn múi giờ Việt Nam
+function getTodayVN() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+  }).format(new Date());
+}
+
+// Thành viên chỉ tính là đã chuyển đi thực tế khi NgayDi <= hôm nay
+function isMemberMovedOut(ngayDi, todayVN = getTodayVN()) {
+  if (!ngayDi) return false;
+  return String(ngayDi).slice(0, 10) <= todayVN;
+}
+
 // [BẢO MẬT]: Chỉ lấy MaND từ JWT đã xác thực (req.user) cho các tác vụ nhạy cảm
 function extractVerifiedMaND(req) {
   const rawId = req.user?.maND ?? req.user?.MaND ?? req.user?.id ?? null;
@@ -26,16 +39,17 @@ function extractVerifiedMaND(req) {
 }
 
 // Hàm làm sạch chuỗi đầu vào (chống XSS trong nội dung thông báo)
-function sanitizeText(str = '', maxLength = 1000) {
-  return String(str)
-    .replace(/[<>]/g, '')
-    .trim()
-    .slice(0, maxLength);
+function sanitizeText(str = "", maxLength = 1000) {
+  return String(str).replace(/[<>]/g, "").trim().slice(0, maxLength);
 }
 
 // Kiểm tra chuỗi ngày YYYY-MM-DD hợp lệ
 function isValidDateStr(str) {
-  return typeof str === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(str) && !Number.isNaN(Date.parse(str));
+  return (
+    typeof str === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(str) &&
+    !Number.isNaN(Date.parse(str))
+  );
 }
 
 const HopDongController = {
@@ -46,22 +60,24 @@ const HopDongController = {
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được tài khoản đang đăng nhập.',
+          thongBao: "Không xác định được tài khoản đang đăng nhập.",
         });
       }
 
-      const nguoiDung = await HopDongModel.getNguoiDungById(Number(currentMaND));
+      const nguoiDung = await HopDongModel.getNguoiDungById(
+        Number(currentMaND),
+      );
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không tồn tại hoặc không hợp lệ.',
+          thongBao: "Tài khoản người dùng không tồn tại hoặc không hợp lệ.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro' && nguoiDung.Quyen !== 'QuanLy') {
+      if (nguoiDung.Quyen !== "ChuTro" && nguoiDung.Quyen !== "QuanLy") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền truy cập trang quản lý hợp đồng.',
+          thongBao: "Bạn không có quyền truy cập trang quản lý hợp đồng.",
         });
       }
 
@@ -77,15 +93,15 @@ const HopDongController = {
 
       return res.status(200).json({
         thanhCong: true,
-        thongBao: 'Lấy danh sách hợp đồng thành công',
+        thongBao: "Lấy danh sách hợp đồng thành công",
         duLieu: danhSach,
         userRole: nguoiDung.Quyen,
       });
     } catch (error) {
-      console.error('Lỗi layDanhSachHopDong:', error);
+      console.error("Lỗi layDanhSachHopDong:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Lỗi máy chủ khi lấy danh sách hợp đồng',
+        thongBao: "Lỗi máy chủ khi lấy danh sách hợp đồng",
         loi: error.message,
       });
     }
@@ -98,28 +114,30 @@ const HopDongController = {
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được tài khoản đang đăng nhập.',
+          thongBao: "Không xác định được tài khoản đang đăng nhập.",
         });
       }
 
-      const nguoiDung = await HopDongModel.getNguoiDungById(Number(currentMaND));
+      const nguoiDung = await HopDongModel.getNguoiDungById(
+        Number(currentMaND),
+      );
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không tồn tại hoặc không hợp lệ.',
+          thongBao: "Tài khoản người dùng không tồn tại hoặc không hợp lệ.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro' && nguoiDung.Quyen !== 'QuanLy') {
+      if (nguoiDung.Quyen !== "ChuTro" && nguoiDung.Quyen !== "QuanLy") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền thực hiện thao tác này.',
+          thongBao: "Bạn không có quyền thực hiện thao tác này.",
         });
       }
 
       const duLieu = await HopDongModel.getDuLieuTaoMoi(
         nguoiDung.MaND,
-        nguoiDung.Quyen
+        nguoiDung.Quyen,
       );
 
       return res.status(200).json({
@@ -127,10 +145,10 @@ const HopDongController = {
         duLieu,
       });
     } catch (error) {
-      console.error('Lỗi layDuLieuTaoMoi:', error);
+      console.error("Lỗi layDuLieuTaoMoi:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Không thể tải dữ liệu khởi tạo hợp đồng',
+        thongBao: "Không thể tải dữ liệu khởi tạo hợp đồng",
         loi: error.message,
       });
     }
@@ -145,14 +163,14 @@ const HopDongController = {
       if (!Number.isInteger(maHDT) || maHDT <= 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Mã hợp đồng không hợp lệ.',
+          thongBao: "Mã hợp đồng không hợp lệ.",
         });
       }
 
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Vui lòng đăng nhập để xem hợp đồng.',
+          thongBao: "Vui lòng đăng nhập để xem hợp đồng.",
         });
       }
 
@@ -160,38 +178,39 @@ const HopDongController = {
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không hợp lệ.',
+          thongBao: "Tài khoản người dùng không hợp lệ.",
         });
       }
 
       // Kiểm tra phân quyền chặt chẽ theo từng vai trò (Chống IDOR)
-      if (nguoiDung.Quyen === 'KhachThue') {
+      if (nguoiDung.Quyen === "KhachThue") {
         const ownsContract = await HopDongModel.checkHopDongThuocKhachThue(
           maHDT,
-          nguoiDung.MaND
+          nguoiDung.MaND,
         );
         if (!ownsContract) {
           return res.status(403).json({
             thanhCong: false,
             thongBao:
-              'Bảo mật: Bạn chỉ được phép xem hợp đồng thuê phòng của riêng mình!',
+              "Bảo mật: Bạn chỉ được phép xem hợp đồng thuê phòng của riêng mình!",
           });
         }
-      } else if (nguoiDung.Quyen === 'QuanLy') {
+      } else if (nguoiDung.Quyen === "QuanLy") {
         const ownsHopDong = await HopDongModel.checkHopDongThuocQuanLy(
           maHDT,
-          nguoiDung.MaND
+          nguoiDung.MaND,
         );
         if (!ownsHopDong) {
           return res.status(403).json({
             thanhCong: false,
-            thongBao: 'Bạn chỉ được phép xem hợp đồng thuộc khu trọ mình quản lý.',
+            thongBao:
+              "Bạn chỉ được phép xem hợp đồng thuộc khu trọ mình quản lý.",
           });
         }
-      } else if (nguoiDung.Quyen !== 'ChuTro') {
+      } else if (nguoiDung.Quyen !== "ChuTro") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền xem chi tiết hợp đồng.',
+          thongBao: "Bạn không có quyền xem chi tiết hợp đồng.",
         });
       }
 
@@ -199,7 +218,7 @@ const HopDongController = {
       if (!chiTiet) {
         return res.status(404).json({
           thanhCong: false,
-          thongBao: 'Không tìm thấy hợp đồng.',
+          thongBao: "Không tìm thấy hợp đồng.",
         });
       }
 
@@ -210,15 +229,15 @@ const HopDongController = {
       if (!chiTiet.ThanhVienCungPhong && chiTiet.MaPhong) {
         chiTiet.ThanhVienCungPhong =
           await ChiTietHopDongModel.getThanhVienCungPhong(
-            Number(chiTiet.MaPhong)
+            Number(chiTiet.MaPhong),
           );
       }
 
       // Nếu là Khách thuê, đính kèm trạng thái đã gửi yêu cầu hủy hay chưa
-      if (nguoiDung.Quyen === 'KhachThue') {
+      if (nguoiDung.Quyen === "KhachThue") {
         const yeuCauHuy = await HopDongModel.checkDaGuiYeuCauHuy(
           maHDT,
-          nguoiDung.MaND
+          nguoiDung.MaND,
         );
         chiTiet.DaGuiYeuCauHuy = Boolean(yeuCauHuy);
         chiTiet.ThoiGianGuiYeuCauHuy = yeuCauHuy?.NgayGui || null;
@@ -229,10 +248,10 @@ const HopDongController = {
         duLieu: chiTiet,
       });
     } catch (error) {
-      console.error('Lỗi xemChiTietHopDong:', error);
+      console.error("Lỗi xemChiTietHopDong:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Lỗi máy chủ khi lấy chi tiết hợp đồng',
+        thongBao: "Lỗi máy chủ khi lấy chi tiết hợp đồng",
       });
     }
   },
@@ -244,7 +263,8 @@ const HopDongController = {
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được phiên đăng nhập. Vui lòng đăng nhập lại.',
+          thongBao:
+            "Không xác định được phiên đăng nhập. Vui lòng đăng nhập lại.",
         });
       }
 
@@ -252,29 +272,29 @@ const HopDongController = {
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản không tồn tại hoặc đã bị khóa.',
+          thongBao: "Tài khoản không tồn tại hoặc đã bị khóa.",
         });
       }
 
-      const { trangThai = '', tuKhoa = '' } = req.query;
+      const { trangThai = "", tuKhoa = "" } = req.query;
       const danhSach = await HopDongModel.getDanhSachHopDongCuaToi(
         nguoiDung.MaND,
         {
           trangThai: sanitizeText(trangThai, 30),
           tuKhoa: sanitizeText(tuKhoa, 100),
-        }
+        },
       );
 
       return res.status(200).json({
         thanhCong: true,
-        thongBao: 'Tải danh sách hợp đồng cá nhân thành công.',
+        thongBao: "Tải danh sách hợp đồng cá nhân thành công.",
         duLieu: danhSach,
       });
     } catch (error) {
-      console.error('Lỗi layDanhSachHopDongCuaToi:', error);
+      console.error("Lỗi layDanhSachHopDongCuaToi:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Lỗi máy chủ khi tải hợp đồng của bạn.',
+        thongBao: "Lỗi máy chủ khi tải hợp đồng của bạn.",
       });
     }
   },
@@ -288,36 +308,36 @@ const HopDongController = {
       if (!Number.isInteger(maHDT) || maHDT <= 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Mã hợp đồng không hợp lệ.',
+          thongBao: "Mã hợp đồng không hợp lệ.",
         });
       }
 
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Vui lòng đăng nhập để thực hiện thao tác này.',
+          thongBao: "Vui lòng đăng nhập để thực hiện thao tác này.",
         });
       }
 
       // 1. Kiểm tra quyền sở hữu hợp đồng
       const hopDongCuaToi = await HopDongModel.checkHopDongThuocKhachThue(
         maHDT,
-        currentMaND
+        currentMaND,
       );
       if (!hopDongCuaToi) {
         return res.status(403).json({
           thanhCong: false,
           thongBao:
-            'Bảo mật: Bạn không có tên trong hợp đồng này nên không thể yêu cầu hủy!',
+            "Bảo mật: Bạn không có tên trong hợp đồng này nên không thể yêu cầu hủy!",
         });
       }
 
       // 2. Chỉ hợp đồng đang còn hiệu lực mới được yêu cầu hủy
-      if (hopDongCuaToi.TrangThaiHopDong !== 'ConHieuLuc') {
+      if (hopDongCuaToi.TrangThaiHopDong !== "ConHieuLuc") {
         return res.status(400).json({
           thanhCong: false,
           thongBao:
-            'Chỉ có thể gửi yêu cầu hủy đối với hợp đồng đang còn hiệu lực.',
+            "Chỉ có thể gửi yêu cầu hủy đối với hợp đồng đang còn hiệu lực.",
         });
       }
 
@@ -327,7 +347,7 @@ const HopDongController = {
         return res.status(409).json({
           thanhCong: false,
           thongBao:
-            'Bạn đã gửi yêu cầu hủy cho hợp đồng này rồi. Vui lòng chờ Quản lý/Chủ trọ phản hồi trong mục Thông báo.',
+            "Bạn đã gửi yêu cầu hủy cho hợp đồng này rồi. Vui lòng chờ Quản lý/Chủ trọ phản hồi trong mục Thông báo.",
         });
       }
 
@@ -341,42 +361,37 @@ const HopDongController = {
         return res.status(400).json({
           thanhCong: false,
           thongBao:
-            'Vui lòng nhập lý do hủy hợp đồng rõ ràng (tối thiểu 10 ký tự).',
+            "Vui lòng nhập lý do hủy hợp đồng rõ ràng (tối thiểu 10 ký tự).",
         });
       }
 
       if (!ngayDuKienTraPhong || Number.isNaN(Date.parse(ngayDuKienTraPhong))) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Vui lòng chọn ngày dự kiến trả phòng hợp lệ.',
+          thongBao: "Vui lòng chọn ngày dự kiến trả phòng hợp lệ.",
         });
       }
 
       // 5. Tìm danh sách Quản lý khu trọ & Chủ trọ phụ trách hợp đồng đó
-      const {
-        dsNguoiNhan,
-        maLTB,
-        tenPhong,
-        tenKhu,
-        tenNguoiGui,
-        sdtNguoiGui,
-      } = await HopDongModel.getNguoiNhanYeuCauHuyHopDong(maHDT, currentMaND);
+      const { dsNguoiNhan, maLTB, tenPhong, tenKhu, tenNguoiGui, sdtNguoiGui } =
+        await HopDongModel.getNguoiNhanYeuCauHuyHopDong(maHDT, currentMaND);
 
       if (!dsNguoiNhan || dsNguoiNhan.length === 0) {
         return res.status(404).json({
           thanhCong: false,
-          thongBao: 'Không tìm thấy Quản lý hoặc Chủ trọ phụ trách hợp đồng này.',
+          thongBao:
+            "Không tìm thấy Quản lý hoặc Chủ trọ phụ trách hợp đồng này.",
         });
       }
 
       const vaiTroLabel =
-        hopDongCuaToi.VaiTro === 'DaiDien'
-          ? 'Người đại diện hợp đồng'
-          : 'Thành viên cùng phòng';
+        hopDongCuaToi.VaiTro === "DaiDien"
+          ? "Người đại diện hợp đồng"
+          : "Thành viên cùng phòng";
       const ngayTraFormatted = new Date(ngayDuKienTraPhong).toLocaleDateString(
-        'vi-VN'
+        "vi-VN",
       );
-      const soDienThoai = sdtLienHe || sdtNguoiGui || 'Chưa cập nhật';
+      const soDienThoai = sdtLienHe || sdtNguoiGui || "Chưa cập nhật";
 
       // [FIX]: Gắn đúng thẻ #[maHDT] để khớp với checkDaGuiYeuCauHuy & getDanhSachHopDongCuaToi
       const tieuDe = `[Yêu cầu hủy HĐ #${maHDT}] Phòng ${tenPhong} - ${tenKhu}`;
@@ -392,7 +407,7 @@ const HopDongController = {
         `Vui lòng phản hồi trực tiếp tại luồng thông báo này để xác nhận lịch kiểm tra phòng và tất toán hợp đồng.`,
       ]
         .filter(Boolean)
-        .join('\n');
+        .join("\n");
 
       // 6. Tạo thông báo vào bảng ThongBao + NhanThongBao và bắn Socket Realtime
       const thongBaoMoi = await ThongBaoModel.createThongBao({
@@ -409,7 +424,7 @@ const HopDongController = {
       return res.status(201).json({
         thanhCong: true,
         thongBao:
-          'Đã gửi yêu cầu hủy hợp đồng tới Quản lý và Chủ trọ thành công!',
+          "Đã gửi yêu cầu hủy hợp đồng tới Quản lý và Chủ trọ thành công!",
         duLieu: {
           maTB: thongBaoMoi?.MaTB,
           soNguoiNhan: dsNguoiNhan.length,
@@ -417,10 +432,10 @@ const HopDongController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi yeuCauHuyHopDong:', error);
+      console.error("Lỗi yeuCauHuyHopDong:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Lỗi máy chủ khi gửi yêu cầu hủy hợp đồng.',
+        thongBao: "Lỗi máy chủ khi gửi yêu cầu hủy hợp đồng.",
       });
     }
   },
@@ -435,7 +450,7 @@ const HopDongController = {
         NgayKy,
         TienCoc = 0,
         DanhSachThanhVien,
-        KieuHopDong = 'DaiDienChung',
+        KieuHopDong = "DaiDienChung",
         ChiSoDienBanGiao = null,
         ChiSoNuocBanGiao = null,
       } = req.body;
@@ -444,22 +459,24 @@ const HopDongController = {
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được người dùng thực hiện.',
+          thongBao: "Không xác định được người dùng thực hiện.",
         });
       }
 
-      const nguoiDung = await HopDongModel.getNguoiDungById(Number(currentMaND));
+      const nguoiDung = await HopDongModel.getNguoiDungById(
+        Number(currentMaND),
+      );
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không hợp lệ.',
+          thongBao: "Tài khoản người dùng không hợp lệ.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro' && nguoiDung.Quyen !== 'QuanLy') {
+      if (nguoiDung.Quyen !== "ChuTro" && nguoiDung.Quyen !== "QuanLy") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền tạo hợp đồng.',
+          thongBao: "Bạn không có quyền tạo hợp đồng.",
         });
       }
 
@@ -467,101 +484,111 @@ const HopDongController = {
         return res.status(400).json({
           thanhCong: false,
           thongBao:
-            'Vui lòng nhập đầy đủ phòng, ngày ký, ngày bắt đầu và ngày kết thúc.',
+            "Vui lòng nhập đầy đủ phòng, ngày ký, ngày bắt đầu và ngày kết thúc.",
         });
       }
 
-      if (!isValidDateStr(NgayKy) || !isValidDateStr(NgayBD) || !isValidDateStr(NgayKT)) {
+      if (
+        !isValidDateStr(NgayKy) ||
+        !isValidDateStr(NgayBD) ||
+        !isValidDateStr(NgayKT)
+      ) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Định dạng ngày ký, ngày bắt đầu hoặc ngày kết thúc không hợp lệ.',
+          thongBao:
+            "Định dạng ngày ký, ngày bắt đầu hoặc ngày kết thúc không hợp lệ.",
         });
       }
 
       if (NgayKy > NgayBD) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Ngày ký hợp đồng không được sau Ngày bắt đầu thuê.',
+          thongBao: "Ngày ký hợp đồng không được sau Ngày bắt đầu thuê.",
         });
       }
 
       if (NgayKT < NgayBD) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Ngày kết thúc thuê không được nhỏ hơn Ngày bắt đầu thuê.',
+          thongBao: "Ngày kết thúc thuê không được nhỏ hơn Ngày bắt đầu thuê.",
         });
       }
 
       if (Number(TienCoc) < 0 || Number.isNaN(Number(TienCoc))) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Số tiền đặt cọc không hợp lệ.',
+          thongBao: "Số tiền đặt cọc không hợp lệ.",
         });
       }
 
       if (
         (ChiSoDienBanGiao !== null &&
-          ChiSoDienBanGiao !== '' &&
-          (Number.isNaN(Number(ChiSoDienBanGiao)) || Number(ChiSoDienBanGiao) < 0)) ||
+          ChiSoDienBanGiao !== "" &&
+          (Number.isNaN(Number(ChiSoDienBanGiao)) ||
+            Number(ChiSoDienBanGiao) < 0)) ||
         (ChiSoNuocBanGiao !== null &&
-          ChiSoNuocBanGiao !== '' &&
-          (Number.isNaN(Number(ChiSoNuocBanGiao)) || Number(ChiSoNuocBanGiao) < 0))
+          ChiSoNuocBanGiao !== "" &&
+          (Number.isNaN(Number(ChiSoNuocBanGiao)) ||
+            Number(ChiSoNuocBanGiao) < 0))
       ) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Chỉ số điện, nước bàn giao phải là số không âm.',
+          thongBao: "Chỉ số điện, nước bàn giao phải là số không âm.",
         });
       }
 
       // Chỉ ChuTro mới được tạo hợp đồng ở mọi cơ sở; QuanLy chỉ được tạo ở cơ sở mình quản lý
-      if (nguoiDung.Quyen !== 'ChuTro') {
+      if (nguoiDung.Quyen !== "ChuTro") {
         const isAllowed = await HopDongModel.checkPhongThuocQuanLy(
           Number(MaPhong),
-          nguoiDung.MaND
+          nguoiDung.MaND,
         );
         if (!isAllowed) {
           return res.status(403).json({
             thanhCong: false,
             thongBao:
-              'Bạn chỉ được phép tạo hợp đồng cho phòng thuộc khu trọ mình quản lý.',
+              "Bạn chỉ được phép tạo hợp đồng cho phòng thuộc khu trọ mình quản lý.",
           });
         }
       }
 
       const danhSachTVHopLe = ChiTietHopDongModel.filterUniqueMembers(
-        Array.isArray(DanhSachThanhVien) ? DanhSachThanhVien : []
+        Array.isArray(DanhSachThanhVien) ? DanhSachThanhVien : [],
       );
 
       if (danhSachTVHopLe.length === 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Hợp đồng phải có ít nhất 1 khách thuê.',
+          thongBao: "Hợp đồng phải có ít nhất 1 khách thuê.",
         });
       }
 
-      const dsDangO = danhSachTVHopLe.filter((tv) => !tv.NgayDi);
+      const todayVN = getTodayVN();
+      const dsDangO = danhSachTVHopLe.filter(
+        (tv) => !isMemberMovedOut(tv.NgayDi, todayVN),
+      );
       if (dsDangO.length === 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Hợp đồng mới phải có ít nhất 1 thành viên đang lưu trú.',
+          thongBao: "Hợp đồng mới phải có ít nhất 1 thành viên đang lưu trú.",
         });
       }
 
-      if (KieuHopDong !== 'TachHopDongRieng') {
-        const coDaiDienDangO = dsDangO.some((tv) => tv.VaiTro === 'DaiDien');
+      if (KieuHopDong !== "TachHopDongRieng") {
+        const coDaiDienDangO = dsDangO.some((tv) => tv.VaiTro === "DaiDien");
         if (!coDaiDienDangO) {
           danhSachTVHopLe.forEach((tv) => {
             tv.VaiTro =
               Number(tv.MaND) === Number(dsDangO[0].MaND)
-                ? 'DaiDien'
-                : 'ThanhVien';
+                ? "DaiDien"
+                : "ThanhVien";
           });
         }
       }
 
       const payload = {
         ...req.body,
-        TrangThai: 'ConHieuLuc',
+        TrangThai: "ConHieuLuc",
         DanhSachThanhVien: danhSachTVHopLe,
         DanhSachMaPDV:
           req.body.DanhSachMaPDV ||
@@ -577,19 +604,19 @@ const HopDongController = {
       return res.status(201).json({
         thanhCong: true,
         thongBao:
-          KieuHopDong === 'TachHopDongRieng'
+          KieuHopDong === "TachHopDongRieng"
             ? `Đã tạo thành công ${danhSachMaHDT.length} bản hợp đồng riêng biệt cho các thành viên cùng phòng`
-            : 'Tạo hợp đồng thuê phòng thành công',
+            : "Tạo hợp đồng thuê phòng thành công",
         duLieu: { danhSachMaHDT },
       });
     } catch (error) {
-      console.error('Lỗi taoHopDong:', error);
+      console.error("Lỗi taoHopDong:", error);
       const isBusinessErr =
-        error.message?.includes('Bảo trì') ||
-        error.message?.includes('Không tìm thấy phòng');
+        error.message?.includes("Bảo trì") ||
+        error.message?.includes("Không tìm thấy phòng");
       return res.status(isBusinessErr ? 400 : 500).json({
         thanhCong: false,
-        thongBao: isBusinessErr ? error.message : 'Lỗi khi tạo hợp đồng mới',
+        thongBao: isBusinessErr ? error.message : "Lỗi khi tạo hợp đồng mới",
         loi: error.message,
       });
     }
@@ -614,89 +641,96 @@ const HopDongController = {
       if (!Number.isInteger(maHDT) || maHDT <= 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Mã hợp đồng không hợp lệ.',
+          thongBao: "Mã hợp đồng không hợp lệ.",
         });
       }
 
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được người dùng thực hiện.',
+          thongBao: "Không xác định được người dùng thực hiện.",
         });
       }
 
-      const nguoiDung = await HopDongModel.getNguoiDungById(Number(currentMaND));
+      const nguoiDung = await HopDongModel.getNguoiDungById(
+        Number(currentMaND),
+      );
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không hợp lệ.',
+          thongBao: "Tài khoản người dùng không hợp lệ.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro' && nguoiDung.Quyen !== 'QuanLy') {
+      if (nguoiDung.Quyen !== "ChuTro" && nguoiDung.Quyen !== "QuanLy") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền chỉnh sửa hợp đồng.',
+          thongBao: "Bạn không có quyền chỉnh sửa hợp đồng.",
         });
       }
 
       if (!MaPhong || !NgayBD || !NgayKT || !NgayKy) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Thông tin phòng và thời hạn hợp đồng không được để trống.',
+          thongBao: "Thông tin phòng và thời hạn hợp đồng không được để trống.",
         });
       }
 
-      if (!isValidDateStr(NgayKy) || !isValidDateStr(NgayBD) || !isValidDateStr(NgayKT)) {
+      if (
+        !isValidDateStr(NgayKy) ||
+        !isValidDateStr(NgayBD) ||
+        !isValidDateStr(NgayKT)
+      ) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Định dạng ngày không hợp lệ.',
+          thongBao: "Định dạng ngày không hợp lệ.",
         });
       }
 
       if (NgayKy > NgayBD) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Ngày ký hợp đồng không được sau Ngày bắt đầu thuê.',
+          thongBao: "Ngày ký hợp đồng không được sau Ngày bắt đầu thuê.",
         });
       }
 
       if (NgayKT < NgayBD) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Ngày kết thúc thuê không được nhỏ hơn Ngày bắt đầu thuê.',
+          thongBao: "Ngày kết thúc thuê không được nhỏ hơn Ngày bắt đầu thuê.",
         });
       }
 
       if (Number(TienCoc) < 0 || Number.isNaN(Number(TienCoc))) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Số tiền đặt cọc không hợp lệ.',
+          thongBao: "Số tiền đặt cọc không hợp lệ.",
         });
       }
 
       if (MaHDTCu && Number(MaHDTCu) === maHDT) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Hợp đồng kỳ trước không thể trùng với chính hợp đồng đang sửa.',
+          thongBao:
+            "Hợp đồng kỳ trước không thể trùng với chính hợp đồng đang sửa.",
         });
       }
 
       if (TrangThai && !TRANG_THAI_HOP_LE.includes(TrangThai)) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Trạng thái hợp đồng không hợp lệ.',
+          thongBao: "Trạng thái hợp đồng không hợp lệ.",
         });
       }
 
       const danhSachTVHopLe = ChiTietHopDongModel.filterUniqueMembers(
-        Array.isArray(DanhSachThanhVien) ? DanhSachThanhVien : []
+        Array.isArray(DanhSachThanhVien) ? DanhSachThanhVien : [],
       );
 
       if (danhSachTVHopLe.length === 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Phải có ít nhất 1 thành viên trong hợp đồng.',
+          thongBao: "Phải có ít nhất 1 thành viên trong hợp đồng.",
         });
       }
 
@@ -705,32 +739,35 @@ const HopDongController = {
       if (!existingHD) {
         return res.status(404).json({
           thanhCong: false,
-          thongBao: 'Không tìm thấy hợp đồng cần chỉnh sửa.',
+          thongBao: "Không tìm thấy hợp đồng cần chỉnh sửa.",
         });
       }
 
       const trangThaiSauCapNhat = TrangThai || existingHD.TrangThai;
 
-      if (trangThaiSauCapNhat === 'ConHieuLuc') {
-        const dsDangO = danhSachTVHopLe.filter((tv) => !tv.NgayDi);
+      const todayVN = getTodayVN();
+      if (trangThaiSauCapNhat === "ConHieuLuc") {
+        const dsDangO = danhSachTVHopLe.filter(
+          (tv) => !isMemberMovedOut(tv.NgayDi, todayVN),
+        );
         if (dsDangO.length === 0) {
           return res.status(400).json({
             thanhCong: false,
             thongBao:
-              'Hợp đồng đang Còn hiệu lực phải có ít nhất 1 thành viên chưa chuyển đi.',
+              "Hợp đồng đang Còn hiệu lực phải có ít nhất 1 thành viên đang lưu trú (chưa chuyển đi tính đến hôm nay).",
           });
         }
-        if (!dsDangO.some((tv) => tv.VaiTro === 'DaiDien')) {
+        if (!dsDangO.some((tv) => tv.VaiTro === "DaiDien")) {
           return res.status(400).json({
             thanhCong: false,
             thongBao:
-              'Người đại diện đã ghi nhận chuyển đi. Vui lòng chỉ định người đại diện mới hoặc kết thúc hợp đồng này.',
+              "Người đại diện đã chuyển đi. Vui lòng chỉ định người đại diện mới hoặc kết thúc hợp đồng này.",
           });
         }
       }
 
       // Nếu không phải ChuTro, kiểm tra cả hợp đồng hiện tại lẫn phòng mới phải thuộc khu trọ quản lý
-      if (nguoiDung.Quyen !== 'ChuTro') {
+      if (nguoiDung.Quyen !== "ChuTro") {
         const [ownsHopDong, ownsPhong] = await Promise.all([
           HopDongModel.checkHopDongThuocQuanLy(maHDT, nguoiDung.MaND),
           HopDongModel.checkPhongThuocQuanLy(Number(MaPhong), nguoiDung.MaND),
@@ -740,7 +777,7 @@ const HopDongController = {
           return res.status(403).json({
             thanhCong: false,
             thongBao:
-              'Bạn chỉ được phép chỉnh sửa hợp đồng thuộc khu trọ mình quản lý.',
+              "Bạn chỉ được phép chỉnh sửa hợp đồng thuộc khu trọ mình quản lý.",
           });
         }
       }
@@ -761,12 +798,14 @@ const HopDongController = {
 
       // Tự động nhắc Chủ trọ / Quản lý hủy tạm trú nếu hợp đồng hết hạn/hủy hoặc có khách chuyển đi
       try {
-        const hopDongKetThuc = ['HetHan', 'DaHuy'].includes(trangThaiSauCapNhat);
+        const hopDongKetThuc = ["HetHan", "DaHuy"].includes(
+          trangThaiSauCapNhat,
+        );
         const dsTV = await ChiTietHopDongModel.getThanhVienByMaHDT(maHDT);
         const dsCanNhacHuy = dsTV.filter(
           (tv) =>
-            ['DaDangKy', 'DaGiaHan'].includes(tv.TamTru) &&
-            (hopDongKetThuc || Boolean(tv.NgayDi))
+            ["DaDangKy", "DaGiaHan"].includes(tv.TamTru) &&
+            (hopDongKetThuc || isMemberMovedOut(tv.NgayDi, todayVN)),
         );
 
         if (dsCanNhacHuy.length > 0) {
@@ -775,11 +814,10 @@ const HopDongController = {
             TamTruModel.getOne(maHDT, dsCanNhacHuy[0].MaND),
           ]);
 
-          const dsNguoiNhan = [
-            recordMau?.MaQuanLyKhu,
-            chuTro?.MaND,
-          ].filter(Boolean);
-          const tenKhachList = dsCanNhacHuy.map((tv) => tv.HoTen).join(', ');
+          const dsNguoiNhan = [recordMau?.MaQuanLyKhu, chuTro?.MaND].filter(
+            Boolean,
+          );
+          const tenKhachList = dsCanNhacHuy.map((tv) => tv.HoTen).join(", ");
           const tenPhong = recordMau?.TenPhong || `#${MaPhong}`;
 
           const notiRes = await TamTruModel.taoThongBaoTuDong({
@@ -793,18 +831,18 @@ const HopDongController = {
           }
         }
       } catch (errNoti) {
-        console.error('Lỗi gửi thông báo nhắc hủy tạm trú:', errNoti.message);
+        console.error("Lỗi gửi thông báo nhắc hủy tạm trú:", errNoti.message);
       }
 
       return res.status(200).json({
         thanhCong: true,
-        thongBao: 'Cập nhật hợp đồng thành công',
+        thongBao: "Cập nhật hợp đồng thành công",
       });
     } catch (error) {
-      console.error('Lỗi suaHopDong:', error);
+      console.error("Lỗi suaHopDong:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Lỗi khi cập nhật hợp đồng',
+        thongBao: "Lỗi khi cập nhật hợp đồng",
         loi: error.message,
       });
     }
@@ -819,41 +857,43 @@ const HopDongController = {
       if (!Number.isInteger(maHDT) || maHDT <= 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Mã hợp đồng không hợp lệ.',
+          thongBao: "Mã hợp đồng không hợp lệ.",
         });
       }
 
       if (!currentMaND) {
         return res.status(401).json({
           thanhCong: false,
-          thongBao: 'Không xác định được người dùng thực hiện.',
+          thongBao: "Không xác định được người dùng thực hiện.",
         });
       }
 
-      const nguoiDung = await HopDongModel.getNguoiDungById(Number(currentMaND));
+      const nguoiDung = await HopDongModel.getNguoiDungById(
+        Number(currentMaND),
+      );
       if (!nguoiDung) {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Tài khoản người dùng không hợp lệ.',
+          thongBao: "Tài khoản người dùng không hợp lệ.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro' && nguoiDung.Quyen !== 'QuanLy') {
+      if (nguoiDung.Quyen !== "ChuTro" && nguoiDung.Quyen !== "QuanLy") {
         return res.status(403).json({
           thanhCong: false,
-          thongBao: 'Bạn không có quyền xóa hợp đồng.',
+          thongBao: "Bạn không có quyền xóa hợp đồng.",
         });
       }
 
-      if (nguoiDung.Quyen !== 'ChuTro') {
+      if (nguoiDung.Quyen !== "ChuTro") {
         const ownsHopDong = await HopDongModel.checkHopDongThuocQuanLy(
           maHDT,
-          nguoiDung.MaND
+          nguoiDung.MaND,
         );
         if (!ownsHopDong) {
           return res.status(403).json({
             thanhCong: false,
-            thongBao: 'Bạn không có quyền xóa hợp đồng của khu trọ khác.',
+            thongBao: "Bạn không có quyền xóa hợp đồng của khu trọ khác.",
           });
         }
       }
@@ -862,19 +902,19 @@ const HopDongController = {
       if (!daXoa) {
         return res.status(404).json({
           thanhCong: false,
-          thongBao: 'Không tìm thấy hợp đồng cần xóa',
+          thongBao: "Không tìm thấy hợp đồng cần xóa",
         });
       }
 
       return res.status(200).json({
         thanhCong: true,
-        thongBao: 'Đã xóa hợp đồng thành công',
+        thongBao: "Đã xóa hợp đồng thành công",
       });
     } catch (error) {
-      console.error('Lỗi xoaHopDong:', error);
+      console.error("Lỗi xoaHopDong:", error);
       return res.status(500).json({
         thanhCong: false,
-        thongBao: 'Không thể xóa hợp đồng này',
+        thongBao: "Không thể xóa hợp đồng này",
         loi: error.message,
       });
     }

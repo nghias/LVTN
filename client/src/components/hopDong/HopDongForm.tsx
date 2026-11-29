@@ -4,16 +4,10 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { FormField, FormActions } from "@/components/common/FormPrimitives";
 import { FormError, inputErrorClass } from "@/utils/formValidation";
-import { PhiDichVuItem } from "@/types/hopDong.type";
+import { PhiDichVuItem, TrangThaiTamTru } from "@/types/hopDong.type";
 import { dinhDangTienVN } from "@/utils/soThanhChu.util";
 
-export type TrangThaiTamTru =
-  | "ChuaDangKy"
-  | "DangCho"
-  | "DaDangKy"
-  | "DaGiaHan"
-  | "HetHan"
-  | "DaHuyTamTru";
+export type { TrangThaiTamTru };
 
 export interface ThanhVienForm {
   MaND: number;
@@ -29,8 +23,6 @@ export interface DichVuChonItem {
   SoLuong: number;
 }
 
-
-
 interface LoiFormState {
   maPhong?: string;
   ngayKy?: string;
@@ -43,7 +35,7 @@ interface LoiFormState {
   chung?: string;
 }
 
-// Lấy chuỗi YYYY-MM-DD chuẩn theo múi giờ Việt Nam
+// Lấy chuỗi YYYY-MM-DD chuẩn theo múi giờ máy/Việt Nam
 const dinhDangNgayLocal = (date: Date = new Date()): string => {
   const nam = date.getFullYear();
   const thang = String(date.getMonth() + 1).padStart(2, "0");
@@ -85,7 +77,17 @@ const chuyenChuoiThanhSo = (chuoiHienThi: string): number => {
   return chuoiSo ? Number(chuoiSo) : 0;
 };
 
-// Helper đọc trường linh hoạt cho bảng PhiDichVu (hỗ trợ cả cột mới MaDV/TenDV/DonGia lẫn alias cũ MaPDV/TenPDV/Gia)
+// Chỉ coi là "Đã chuyển đi" khi NgayDi <= ngày hiện tại; ngày tương lai là "Dự kiến chuyển đi"
+const laDaChuyenDiThucTe = (
+  ngayDi?: string | null,
+  mocHienTai?: string
+): boolean => {
+  if (!ngayDi) return false;
+  const todayStr = mocHienTai || dinhDangNgayLocal();
+  return ngayDi <= todayStr;
+};
+
+// Helper đọc linh hoạt bảng PhiDichVu (cột mới MaDV/TenDV/DonGia & alias cũ MaPDV/TenPDV/Gia)
 const layMaDV = (pdv: PhiDichVuItem): number =>
   Number(pdv?.MaDV ?? pdv?.MaPDV ?? 0);
 
@@ -160,7 +162,6 @@ export default function HopDongForm({
   danhSachPhiDichVu,
   danhSachHopDongCu,
   trangThaiGoc = "ConHieuLuc",
-  ngayKTGoc = "",
   submitting,
   submitLabel,
   cancelHref,
@@ -184,7 +185,6 @@ export default function HopDongForm({
     mode === "create" ? "ConHieuLuc" : initialData?.trangThai || "ConHieuLuc"
   );
 
-  // Chỉ số điện nước bàn giao đầu kỳ (dùng khi tạo hợp đồng mới)
   const [chiSoDienBanGiao, setChiSoDienBanGiao] = useState<string>(
     initialData?.chiSoDienBanGiao !== undefined
       ? String(initialData.chiSoDienBanGiao)
@@ -200,7 +200,6 @@ export default function HopDongForm({
     initialData?.thanhVienList || []
   );
 
-  // Map MaDV -> SoLuong (hỗ trợ cả checkbox lẫn số lượng như Giữ xe máy: 2 xe/tháng)
   const [dichVuChonMap, setDichVuChonMap] = useState<Record<number, number>>(
     () =>
       parseDichVuBanDau(
@@ -215,7 +214,6 @@ export default function HopDongForm({
 
   const ngayKTToiThieu = congThemThang(ngayBD, 1);
 
-  // Đồng bộ lại state khi initialData load bất đồng bộ (trang Sửa)
   useEffect(() => {
     if (!initialData) return;
     if (initialData.maPhong !== undefined) setMaPhong(initialData.maPhong);
@@ -259,7 +257,6 @@ export default function HopDongForm({
     [danhSachPhong, maPhong]
   );
 
-  // Ưu tiên hiển thị hợp đồng cũ của chính phòng đang chọn lên đầu
   const danhSachHopDongCuDaLoc = useMemo(() => {
     if (!maPhong) return danhSachHopDongCu;
     const cungPhong = danhSachHopDongCu.filter(
@@ -271,7 +268,6 @@ export default function HopDongForm({
     return [...cungPhong, ...phongKhac];
   }, [danhSachHopDongCu, maPhong]);
 
-  // Tính tổng phí dịch vụ hàng tháng theo đơn giá * số lượng
   const { soDichVuDaChon, tongPhiDichVuThang } = useMemo(() => {
     let count = 0;
     let total = 0;
@@ -286,13 +282,15 @@ export default function HopDongForm({
     return { soDichVuDaChon: count, tongPhiDichVuThang: total };
   }, [danhSachPhiDichVu, dichVuChonMap]);
 
-  // Đếm số thành viên đang ở thực tế (chưa có NgayDi)
+  // Đếm người đang ở thực tế tính đến hôm nay (chưa có NgayDi hoặc NgayDi ở tương lai)
   const soThanhVienDangO = useMemo(
-    () => thanhVienChon.filter((tv) => Number(tv.MaND) > 0 && !tv.NgayDi).length,
-    [thanhVienChon]
+    () =>
+      thanhVienChon.filter(
+        (tv) => Number(tv.MaND) > 0 && !laDaChuyenDiThucTe(tv.NgayDi, today)
+      ).length,
+    [thanhVienChon, today]
   );
 
-  // Gợi ý cập nhật NgayKT khi chuyển sang DaHuy mà NgayKT vẫn nằm ở tương lai
   const goiYCapNhatNgayKTHuySom =
     mode === "edit" &&
     trangThaiHD === "DaHuy" &&
@@ -304,7 +302,6 @@ export default function HopDongForm({
     setMaPhong(idPhong || "");
     const phongMoi = danhSachPhong.find((p) => Number(p.MaPhong) === idPhong);
 
-    // Nếu đang tạo mới và chưa nhập tiền cọc, gợi ý mặc định = 1 tháng tiền phòng
     if (
       mode === "create" &&
       phongMoi?.Gia &&
@@ -449,14 +446,13 @@ export default function HopDongForm({
       "1nam": 12,
       "2nam": 24,
     };
-    const chuoiNgay = congThemThang(goc, soThangMap[loai]);
-    xuLyDoiNgayKT(chuoiNgay);
+    xuLyDoiNgayKT(congThemThang(goc, soThangMap[loai]));
   };
 
   const themThanhVienVaoForm = () => {
     setThanhVienChon((prev) => {
       const coDaiDienDangO = prev.some(
-        (tv) => tv.VaiTro === "DaiDien" && !tv.NgayDi
+        (tv) => tv.VaiTro === "DaiDien" && !laDaChuyenDiThucTe(tv.NgayDi, today)
       );
       return [
         ...prev,
@@ -498,7 +494,9 @@ export default function HopDongForm({
     setThanhVienChon((prev) => {
       const conLai = prev.filter((_, idx) => idx !== index);
       if (conLai.length > 0 && !conLai.some((tv) => tv.VaiTro === "DaiDien")) {
-        const idxDangO = conLai.findIndex((tv) => !tv.NgayDi);
+        const idxDangO = conLai.findIndex(
+          (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today)
+        );
         const targetIdx = idxDangO >= 0 ? idxDangO : 0;
         conLai[targetIdx] = { ...conLai[targetIdx], VaiTro: "DaiDien" };
       }
@@ -507,7 +505,6 @@ export default function HopDongForm({
     setLoiForm((prev) => ({ ...prev, thanhVien: undefined }));
   };
 
-  // Bật/tắt & điều chỉnh số lượng phí dịch vụ
   const batTatDichVu = (maDV: number, checked: boolean) => {
     setDichVuChonMap((prev) => {
       const next = { ...prev };
@@ -575,7 +572,6 @@ export default function HopDongForm({
         'Hợp đồng ở trạng thái "Còn hiệu lực" phải có ngày kết thúc lớn hơn hoặc bằng ngày hôm nay!';
     }
 
-    // Kiểm tra chỉ số điện nước bàn giao khi tạo mới
     if (mode === "create") {
       if (chiSoDienBanGiao.trim() === "" || Number(chiSoDienBanGiao) < 0) {
         loiMoi.chiSoDien = "Chỉ số điện bàn giao phải là số >= 0!";
@@ -585,10 +581,12 @@ export default function HopDongForm({
       }
     }
 
-    // Kiểm tra danh sách thành viên
     const coDongChuaChon = thanhVienChon.some((tv) => Number(tv.MaND) <= 0);
     const dsHopLe = thanhVienChon.filter((tv) => Number(tv.MaND) > 0);
-    const dsDangO = dsHopLe.filter((tv) => !tv.NgayDi);
+    // Thành viên đang ở thực tế = chưa có NgayDi HOẶC NgayDi > hôm nay (dự kiến chuyển đi)
+    const dsDangO = dsHopLe.filter(
+      (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today)
+    );
     const maNDs = dsHopLe.map((tv) => Number(tv.MaND));
 
     if (thanhVienChon.length === 0 || dsHopLe.length === 0) {
@@ -603,23 +601,20 @@ export default function HopDongForm({
     } else if (!dsHopLe.some((tv) => tv.VaiTro === "DaiDien")) {
       loiMoi.thanhVien =
         "Hợp đồng bắt buộc phải có 01 khách thuê giữ vai trò Người đại diện!";
-    } else if (
-      trangThaiHD === "ConHieuLuc" &&
-      dsDangO.length === 0
-    ) {
+    } else if (trangThaiHD === "ConHieuLuc" && dsDangO.length === 0) {
       loiMoi.thanhVien =
-        'Hợp đồng đang "Còn hiệu lực" phải có ít nhất 01 thành viên chưa chuyển đi!';
+        'Hợp đồng đang "Còn hiệu lực" phải có ít nhất 01 thành viên đang lưu trú (chưa chuyển đi tính đến hôm nay)!';
     } else if (
       trangThaiHD === "ConHieuLuc" &&
       !dsDangO.some((tv) => tv.VaiTro === "DaiDien")
     ) {
       loiMoi.thanhVien =
-        "Người đại diện hiện tại đã ghi nhận ngày chuyển đi. Theo Điều 4.3, hãy chỉ định Người đại diện mới hoặc kết thúc hợp đồng này để ký hợp đồng mới!";
+        "Người đại diện hiện tại đã chuyển đi. Theo Điều 4.3, hãy chỉ định Người đại diện mới hoặc kết thúc hợp đồng này!";
     } else if (
       phongDangChon?.SoNguoiToiDa &&
       dsDangO.length > Number(phongDangChon.SoNguoiToiDa)
     ) {
-      loiMoi.thanhVien = `Phòng ${phongDangChon.TenPhong} chỉ cho phép tối đa ${phongDangChon.SoNguoiToiDa} người đang lưu trú (hiện có ${dsDangO.length} người chưa chuyển đi)!`;
+      loiMoi.thanhVien = `Phòng ${phongDangChon.TenPhong} chỉ cho phép tối đa ${phongDangChon.SoNguoiToiDa} người đang lưu trú (hiện có ${dsDangO.length} người)!`;
     } else {
       const tvSaiNgayVao = dsHopLe.find(
         (tv) => !tv.NgayVao || tv.NgayVao < ngayBD || tv.NgayVao > ngayKT
@@ -680,7 +675,6 @@ export default function HopDongForm({
       TrangThai: mode === "create" ? "ConHieuLuc" : trangThaiHD,
       KieuHopDong: "DaiDienChung",
       DanhSachThanhVien: dsHopLe,
-      // Giữ tên trường DanhSachMaPDV đúng chuẩn API hiện tại, gửi kèm SoLuong khớp chitietphidichvu
       DanhSachMaPDV: danhSachDichVuGuiLen,
     };
 
@@ -696,7 +690,7 @@ export default function HopDongForm({
     <form
       onSubmit={xuLySubmitForm}
       noValidate
-      className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
+      className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6 text-sm text-slate-900"
     >
       {loiForm.chung && (
         <div className="p-3.5 rounded-2xl bg-red-50 border border-red-200">
@@ -706,7 +700,7 @@ export default function HopDongForm({
 
       {/* PHẦN 1: THÔNG TIN PHÒNG, TIỀN CỌC & THỜI HẠN */}
       <div className="space-y-4">
-        <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800 border-b border-slate-100 pb-2.5">
+        <h2 className="text-sm font-semibold text-slate-800 border-b border-slate-100 pb-2.5">
           1. Thông tin phòng, bàn giao & Thời hạn hợp đồng
         </h2>
 
@@ -717,7 +711,7 @@ export default function HopDongForm({
               <select
                 value={maPhong}
                 onChange={(e) => xuLyChonPhong(Number(e.target.value))}
-                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                   loiForm.maPhong
                 )}`}
               >
@@ -740,9 +734,11 @@ export default function HopDongForm({
             </FormField>
 
             {phongDangChon && (
-              <small className="mt-1.5 block text-[11px] font-semibold text-teal-700">
+              <small className="mt-1.5 block text-xs text-teal-700">
                 Giá thuê:{" "}
-                <strong>{dinhDangTienVN(phongDangChon.Gia)}đ/tháng</strong>
+                <span className="font-semibold">
+                  {dinhDangTienVN(phongDangChon.Gia)}đ/tháng
+                </span>
                 {phongDangChon.SoNguoiToiDa
                   ? ` • Tối đa ${phongDangChon.SoNguoiToiDa} người`
                   : ""}
@@ -751,13 +747,13 @@ export default function HopDongForm({
           </div>
 
           {/* Hợp đồng kỳ trước */}
-          <FormField label="Hợp đồng kỳ trước (Nếu gia hạn / đổi đại diện)">
+          <FormField label="Hợp đồng kỳ trước (Nếu có)">
             <select
               value={maHDTCu}
               onChange={(e) =>
                 setMaHDTCu(e.target.value ? Number(e.target.value) : "")
               }
-              className="w-full px-3.5 py-2.5 border border-slate-300 bg-white rounded-xl text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+              className="w-full px-3.5 py-2.5 border border-slate-300 bg-white rounded-xl text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
             >
               <option value="">-- Không có --</option>
               {danhSachHopDongCuDaLoc.map((hdc) => (
@@ -771,10 +767,10 @@ export default function HopDongForm({
             </select>
           </FormField>
 
-          {/* Tiền đặt cọc */}
+          {/* Tiền Thuê Nhà */}
           <div>
             <FormField
-              label="Tiền đặt cọc (VNĐ)"
+              label="Tiền Thuê Nhà (VNĐ)"
               required
               error={loiForm.tienCoc}
             >
@@ -785,29 +781,17 @@ export default function HopDongForm({
                   placeholder="VD: 500.000 hoặc 2.500.000"
                   value={tienCocHienThi}
                   onChange={xuLyNhapTienCoc}
-                  className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-bold text-teal-700 focus:outline-none transition ${inputErrorClass(
+                  className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-medium text-teal-700 bg-white focus:outline-none transition ${inputErrorClass(
                     loiForm.tienCoc
                   )}`}
                 />
-                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-bold text-teal-700 border border-teal-200">
+                <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-teal-50 px-1.5 py-0.5 text-xs font-medium text-teal-700 border border-teal-200">
                   VNĐ
                 </span>
               </div>
             </FormField>
 
-            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-              {phongDangChon?.Gia ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTienCocHienThi(dinhDangSoCoDauCham(phongDangChon.Gia));
-                    setLoiForm((prev) => ({ ...prev, tienCoc: undefined }));
-                  }}
-                  className="rounded-lg border border-teal-300 bg-[#00FFCC]/25 px-2 py-0.5 font-bold text-slate-900 hover:bg-[#00FFCC]/45 cursor-pointer"
-                >
-                  = 1 tháng phòng
-                </button>
-              ) : null}
+            <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
                 onClick={() =>
@@ -817,7 +801,7 @@ export default function HopDongForm({
                     )
                   )
                 }
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg  bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 +100.000
               </button>
@@ -830,7 +814,7 @@ export default function HopDongForm({
                     )
                   )
                 }
-                className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg   bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 +500.000
               </button>
@@ -843,7 +827,7 @@ export default function HopDongForm({
               type="date"
               value={ngayKy}
               onChange={(e) => xuLyDoiNgayKy(e.target.value)}
-              className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+              className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                 loiForm.ngayKy
               )}`}
             />
@@ -855,7 +839,7 @@ export default function HopDongForm({
               type="date"
               value={ngayBD}
               onChange={(e) => xuLyDoiNgayBD(e.target.value)}
-              className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+              className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                 loiForm.ngayBD
               )}`}
             />
@@ -880,40 +864,40 @@ export default function HopDongForm({
                 }
                 value={ngayKT}
                 onChange={(e) => xuLyDoiNgayKT(e.target.value)}
-                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+                className={`w-full px-3.5 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                   loiForm.ngayKT
                 )}`}
               />
             </FormField>
 
-            <div className="mt-1.5 flex flex-wrap gap-1.5 text-[11px]">
+            <div className="mt-1.5 flex flex-wrap gap-1.5 text-xs">
               {trangThaiHD === "ConHieuLuc" ? (
                 <>
                   <button
                     type="button"
                     onClick={() => chonNhanhNgayKT("1thang")}
-                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-bold text-slate-900 hover:bg-[#00FFCC]/40 cursor-pointer"
+                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-medium text-slate-800 hover:bg-[#00FFCC]/40 cursor-pointer"
                   >
                     1 tháng
                   </button>
                   <button
                     type="button"
                     onClick={() => chonNhanhNgayKT("6thang")}
-                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-bold text-slate-900 hover:bg-[#00FFCC]/40 cursor-pointer"
+                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-medium text-slate-800 hover:bg-[#00FFCC]/40 cursor-pointer"
                   >
                     6 tháng
                   </button>
                   <button
                     type="button"
                     onClick={() => chonNhanhNgayKT("1nam")}
-                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-bold text-slate-900 hover:bg-[#00FFCC]/40 cursor-pointer"
+                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-medium text-slate-800 hover:bg-[#00FFCC]/40 cursor-pointer"
                   >
                     1 năm
                   </button>
                   <button
                     type="button"
                     onClick={() => chonNhanhNgayKT("2nam")}
-                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-bold text-slate-900 hover:bg-[#00FFCC]/40 cursor-pointer"
+                    className="rounded-lg border border-teal-300 bg-[#00FFCC]/20 px-2.5 py-0.5 font-medium text-slate-800 hover:bg-[#00FFCC]/40 cursor-pointer"
                   >
                     2 năm
                   </button>
@@ -922,7 +906,7 @@ export default function HopDongForm({
                 <button
                   type="button"
                   onClick={() => xuLyDoiNgayKT(today)}
-                  className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-bold text-amber-800 hover:bg-amber-100 cursor-pointer"
+                  className="rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-0.5 font-medium text-amber-800 hover:bg-amber-100 cursor-pointer"
                 >
                   Chốt về hôm nay ({hienThiNgayVN(today)})
                 </button>
@@ -930,7 +914,7 @@ export default function HopDongForm({
             </div>
           </div>
 
-          {/* Chỉ số điện & nước bàn giao đầu kỳ (hiển thị khi tạo mới) */}
+          {/* Chỉ số điện & nước bàn giao đầu kỳ (chỉ hiện khi tạo mới) */}
           {mode === "create" && (
             <>
               <FormField
@@ -955,11 +939,11 @@ export default function HopDongForm({
                       }));
                     }}
                     placeholder="VD: 1250"
-                    className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-bold text-amber-800 bg-amber-50/40 focus:outline-none transition ${inputErrorClass(
+                    className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                       loiForm.chiSoDien
                     )}`}
                   />
-                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-bold text-amber-900">
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800 border border-amber-200">
                     kWh
                   </span>
                 </div>
@@ -987,11 +971,11 @@ export default function HopDongForm({
                       }));
                     }}
                     placeholder="VD: 85"
-                    className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-bold text-sky-800 bg-sky-50/40 focus:outline-none transition ${inputErrorClass(
+                    className={`w-full pl-3.5 pr-14 py-2.5 border rounded-xl text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                       loiForm.chiSoNuoc
                     )}`}
                   />
-                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-900">
+                  <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-800 border border-sky-200">
                     m³
                   </span>
                 </div>
@@ -1006,7 +990,7 @@ export default function HopDongForm({
                 value={trangThaiHD}
                 disabled={mode === "create"}
                 onChange={(e) => xuLyDoiTrangThai(e.target.value)}
-                className={`w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] ${
+                className={`w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] ${
                   mode === "create"
                     ? "bg-slate-100 text-slate-600 cursor-not-allowed"
                     : "bg-white"
@@ -1023,10 +1007,11 @@ export default function HopDongForm({
             </FormField>
 
             {mode === "edit" && trangThaiHD !== trangThaiGoc && (
-              <small className="mt-1.5 block text-xs font-semibold text-amber-700">
-                • Đã đổi trạng thái sang <strong>{trangThaiHD}</strong>
+              <small className="mt-1.5 block text-xs text-amber-700">
+                • Đã đổi trạng thái sang{" "}
+                <span className="font-semibold">{trangThaiHD}</span>
                 {trangThaiHD === "DaHuy"
-                  ? ". Có thể chốt Ngày kết thúc về ngày rời phòng thực tế (không bị giới hạn 1 tháng)."
+                  ? ". Có thể chốt Ngày kết thúc về ngày rời phòng thực tế."
                   : trangThaiHD === "HetHan"
                     ? ". Ngày kết thúc hợp đồng được giữ nguyên theo kỳ hạn."
                     : ". Hãy đảm bảo Ngày kết thúc >= hôm nay."}
@@ -1040,24 +1025,25 @@ export default function HopDongForm({
       <div className="pt-4 border-t border-slate-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold text-slate-800">
               2. Danh sách người thuê lưu trú trong phòng{" "}
               <span className="text-red-500">*</span>
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Đang lưu trú thực tế:{" "}
-              <strong className="text-slate-900">{soThanhVienDangO}</strong>
+              <span className="font-semibold text-slate-800">
+                {soThanhVienDangO}
+              </span>
               {phongDangChon?.SoNguoiToiDa
                 ? ` / ${phongDangChon.SoNguoiToiDa} người tối đa`
                 : " người"}{" "}
-              • Nếu thành viên ở ghép dọn đi, hãy nhập{" "}
-              <strong>Ngày chuyển đi</strong> để giữ lịch sử tạm trú trên PDF.
+              • Để trống Ngày chuyển đi nếu chưa có lịch rời phòng.
             </p>
           </div>
           <button
             type="button"
             onClick={themThanhVienVaoForm}
-            className="px-4 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-2xs cursor-pointer transition"
+            className="px-4 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-semibold shadow-2xs cursor-pointer transition"
           >
             + Thêm người thuê
           </button>
@@ -1065,9 +1051,19 @@ export default function HopDongForm({
 
         <FormError message={loiForm.thanhVien} />
 
-        <div className="space-y-2.5">
+        <div className="space-y-3">
           {thanhVienChon.map((tv, idx) => {
-            const daChuyenDi = Boolean(tv.NgayDi);
+            const daChuyenDi = laDaChuyenDiThucTe(tv.NgayDi, today);
+            const duKienChuyenDi = Boolean(tv.NgayDi && tv.NgayDi > today);
+
+            // Các khách thuê đã chọn ở các dòng khác để tránh chọn trùng
+            const maNDChonODongKhac = new Set(
+              thanhVienChon
+                .filter((_, i) => i !== idx)
+                .map((item) => Number(item.MaND))
+                .filter((id) => id > 0)
+            );
+
             const missingMember =
               attemptedSubmit && Number(tv.MaND) <= 0
                 ? "Vui lòng chọn khách thuê."
@@ -1091,25 +1087,30 @@ export default function HopDongForm({
             return (
               <div
                 key={idx}
-                className={`rounded-2xl border p-3.5 space-y-2.5 transition ${
+                className={`rounded-2xl border p-4 space-y-3 transition ${
                   daChuyenDi
                     ? "border-slate-200 bg-slate-100/70 opacity-85"
-                    : "border-slate-200 bg-slate-50/70"
+                    : "border-slate-200 bg-slate-50/50"
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="text-[11px] font-bold text-slate-700">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-semibold text-slate-700">
                       Thành viên #{idx + 1}
                     </span>
                     {tv.VaiTro === "DaiDien" && (
-                      <span className="rounded-full bg-slate-900 px-2 py-0.5 text-[10px] font-bold text-white">
+                      <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-medium text-white">
                         Đại diện HĐ
                       </span>
                     )}
                     {daChuyenDi && (
-                      <span className="rounded-full bg-amber-100 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                      <span className="rounded-full bg-amber-100 border border-amber-200 px-2.5 py-0.5 text-xs font-medium text-amber-800">
                         Đã chuyển đi ({hienThiNgayVN(tv.NgayDi)})
+                      </span>
+                    )}
+                    {duKienChuyenDi && (
+                      <span className="rounded-full bg-sky-50 border border-sky-200 px-2.5 py-0.5 text-xs font-medium text-sky-700">
+                        Dự kiến chuyển đi ({hienThiNgayVN(tv.NgayDi)})
                       </span>
                     )}
                   </div>
@@ -1117,40 +1118,50 @@ export default function HopDongForm({
                   <button
                     type="button"
                     onClick={() => xoaThanhVienKhoiForm(idx)}
-                    className="rounded-lg bg-red-100 hover:bg-red-200 px-2.5 py-1 text-[11px] font-bold text-red-700 cursor-pointer transition"
+                    className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 cursor-pointer transition"
                   >
                     Xóa dòng
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 items-start gap-2.5 md:grid-cols-12">
-                  {/* Chọn Khách thuê */}
-                  <div className="md:col-span-4">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Khách thuê *
+                {/* Hàng 1: Chọn khách thuê (gọn), Vai trò, Khai báo tạm trú */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+                  <div className="md:col-span-6">
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Khách thuê <span className="text-red-500">*</span>
                     </label>
                     <select
                       value={tv.MaND}
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "MaND", Number(e.target.value))
                       }
-                      className={`w-full rounded-xl border px-3 py-2 text-xs font-bold text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
+                      className={`w-full rounded-xl border px-3 py-2 text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
                         missingMember
                       )}`}
                     >
                       <option value={0}>-- Chọn khách thuê --</option>
-                      {danhSachKhachThue.map((kt) => (
-                        <option key={kt.MaND} value={kt.MaND}>
-                          {kt.HoTen} - SĐT: {kt.SDT} - CCCD: {kt.CCCD || "---"}
-                        </option>
-                      ))}
+                      {danhSachKhachThue.map((kt) => {
+                        const daChonChoKhac = maNDChonODongKhac.has(
+                          Number(kt.MaND)
+                        );
+                        return (
+                          <option
+                            key={kt.MaND}
+                            value={kt.MaND}
+                            disabled={daChonChoKhac}
+                          >
+                            {kt.HoTen}
+                            {kt.SDT ? ` - ${kt.SDT}` : ""}
+                            {daChonChoKhac ? " (Đã chọn)" : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                     <FormError message={missingMember} />
                   </div>
 
-                  {/* Vai trò */}
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
                       Vai trò
                     </label>
                     <select
@@ -1158,16 +1169,15 @@ export default function HopDongForm({
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "VaiTro", e.target.value)
                       }
-                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                     >
                       <option value="DaiDien">Người đại diện</option>
                       <option value="ThanhVien">Thành viên ở ghép</option>
                     </select>
                   </div>
 
-                  {/* Tạm trú (đầy đủ 6 trạng thái theo CSDL) */}
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  <div className="md:col-span-3">
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
                       Khai báo tạm trú
                     </label>
                     <select
@@ -1175,7 +1185,7 @@ export default function HopDongForm({
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "TamTru", e.target.value)
                       }
-                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                     >
                       <option value="ChuaDangKy">Chưa đăng ký</option>
                       <option value="DangCho">Đang chờ duyệt</option>
@@ -1185,11 +1195,13 @@ export default function HopDongForm({
                       <option value="DaHuyTamTru">Đã xóa tạm trú</option>
                     </select>
                   </div>
+                </div>
 
-                  {/* Ngày vào ở */}
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Ngày vào ở *
+                {/* Hàng 2: Ngày vào ở & Ngày chuyển đi */}
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+                  <div>
+                    <label className="block text-xs font-medium text-slate-600 mb-1">
+                      Ngày vào ở <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="date"
@@ -1199,18 +1211,30 @@ export default function HopDongForm({
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "NgayVao", e.target.value)
                       }
-                      className={`w-full rounded-xl border bg-white px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none transition ${inputErrorClass(
+                      className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none transition ${inputErrorClass(
                         invalidNgayVao
                       )}`}
                     />
                     <FormError message={invalidNgayVao} />
                   </div>
 
-                  {/* Ngày chuyển đi */}
-                  <div className="md:col-span-2">
-                    <label className="block text-[11px] font-bold text-slate-600 mb-1">
-                      Ngày chuyển đi
-                    </label>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-xs font-medium text-slate-600">
+                        Ngày chuyển đi (không bắt buộc)
+                      </label>
+                      {tv.NgayDi && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            capNhatThanhVienForm(idx, "NgayDi", "")
+                          }
+                          className="text-xs text-slate-500 hover:text-red-600 cursor-pointer"
+                        >
+                          Xóa ngày đi
+                        </button>
+                      )}
+                    </div>
                     <input
                       type="date"
                       min={tv.NgayVao || ngayBD || undefined}
@@ -1219,7 +1243,7 @@ export default function HopDongForm({
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "NgayDi", e.target.value)
                       }
-                      className={`w-full rounded-xl border bg-white px-2.5 py-2 text-xs font-bold text-slate-900 focus:outline-none transition ${inputErrorClass(
+                      className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none transition ${inputErrorClass(
                         invalidNgayDi
                       )}`}
                     />
@@ -1232,26 +1256,25 @@ export default function HopDongForm({
         </div>
       </div>
 
-      {/* PHẦN 3: PHÍ DỊCH VỤ ĐĂNG KÝ SỬ DỤNG HÀNG THÁNG (KHỚP BẢNG PhiDichVu) */}
+      {/* PHẦN 3: PHÍ DỊCH VỤ ĐĂNG KÝ SỬ DỤNG HÀNG THÁNG */}
       <div className="pt-4 border-t border-slate-200 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h2 className="text-xs font-bold uppercase tracking-wider text-slate-800">
+            <h2 className="text-sm font-semibold text-slate-800">
               3. Phí dịch vụ đăng ký sử dụng hàng tháng
             </h2>
             <p className="text-xs text-slate-500 mt-0.5">
               Đã chọn{" "}
-              <strong className="text-slate-900">{soDichVuDaChon}</strong> dịch
-              vụ đi kèm hợp đồng (điều chỉnh số lượng cho các dịch vụ tính theo
-              xe/người)
+              <span className="font-semibold text-slate-800">
+                {soDichVuDaChon}
+              </span>{" "}
+              dịch vụ đi kèm hợp đồng (có thể chỉnh số lượng theo xe/người)
             </p>
           </div>
 
           <div className="rounded-xl border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-right">
-            <div className="text-[11px] font-semibold text-teal-800">
-              Tổng phí dịch vụ / tháng
-            </div>
-            <div className="text-sm font-extrabold text-teal-900">
+            <div className="text-xs text-teal-800">Tổng phí dịch vụ / tháng</div>
+            <div className="text-sm font-semibold text-teal-900">
               {dinhDangTienVN(tongPhiDichVuThang)} đ
             </div>
           </div>
@@ -1275,8 +1298,8 @@ export default function HopDongForm({
                 key={maDV}
                 className={`flex flex-col justify-between gap-2.5 rounded-2xl border p-3.5 transition ${
                   checked
-                    ? "border-teal-500 bg-[#00FFCC]/20 text-slate-900 shadow-2xs"
-                    : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                    ? "border-teal-500 bg-[#00FFCC]/15 text-slate-900 shadow-2xs"
+                    : "border-slate-200 bg-slate-50/70 text-slate-700 hover:bg-slate-100/70"
                 }`}
               >
                 <label className="flex cursor-pointer items-start justify-between gap-3">
@@ -1288,24 +1311,24 @@ export default function HopDongForm({
                       className="mt-0.5 h-4 w-4 accent-teal-600 cursor-pointer shrink-0"
                     />
                     <div>
-                      <div className="text-xs font-bold text-slate-900">
+                      <div className="text-sm font-medium text-slate-900">
                         {tenDV}
                       </div>
-                      <div className="text-xs font-bold text-teal-700 mt-0.5">
+                      <div className="text-xs font-medium text-teal-700 mt-0.5">
                         {dinhDangTienVN(donGia)} đ{" "}
-                        <span className="font-semibold text-slate-500">
+                        <span className="font-normal text-slate-500">
                           / {donViTinh}
                         </span>
                       </div>
                       {moTa && (
-                        <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">
+                        <div className="text-xs text-slate-500 mt-0.5 leading-snug">
                           {moTa}
                         </div>
                       )}
                     </div>
                   </div>
                   {checked && (
-                    <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[10px] font-bold text-white shrink-0">
+                    <span className="rounded-full bg-teal-600 px-2 py-0.5 text-[11px] font-medium text-white shrink-0">
                       ✓ Đã chọn
                     </span>
                   )}
@@ -1314,14 +1337,18 @@ export default function HopDongForm({
                 {checked && (
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-teal-200/70">
                     <div className="flex items-center gap-1.5">
-                      <span className="text-[11px] font-semibold text-slate-600">
-                        Số lượng{laDichVuTheoSoLuong ? ` (${donViTinh.split("/")[0]})` : ""}:
+                      <span className="text-xs text-slate-600">
+                        Số lượng
+                        {laDichVuTheoSoLuong
+                          ? ` (${donViTinh.split("/")[0]})`
+                          : ""}
+                        :
                       </span>
                       <button
                         type="button"
                         onClick={() => capNhatSoLuongDichVu(maDV, soLuong - 1)}
                         disabled={soLuong <= 1}
-                        className="h-6 w-6 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
+                        className="h-6 w-6 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-40 cursor-pointer"
                       >
                         -
                       </button>
@@ -1333,18 +1360,18 @@ export default function HopDongForm({
                         onChange={(e) =>
                           capNhatSoLuongDichVu(maDV, Number(e.target.value))
                         }
-                        className="w-12 rounded-lg border border-slate-300 bg-white py-0.5 text-center text-xs font-bold text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
+                        className="w-12 rounded-lg border border-slate-300 bg-white py-0.5 text-center text-xs font-normal text-slate-900 focus:outline-none focus:ring-1 focus:ring-teal-500"
                       />
                       <button
                         type="button"
                         onClick={() => capNhatSoLuongDichVu(maDV, soLuong + 1)}
-                        className="h-6 w-6 rounded-lg border border-slate-300 bg-white text-xs font-bold text-slate-800 hover:bg-slate-100 cursor-pointer"
+                        className="h-6 w-6 rounded-lg border border-slate-300 bg-white text-xs font-medium text-slate-800 hover:bg-slate-100 cursor-pointer"
                       >
                         +
                       </button>
                     </div>
 
-                    <div className="text-xs font-extrabold text-slate-900">
+                    <div className="text-xs font-semibold text-slate-900">
                       = {dinhDangTienVN(donGia * soLuong)} đ
                     </div>
                   </div>
