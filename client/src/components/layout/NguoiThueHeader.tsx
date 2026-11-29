@@ -1,3 +1,4 @@
+// client/src/components/layout/NguoiThueHeader.tsx
 'use client';
 
 import { useState } from 'react';
@@ -28,27 +29,32 @@ export default function NguoiThueHeader({ user }: NguoiThueHeaderProps) {
       matchPaths: ['/nguoiThue/thongKe'],
     },
     {
-      label: 'Hợp đồng & Tạm trú',
+      label: 'Hợp đồng',
       href: '/nguoiThue/hopDong',
       matchPaths: ['/nguoiThue/hopDong'],
     },
     {
-      label: 'Chỉ số Điện nước',
+      label: 'Tạm trú',
+      href: '/nguoiThue/tamTru',
+      matchPaths: ['/nguoiThue/tamTru'],
+    },
+    {
+      label: 'Điện nước',
       href: '/nguoiThue/dienNuoc',
       matchPaths: ['/nguoiThue/dienNuoc'],
     },
     {
-      label: 'Hóa đơn & Thanh toán',
+      label: 'Hóa đơn',
       href: '/nguoiThue/hoaDon',
       matchPaths: ['/nguoiThue/hoaDon', '/nguoiThue/thanhToan'],
     },
     {
-      label: 'Quản lý ra vào',
+      label: 'Ra vào',
       href: '/nguoiThue/theRaVao',
       matchPaths: ['/nguoiThue/theRaVao'],
     },
     {
-      label: 'Thông báo & Sự cố',
+      label: 'Thông báo',
       href: '/nguoiThue/thongBao',
       matchPaths: ['/nguoiThue/thongBao'],
     },

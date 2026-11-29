@@ -1,6 +1,9 @@
 // C:\Users\nhat nguyen\Desktop\LVTN\server\src\app\controllers\hopDong.controller.js
 const HopDongModel = require('../models/hopDong.model');
 const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
+const ThongBaoModel = require('../models/thongBao.model');
+const TamTruModel = require('../models/tamTru.model');
+const { emitThongBaoMoi } = require('../../services/socket.service');
 
 // Hàm phụ lấy MaND từ JWT Cookie (req.user.maND) hoặc từ query/body
 function extractCurrentMaND(req) {
@@ -126,8 +129,7 @@ const HopDongController = {
     }
   },
 
-  // GET /api/hop-dong/chi-tiet/:maHDT
-  // 1. Cập nhật lại hàm: GET /api/hop-dong/chi-tiet/:maHDT (Cho phép Khách thuê xem HĐ của chính mình)
+  // GET /api/hop-dong/chi-tiet/:maHDT (Cho phép Khách thuê xem HĐ của chính mình)
   xemChiTietHopDong: async (req, res) => {
     try {
       const maHDT = Number(req.params.maHDT);
@@ -222,7 +224,7 @@ const HopDongController = {
     }
   },
 
-  // 2. [MỚI] GET /api/hop-dong/cua-toi (Lấy danh sách hợp đồng của riêng người thuê)
+  // GET /api/hop-dong/cua-toi (Lấy danh sách hợp đồng của riêng người thuê)
   layDanhSachHopDongCuaToi: async (req, res) => {
     try {
       const currentMaND = extractVerifiedMaND(req);
@@ -261,7 +263,7 @@ const HopDongController = {
     }
   },
 
-  // 3. [MỚI] POST /api/hop-dong/cua-toi/:maHDT/yeu-cau-huy (Gửi yêu cầu hủy HĐ qua Thông báo)
+  // POST /api/hop-dong/cua-toi/:maHDT/yeu-cau-huy (Gửi yêu cầu hủy HĐ qua Thông báo)
   yeuCauHuyHopDong: async (req, res) => {
     try {
       const maHDT = Number(req.params.maHDT);
@@ -352,7 +354,7 @@ const HopDongController = {
       const ngayTraFormatted = new Date(ngayDuKienTraPhong).toLocaleDateString('vi-VN');
       const soDienThoai = sdtLienHe || sdtNguoiGui || 'Chưa cập nhật';
 
-      const tieuDe = `[Yêu cầu hủy HĐ của Phòng ${tenPhong} - ${tenKhu}`;
+      const tieuDe = `[Yêu cầu hủy HĐ] Phòng ${tenPhong} - ${tenKhu}`;
       const noiDung = [
         `Kính gửi Ban quản lý và Chủ trọ,`,
         `Khách thuê ${tenNguoiGui} (${vaiTroLabel}) vừa gửi yêu cầu chấm dứt/hủy hợp đồng thuê phòng với thông tin chi tiết:`,
@@ -585,6 +587,40 @@ const HopDongController = {
       };
 
       await HopDongModel.updateHopDong(Number(maHDT), payload);
+
+      // Tự động nhắc Chủ trọ / Quản lý hủy tạm trú nếu hợp đồng hết hạn/hủy hoặc có khách chuyển đi
+      try {
+        const trangThaiSauCapNhat = payload.TrangThai || existingHD.TrangThai;
+        const hopDongKetThuc = ['HetHan', 'DaHuy'].includes(trangThaiSauCapNhat);
+        const dsTV = await ChiTietHopDongModel.getThanhVienByMaHDT(Number(maHDT));
+        const dsCanNhacHuy = dsTV.filter(
+          (tv) => tv.TamTru === 'DaDangKy' && (hopDongKetThuc || Boolean(tv.NgayDi))
+        );
+
+        if (dsCanNhacHuy.length > 0) {
+          const [chuTro, recordMau] = await Promise.all([
+            TamTruModel.getThongTinChuTro(),
+            TamTruModel.getOne(Number(maHDT), dsCanNhacHuy[0].MaND),
+          ]);
+
+          const dsNguoiNhan = [recordMau?.MaQuanLyKhu, chuTro?.MaND].filter(Boolean);
+          const tenKhachList = dsCanNhacHuy.map((tv) => tv.HoTen).join(', ');
+          const tenPhong = recordMau?.TenPhong || `#${MaPhong}`;
+
+          const notiRes = await TamTruModel.taoThongBaoTuDong({
+            ndGui: Number(currentMaND),
+            dsNdNhan: dsNguoiNhan,
+            tieuDe: `[Nhắc hủy tạm trú] Phòng ${tenPhong} có khách cần xóa tạm trú`,
+            noiDung: `Hợp đồng #${maHDT} (Phòng ${tenPhong}) đã kết thúc hoặc có thành viên chuyển đi. Vui lòng thực hiện hủy tạm trú trên VNeID và xác nhận trong mục Quản lý Tạm trú cho: ${tenKhachList}.`,
+          });
+          if (notiRes) {
+            emitThongBaoMoi(notiRes.dsNguoiNhan, notiRes.thongBao);
+          }
+        }
+      } catch (errNoti) {
+        console.error('Lỗi gửi thông báo nhắc hủy tạm trú:', errNoti.message);
+      }
+
       return res.status(200).json({
         thanhCong: true,
         thongBao: 'Cập nhật hợp đồng thành công',

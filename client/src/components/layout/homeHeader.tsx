@@ -111,7 +111,8 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
         : "Khách Thuê Phòng";
 
   const dashboardHref = isManager ? "/chuTro/thongKe" : "/nguoiThue/thongKe";
-  const dashboardLabel = isManager ? "Về trang Quản lý" : "Về trang Người thuê";
+  const dashboardLabel = isManager ? "Vào trang Quản lý" : "Vào trang Người thuê";
+  const dashboardShortLabel = isManager ? "Quản lý" : "Người thuê";
 
   const handleMobileLogout = () => {
     setMobileMenuOpen(false);
@@ -202,6 +203,7 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
               onCloseMobileMenu={() => setMobileMenuOpen(false)}
               dashboardHref={dashboardHref}
               dashboardLabel={dashboardLabel}
+              dashboardShortLabel={dashboardShortLabel}
             />
           ) : (
             <>

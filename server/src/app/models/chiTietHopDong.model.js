@@ -12,6 +12,43 @@ const ChiTietHopDongModel = {
     return rows;
   },
 
+  // Cập nhật hàm replaceByMaHDT trong server/src/app/models/chiTietHopDong.model.js
+  replaceByMaHDT: async (maHDT, danhSachThanhVien = [], defaultNgayVao, conn = db) => {
+    // 1. Giữ lại thông tin tạm trú hiện có của từng thành viên trong hợp đồng
+    const [existingRows] = await conn.execute(
+      `SELECT MaND, TamTru, HinhThucTamTru, NgayBDTamTru, NgayKTTamTru
+      FROM chitiethopdongthue
+      WHERE MaHDT = ?`,
+      [Number(maHDT)]
+    );
+    const oldTamTruMap = new Map(existingRows.map((r) => [Number(r.MaND), r]));
+
+    // 2. Xóa và chèn lại danh sách thành viên (giữ nguyên dữ liệu tạm trú của người cũ)
+    await conn.execute(`DELETE FROM chitiethopdongthue WHERE MaHDT = ?`, [Number(maHDT)]);
+
+    for (const tv of danhSachThanhVien) {
+      const maND = Number(tv.MaND);
+      const oldTT = oldTamTruMap.get(maND);
+
+      await conn.execute(
+        `INSERT INTO chitiethopdongthue
+        (MaND, MaHDT, NgayVao, NgayDi, VaiTro, TamTru, HinhThucTamTru, NgayBDTamTru, NgayKTTamTru)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          maND,
+          Number(maHDT),
+          tv.NgayVao || defaultNgayVao,
+          tv.NgayDi || null,
+          tv.VaiTro || 'ThanhVien',
+          oldTT ? oldTT.TamTru : tv.TamTru || 'ChuaDangKy',
+          oldTT ? oldTT.HinhThucTamTru : null,
+          oldTT ? oldTT.NgayBDTamTru : null,
+          oldTT ? oldTT.NgayKTTamTru : null,
+        ]
+      );
+    }
+  },
+
   getByMaHDTList: async (maHDTIds = []) => {
     if (!Array.isArray(maHDTIds) || maHDTIds.length === 0) return [];
     const placeholders = maHDTIds.map(() => '?').join(',');
