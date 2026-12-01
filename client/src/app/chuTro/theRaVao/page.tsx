@@ -11,12 +11,35 @@ import {
   theRaVaoService,
   LichSuTheItem,
   KhuTroSimple,
+  CanhBaoAnNinhItem,
 } from "@/services/theRaVao.service";
+import { isWebNfcSupported, readNfcDoorTag } from "@/utils/webNfc.util";
 
 const AUTO_REFRESH_MS = 4000;
 
+function formatCountdown(remainMs: number) {
+  const totalSec = Math.max(0, Math.ceil(remainMs / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatDateTimeVN(isoStr?: string) {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return isoStr;
+  return d.toLocaleString("vi-VN", {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  });
+}
+
 function LichSuRaVaoContent({ user }: { user: UserProfile }) {
-  const { showError } = useAlertModal();
+  const { showSuccess, showError } = useAlertModal();
   const showErrorRef = useRef(showError);
   showErrorRef.current = showError;
 
@@ -26,6 +49,19 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   const [khuTroList, setKhuTroList] = useState<KhuTroSimple[]>([]);
   const [lichSu, setLichSu] = useState<LichSuTheItem[]>([]);
   const [newLogIds, setNewLogIds] = useState<number[]>([]);
+
+  // Cảnh báo an ninh từ ESP32 (quẹt sai thẻ 3 lần / sai PIN 5 lần)
+  const [canhBaoList, setCanhBaoList] = useState<CanhBaoAnNinhItem[]>([]);
+  const [newAlertIds, setNewAlertIds] = useState<number[]>([]);
+  const [dismissingAlertId, setDismissingAlertId] = useState<number | null>(null);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
+  // Trạng thái mở cổng bằng NFC điện thoại
+  const [nfcSupported, setNfcSupported] = useState<boolean>(true);
+  const [nfcState, setNfcState] = useState<"idle" | "scanning" | "verifying">(
+    "idle"
+  );
+  const nfcAbortRef = useRef<AbortController | null>(null);
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<string>("");
   const [keyword, setKeyword] = useState<string>("");
@@ -41,6 +77,25 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   const isFetchingRef = useRef<boolean>(false);
   const initializedRef = useRef<boolean>(false);
   const knownLogIdsRef = useRef<Set<number>>(new Set());
+  const knownAlertIdsRef = useRef<Set<number>>(new Set());
+
+  useEffect(() => {
+    setNfcSupported(isWebNfcSupported());
+    return () => {
+      nfcAbortRef.current?.abort();
+    };
+  }, []);
+
+  // Chỉ chạy bộ đếm 1 giây khi có ít nhất 1 cơ sở đang trong thời gian khóa 5 phút
+  const hasActiveLock = canhBaoList.some(
+    (cb) => new Date(cb.khoaDen).getTime() > nowMs
+  );
+
+  useEffect(() => {
+    if (!hasActiveLock) return;
+    const tick = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [hasActiveLock]);
 
   const formatDateVN = (dateStr?: string) => {
     if (!dateStr) return "—";
@@ -76,21 +131,35 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
         const res = await theRaVaoService.getLichSuRaVao(params, { silent });
         if (res.success) {
           const nextLogs: LichSuTheItem[] = res.data || [];
+          const nextAlerts: CanhBaoAnNinhItem[] = res.canhBao || [];
 
           if (initializedRef.current && silent) {
-            const addedIds = nextLogs
+            const addedLogIds = nextLogs
               .map((l) => l.MaLS)
               .filter((id) => !knownLogIdsRef.current.has(id));
-            if (addedIds.length > 0) {
-              setNewLogIds(addedIds);
+            if (addedLogIds.length > 0) {
+              setNewLogIds(addedLogIds);
               setTimeout(() => setNewLogIds([]), 4000);
+            }
+
+            const addedAlerts = nextAlerts.filter(
+              (a) => !knownAlertIdsRef.current.has(a.id)
+            );
+            if (addedAlerts.length > 0) {
+              setNewAlertIds(addedAlerts.map((a) => a.id));
+              setTimeout(() => setNewAlertIds([]), 6000);
+              const latest = addedAlerts[0];
+              showErrorRef.current(latest.noiDung, latest.tieuDe, 5);
             }
           }
 
           knownLogIdsRef.current = new Set(nextLogs.map((l) => l.MaLS));
+          knownAlertIdsRef.current = new Set(nextAlerts.map((a) => a.id));
           initializedRef.current = true;
 
           setLichSu(nextLogs);
+          setCanhBaoList(nextAlerts);
+          setNowMs(Date.now());
           if (res.khuTroList) setKhuTroList(res.khuTroList);
         }
       } catch (err: unknown) {
@@ -138,6 +207,51 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     };
   }, [fetchLichSu]);
 
+  const handleDismissAlert = async (alertId: number) => {
+    try {
+      setDismissingAlertId(alertId);
+      await theRaVaoService.anCanhBaoAnNinh(alertId);
+      setCanhBaoList((prev) => prev.filter((item) => item.id !== alertId));
+      knownAlertIdsRef.current.delete(alertId);
+    } catch (err: unknown) {
+      showError(
+        err instanceof Error ? err.message : "Không thể ẩn cảnh báo lúc này."
+      );
+    } finally {
+      setDismissingAlertId(null);
+    }
+  };
+
+  const handleQuetNfcMoCong = async () => {
+    const abortController = new AbortController();
+    nfcAbortRef.current = abortController;
+
+    try {
+      setNfcState("scanning");
+      const { code } = await readNfcDoorTag(25000, abortController.signal);
+
+      setNfcState("verifying");
+      const res = await theRaVaoService.moCuaBangNFC(code);
+      showSuccess(res.message || "Xác thực thành công! Cổng đang mở...");
+      await fetchLichSu(undefined, true);
+    } catch (err: unknown) {
+      if (err instanceof Error && err.message === "ABORTED_BY_USER") {
+        return;
+      }
+      showError(
+        err instanceof Error ? err.message : "Không thể mở cổng bằng NFC."
+      );
+    } finally {
+      nfcAbortRef.current = null;
+      setNfcState("idle");
+    }
+  };
+
+  const handleHuyQuetNfc = () => {
+    nfcAbortRef.current?.abort();
+    setNfcState("idle");
+  };
+
   const handleFilterSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     appliedFiltersRef.current = {
@@ -177,7 +291,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 : "Quản Lý Ra Vào (Cơ Sở Phụ Trách)"}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Bảng ghi nhận lịch sử quẹt thẻ mở cổng tự động đồng bộ trực tiếp.
+              Mở cổng bằng NFC trên điện thoại, nhận cảnh báo xâm nhập bất thường và theo dõi lịch sử mở cửa trực tiếp.
             </p>
           </div>
 
@@ -190,6 +304,175 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             </Link>
           </div>
         </div>
+
+        {/* CẢNH BÁO AN NINH CỔNG (QUẸT THẺ SAI 3 LẦN / SAI MẬT KHẨU 5 LẦN) */}
+        {canhBaoList.length > 0 && (
+          <section className="rounded-2xl border-2 border-red-300 bg-red-50/80 p-4 sm:p-5 space-y-3 shadow-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="inline-flex h-2.5 w-2.5 rounded-full bg-red-600 animate-ping" />
+                <h2 className="text-sm sm:text-base font-extrabold text-red-900">
+                  Cảnh báo an ninh cổng ({canhBaoList.length})
+                </h2>
+              </div>
+              <span className="text-[11px] font-semibold text-red-700">
+                Tự động đồng bộ từ thiết bị IoT
+              </span>
+            </div>
+
+            <div className="space-y-2.5">
+              {canhBaoList.map((cb) => {
+                const remainMs = new Date(cb.khoaDen).getTime() - nowMs;
+                const isLockActive = remainMs > 0;
+                const isCardAlert = cb.loaiCanhBao === "QUET_THE_SAI_LIEN_TUC";
+                const isNew = newAlertIds.includes(cb.id);
+
+                return (
+                  <div
+                    key={cb.id}
+                    className={`rounded-xl border p-3.5 sm:p-4 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-3 transition-all ${
+                      isNew
+                        ? "border-red-500 ring-2 ring-red-300"
+                        : "border-red-200"
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span
+                          className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                            isCardAlert
+                              ? "bg-red-100 text-red-800 border-red-200"
+                              : "bg-amber-100 text-amber-900 border-amber-300"
+                          }`}
+                        >
+                          {isCardAlert
+                            ? `Sai thẻ ${cb.soLanSai} lần`
+                            : `Sai mật khẩu ${cb.soLanSai} lần`}
+                        </span>
+
+                        <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold">
+                          {cb.tenKhu}
+                        </span>
+
+                        {isLockActive ? (
+                          <span className="px-2.5 py-0.5 rounded-full bg-red-600 text-white text-[11px] font-mono font-bold">
+                            {isCardAlert ? "Khóa đầu đọc thẻ" : "Khóa bàn phím"}:{" "}
+                            {formatCountdown(remainMs)}
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
+                            Đã mở khóa lại thiết bị
+                          </span>
+                        )}
+                      </div>
+
+                      <p className="text-xs sm:text-sm font-bold text-slate-900">
+                        {cb.tieuDe}
+                      </p>
+                      <p className="text-xs text-slate-600 leading-relaxed">
+                        {cb.noiDung}
+                      </p>
+                      <p className="text-[11px] text-slate-400 font-medium">
+                        Ghi nhận lúc: {formatDateTimeVN(cb.thoiGian)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      disabled={dismissingAlertId === cb.id}
+                      onClick={() => handleDismissAlert(cb.id)}
+                      className="px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 text-red-700 border border-red-200 text-xs font-bold shrink-0 self-start sm:self-center cursor-pointer disabled:opacity-50 transition"
+                    >
+                      {dismissingAlertId === cb.id
+                        ? "Đang ẩn..."
+                        : "Đã kiểm tra"}
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        )}
+
+        {/* MỞ CỔNG NHANH BẰNG NFC TRÊN ĐIỆN THOẠI */}
+        <section className="p-5 sm:p-6 rounded-2xl border-2 border-[#00FFCC] bg-gradient-to-br from-white via-teal-50/50 to-[#00FFCC]/15 text-slate-900 shadow-2xs">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-[#00FFCC] text-slate-900 border border-teal-300 text-[11px] font-bold">
+                  Mở cổng không cần thẻ
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200 text-[11px] font-semibold">
+                  {isChuTro ? "Áp dụng tất cả cơ sở" : "Áp dụng cơ sở phụ trách"}
+                </span>
+              </div>
+
+              <h2 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
+                Chạm NFC để mở cổng ngay
+              </h2>
+
+              <p className="text-xs text-slate-600 leading-relaxed max-w-xl">
+                {nfcState === "scanning"
+                  ? "Đang bật cảm biến NFC... Hãy đưa mặt lưng điện thoại chạm sát vào thẻ NFC gắn trên cổng trong 1–2 giây."
+                  : nfcState === "verifying"
+                  ? "Đã đọc thẻ cổng! Đang xác thực quyền ra vào và gửi lệnh mở khóa..."
+                  : "Bấm nút bên cạnh rồi áp mặt lưng điện thoại vào thẻ NFC gắn tại cổng khu trọ để mở cửa."}
+              </p>
+
+              {!nfcSupported && (
+                <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 inline-block">
+                  Trình duyệt hiện tại chưa hỗ trợ Web NFC. Hãy mở trang này bằng{" "}
+                  <b>Google Chrome trên điện thoại Android</b> và bật NFC.
+                </p>
+              )}
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 shrink-0">
+              {nfcState === "scanning" ? (
+                <>
+                  <div className="px-5 py-3.5 rounded-xl bg-amber-100 border border-amber-300 text-amber-900 text-sm font-bold text-center animate-pulse flex items-center justify-center gap-2">
+                    <span>Đưa điện thoại chạm thẻ...</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleHuyQuetNfc}
+                    className="px-4 py-3.5 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold cursor-pointer transition"
+                  >
+                    Hủy
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  disabled={nfcState === "verifying"}
+                  onClick={handleQuetNfcMoCong}
+                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-400 text-sm font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
+                >
+                  <svg
+                    width="20"
+                    height="20"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2.2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M6 8.32a7.43 7.43 0 0 1 0 7.36" />
+                    <path d="M9.46 6.21a11.76 11.76 0 0 1 0 11.58" />
+                    <path d="M12.91 4.1a15.91 15.91 0 0 1 .01 15.8" />
+                    <path d="M16.37 2a20.16 20.16 0 0 1 0 20" />
+                  </svg>
+                  <span>
+                    {nfcState === "verifying"
+                      ? "Đang mở cổng..."
+                      : "Quét NFC mở cổng"}
+                  </span>
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
 
         {(isChuTro || khuTroList.length > 1) && khuTroList.length > 0 && (
           <div className="flex flex-wrap items-center gap-2">

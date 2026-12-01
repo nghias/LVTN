@@ -192,6 +192,42 @@ const TheRaVaoController = {
       return res.status(500).json({ allow: false, message: error.message });
     }
   },
+  // Thêm vào nhóm === IoT ESP32 === trong TheRaVaoController
+  async iotCanhBaoAnNinh(req, res) {
+    try {
+      const data = await TheRaVaoService.ghiNhanCanhBaoAnNinh(req.body);
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return res
+        .status(error.statusCode || 500)
+        .json({ success: false, message: error.message });
+    }
+  },
+
+  async getCanhBaoAnNinh(req, res) {
+    try {
+      const data = await TheRaVaoService.getCanhBaoAnNinh(req.user, req.query);
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return res
+        .status(error.statusCode || 500)
+        .json({ success: false, message: error.message });
+    }
+  },
+
+  async anCanhBaoAnNinh(req, res) {
+    try {
+      const data = await TheRaVaoService.anCanhBaoAnNinh(
+        req.user,
+        Number(req.params.alertId)
+      );
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return res
+        .status(error.statusCode || 500)
+        .json({ success: false, message: error.message });
+    }
+  },
 };
 
 module.exports = TheRaVaoController;

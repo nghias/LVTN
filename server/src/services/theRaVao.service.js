@@ -12,14 +12,24 @@ const {
   isBcryptHash,
 } = require("../utils/crypto.util");
 
+// Kích hoạt lịch tự động xóa lịch sử cũ chống tràn DB
+if (typeof LichSuTheModel.startAutoCleanupScheduler === "function") {
+  LichSuTheModel.startAutoCleanupScheduler();
+}
+
 // Quản lý phiên ghi thẻ tạm trong bộ nhớ (không sửa DB khi chưa quẹt thẻ)
 const WRITE_SESSION_TTL_MS = 60000;
 const activeSessionByKhu = new Map(); // maKhu -> sessionId
-const sessionById = new Map();        // sessionId -> sessionObject
+const sessionById = new Map(); // sessionId -> sessionObject
 
-// Hàng đợi lệnh mở cửa từ điện thoại quét NFC theo từng MaKhu (tự hết hạn sau 20 giây)
-const REMOTE_OPEN_TTL_MS = 20000;
-const pendingDoorOpenByKhu = new Map(); // maKhu -> { hoTen, tenPhong, createdAt }
+// Hàng đợi lệnh mở cửa từ điện thoại quét NFC theo từng MaKhu (tự hết hạn sau 25 giây)
+const REMOTE_OPEN_TTL_MS = 25000;
+const pendingDoorOpenByKhu = new Map(); // maKhu -> Array<{ hoTen, tenPhong, tenPhongAscii, createdAt }>
+
+// Lưu danh sách cảnh báo an ninh gần nhất (giữ tối đa 100 cảnh báo trong 24 giờ)
+const SECURITY_ALERT_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_SECURITY_ALERTS = 100;
+const recentSecurityAlerts = [];
 
 function taoMaBiMat(maKhu) {
   const rand = crypto.randomBytes(5).toString("hex").toUpperCase();
@@ -32,6 +42,55 @@ function safeDecrypt(value) {
     return decryptAES(value) || value;
   } catch {
     return value;
+  }
+}
+
+function toAsciiOLED(text = "") {
+  return String(text)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .replace(/[^\x20-\x7E]/g, "")
+    .trim()
+    .slice(0, 15);
+}
+
+function enqueueRemoteDoorOpen(maKhu, payload) {
+  const khuId = Number(maKhu);
+  const queue = pendingDoorOpenByKhu.get(khuId) || [];
+  queue.push({
+    ...payload,
+    tenPhongAscii: toAsciiOLED(payload.tenPhong || payload.hoTen || "NFC"),
+    createdAt: Date.now(),
+  });
+  if (queue.length > 5) queue.shift();
+  pendingDoorOpenByKhu.set(khuId, queue);
+}
+
+function dequeueRemoteDoorOpen(maKhu) {
+  const khuId = Number(maKhu);
+  const queue = pendingDoorOpenByKhu.get(khuId);
+  if (!queue || queue.length === 0) return null;
+
+  const now = Date.now();
+  while (queue.length > 0) {
+    const cmd = queue.shift();
+    if (now - cmd.createdAt <= REMOTE_OPEN_TTL_MS) {
+      if (queue.length === 0) pendingDoorOpenByKhu.delete(khuId);
+      return cmd;
+    }
+  }
+  pendingDoorOpenByKhu.delete(khuId);
+  return null;
+}
+
+function cleanupExpiredAlerts() {
+  const now = Date.now();
+  for (let i = recentSecurityAlerts.length - 1; i >= 0; i--) {
+    if (now - recentSecurityAlerts[i].createdAtMs > SECURITY_ALERT_TTL_MS) {
+      recentSecurityAlerts.splice(i, 1);
+    }
   }
 }
 
@@ -49,11 +108,13 @@ function cleanupExpiredSessions() {
     }
   }
 
-  for (const [maKhu, cmd] of pendingDoorOpenByKhu.entries()) {
-    if (now - cmd.createdAt > REMOTE_OPEN_TTL_MS) {
-      pendingDoorOpenByKhu.delete(maKhu);
-    }
+  for (const [maKhu, queue] of pendingDoorOpenByKhu.entries()) {
+    const valid = queue.filter((cmd) => now - cmd.createdAt <= REMOTE_OPEN_TTL_MS);
+    if (valid.length === 0) pendingDoorOpenByKhu.delete(maKhu);
+    else pendingDoorOpenByKhu.set(maKhu, valid);
   }
+
+  cleanupExpiredAlerts();
 }
 
 const getUserId = (user) => Number(user?.MaND ?? user?.maND);
@@ -121,6 +182,18 @@ function resolveUserContext(maND, { khuTros, profileMap, activeRentalByMaND }) {
   };
 }
 
+function filterAlertsForScope(allowedKhuIds, maKhuFilter) {
+  cleanupExpiredAlerts();
+  return recentSecurityAlerts
+    .filter((a) => {
+      if (!allowedKhuIds.has(Number(a.maKhu))) return false;
+      if (maKhuFilter && Number(a.maKhu) !== Number(maKhuFilter)) return false;
+      return true;
+    })
+    .slice(0, 20)
+    .map(({ createdAtMs, ...rest }) => rest);
+}
+
 const TheRaVaoService = {
   // =========================================================
   // A. THIẾT BỊ IOT (ESP32 + RC522 + KEYPAD HX-543)
@@ -130,7 +203,6 @@ const TheRaVaoService = {
       return { allow: false, message: "Thiếu thông tin thẻ hoặc mã khu trọ." };
     }
 
-    // Băm HMAC(UID)|HMAC(UID|SECRET) để đối chiếu với cột GiaTri trong DB
     const giaTriHash = buildCardGiaTriHash(uid, secret);
     const the = await TheRaVaoModel.findByGiaTri(giaTriHash);
 
@@ -176,33 +248,31 @@ const TheRaVaoService = {
     cleanupExpiredSessions();
     const khuId = Number(maKhu);
 
-    // 1. Ưu tiên kiểm tra lệnh mở cổng qua NFC điện thoại
-    const remoteCmd = pendingDoorOpenByKhu.get(khuId);
-    if (remoteCmd) {
-      pendingDoorOpenByKhu.delete(khuId);
-      if (Date.now() - remoteCmd.createdAt <= REMOTE_OPEN_TTL_MS) {
-        return {
+    // 1. Lấy lệnh mở cổng từ NFC điện thoại (không chặn lệnh ghi thẻ đang chạy)
+    const remoteCmd = dequeueRemoteDoorOpen(khuId);
+    const doorPayload = remoteCmd
+      ? {
           openDoor: true,
           source: "NFC",
           hoTen: remoteCmd.hoTen,
-          tenPhong: remoteCmd.tenPhong,
-          hasJob: false,
-        };
-      }
-    }
+          tenPhong: remoteCmd.tenPhongAscii || "NFC",
+        }
+      : { openDoor: false };
 
     // 2. Kiểm tra lệnh ghi phôi thẻ RFID mới
     const sid = activeSessionByKhu.get(khuId);
-    if (!sid) return { openDoor: false, hasJob: false };
+    if (!sid) {
+      return { ...doorPayload, hasJob: false };
+    }
 
     const session = sessionById.get(sid);
     if (!session || session.status !== "WAITING") {
       activeSessionByKhu.delete(khuId);
-      return { openDoor: false, hasJob: false };
+      return { ...doorPayload, hasJob: false };
     }
 
     return {
-      openDoor: false,
+      ...doorPayload,
       hasJob: true,
       sessionId: session.sessionId,
       mode: session.mode,
@@ -239,7 +309,6 @@ const TheRaVaoService = {
       throw err;
     }
 
-    // Băm UID để kiểm tra phôi thẻ vật lý có đang thuộc về bản ghi khác không
     const hashedUid = hashAccessCode(cleanUid);
     const excludeMaThe = session.mode === "REISSUE" ? session.maThe : 0;
     const dup = await TheRaVaoModel.findByUidPrefix(hashedUid, excludeMaThe);
@@ -283,7 +352,6 @@ const TheRaVaoService = {
     session.status = "SUCCESS";
     session.lastError = null;
     session.updatedAt = Date.now();
-    // Không trả UID gốc ra Frontend
     session.result = {
       maThe: finalMaThe,
       maND: session.maND,
@@ -298,7 +366,6 @@ const TheRaVaoService = {
     return session.result;
   },
 
-  // Xác thực mật khẩu bàn phím bằng Bcrypt
   async xacThucMatKhau({ maKhu, matKhau }) {
     const khuId = Number(maKhu);
     const cleanPass = String(matKhau || "").trim();
@@ -334,6 +401,114 @@ const TheRaVaoService = {
     };
   },
 
+  // Ghi nhận cảnh báo an ninh từ ESP32 khi quẹt sai thẻ 3 lần hoặc sai PIN 5 lần
+  async ghiNhanCanhBaoAnNinh({
+    maKhu,
+    loaiCanhBao,
+    soLanSai = 0,
+    khoaTrongGiay = 300,
+    chiTiet = "",
+  }) {
+    const khuId = Number(maKhu);
+    if (!khuId) {
+      const err = new Error("Thiếu mã khu trọ khi gửi cảnh báo.");
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const khu = await KhuTroModel.getById(khuId);
+    const tenKhu = khu?.TenKhu || `Cơ sở ${khuId}`;
+    const lockSec = Math.max(1, Number(khoaTrongGiay) || 300);
+    const khoaPhut = Math.max(1, Math.round(lockSec / 60));
+    const isCardAlert = loaiCanhBao === "QUET_THE_SAI_LIEN_TUC";
+
+    const tieuDe = isCardAlert
+      ? `[Cảnh báo cổng - ${tenKhu}] Quẹt thẻ lạ/sai ${soLanSai} lần liên tiếp`
+      : `[Cảnh báo cổng - ${tenKhu}] Nhập sai mật khẩu ${soLanSai} lần liên tiếp`;
+
+    const noiDung = isCardAlert
+      ? `Phát hiện quẹt thẻ không hợp lệ ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Đầu đọc RFID đã tự khóa ${khoaPhut} phút (bàn phím mật khẩu và NFC vẫn hoạt động).${chiTiet ? ` Chi tiết: ${chiTiet}` : ""}`
+      : `Phát hiện nhập sai mật khẩu ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Bàn phím đã tự khóa ${khoaPhut} phút (thẻ RFID và NFC vẫn hoạt động).${chiTiet ? ` Chi tiết: ${chiTiet}` : ""}`;
+
+    const nowMs = Date.now();
+    const alertItem = {
+      id: nowMs + Math.floor(Math.random() * 1000),
+      maKhu: khuId,
+      tenKhu,
+      loaiCanhBao: isCardAlert
+        ? "QUET_THE_SAI_LIEN_TUC"
+        : "MAT_KHAU_SAI_LIEN_TUC",
+      tieuDe,
+      noiDung,
+      soLanSai: Number(soLanSai) || (isCardAlert ? 3 : 5),
+      khoaTrongGiay: lockSec,
+      khoaDen: new Date(nowMs + lockSec * 1000).toISOString(),
+      chiTiet: String(chiTiet || "").trim(),
+      thoiGian: new Date(nowMs).toISOString(),
+      createdAtMs: nowMs,
+    };
+
+    recentSecurityAlerts.unshift(alertItem);
+    if (recentSecurityAlerts.length > MAX_SECURITY_ALERTS) {
+      recentSecurityAlerts.pop();
+    }
+
+    // Lưu kèm vào bảng ThongBao (cột: MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui, TrangThai)
+    try {
+      const [admins] = await db.query(
+        `SELECT MaND FROM NguoiDung WHERE Quyen = 'ChuTro' ORDER BY MaND ASC LIMIT 1`
+      );
+      const ndGui = Number(khu?.MaND || admins[0]?.MaND || 1);
+      const [loaiRows] = await db.query(
+        `SELECT MaLTB FROM LoaiThongBao ORDER BY MaLTB ASC LIMIT 1`
+      );
+      const maLTB = Number(loaiRows[0]?.MaLTB || 1);
+
+      await db.query(
+        `INSERT INTO ThongBao (MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui, TrangThai)
+         VALUES (NULL, ?, ?, ?, ?, NOW(), 'ChuaDoc')`,
+        [ndGui, maLTB, tieuDe, noiDung]
+      );
+    } catch (notifyErr) {
+      console.warn("[CanhBaoAnNinh] Ghi bang ThongBao bo qua:", notifyErr.message);
+    }
+
+    const { createdAtMs, ...publicAlert } = alertItem;
+    return publicAlert;
+  },
+
+  async getCanhBaoAnNinh(user, { maKhu } = {}) {
+    const ref = await loadReferenceData();
+    const khuTroList = isQuanLy(user)
+      ? ref.khuTros.filter((k) => Number(k.MaND) === getUserId(user))
+      : ref.khuTros;
+    const allowedKhuIds = new Set(khuTroList.map((k) => Number(k.MaKhu)));
+    return filterAlertsForScope(allowedKhuIds, isChuTro(user) ? maKhu : undefined);
+  },
+
+  async anCanhBaoAnNinh(user, alertId) {
+    const id = Number(alertId);
+    const idx = recentSecurityAlerts.findIndex((a) => Number(a.id) === id);
+    if (idx === -1) return { removed: true };
+
+    if (isQuanLy(user)) {
+      const ref = await loadReferenceData();
+      const allowed = ref.khuTros.some(
+        (k) =>
+          Number(k.MaND) === getUserId(user) &&
+          Number(k.MaKhu) === Number(recentSecurityAlerts[idx].maKhu)
+      );
+      if (!allowed) {
+        const err = new Error("Bạn không có quyền xử lý cảnh báo thuộc cơ sở khác.");
+        err.statusCode = 403;
+        throw err;
+      }
+    }
+
+    recentSecurityAlerts.splice(idx, 1);
+    return { removed: true, id };
+  },
+
   // =========================================================
   // B. NGƯỜI THUÊ & MỞ CỔNG BẰNG NFC ĐIỆN THOẠI
   // =========================================================
@@ -345,7 +520,6 @@ const TheRaVaoService = {
       throw err;
     }
 
-    // Băm HMAC-SHA256 trước khi tìm trong KhuTro.MaMoCua
     const hashedDoorCode = hashAccessCode(cleanCode);
     const khu = await KhuTroModel.findByMaMoCua(hashedDoorCode);
     if (!khu) {
@@ -391,10 +565,9 @@ const TheRaVaoService = {
       tenPhong = rental.TenPhong;
     }
 
-    pendingDoorOpenByKhu.set(maKhu, {
+    enqueueRemoteDoorOpen(maKhu, {
       hoTen,
       tenPhong,
-      createdAt: Date.now(),
     });
 
     const userCards = await TheRaVaoModel.findByMaND(maND);
@@ -417,7 +590,6 @@ const TheRaVaoService = {
     const ref = await loadReferenceData();
     const dsTheRaw = await TheRaVaoModel.findByMaND(maND);
 
-    // Không trả MaUID / GiaTri
     const dsThe = dsTheRaw.map((t) => ({
       MaThe: t.MaThe,
       MaND: t.MaND,
@@ -830,7 +1002,15 @@ const TheRaVaoService = {
 
   async getLichSuRaVao(user, { maKhu, tuNgay, denNgay, keyword } = {}) {
     const { data: cardsInScope, khuTroList } = await this.getDanhSachThe(user, { maKhu });
-    if (cardsInScope.length === 0) return { data: [], khuTroList };
+    const allowedKhuIds = new Set(khuTroList.map((k) => Number(k.MaKhu)));
+    const canhBao = filterAlertsForScope(
+      allowedKhuIds,
+      isChuTro(user) ? maKhu : undefined
+    );
+
+    if (cardsInScope.length === 0) {
+      return { data: [], khuTroList, canhBao };
+    }
 
     const cardMap = new Map(cardsInScope.map((c) => [c.MaThe, c]));
     const maTheList = cardsInScope.map((c) => c.MaThe);
@@ -863,7 +1043,7 @@ const TheRaVaoService = {
           .includes(kw);
       });
 
-    return { data, khuTroList };
+    return { data, khuTroList, canhBao };
   },
 };
 

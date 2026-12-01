@@ -44,4 +44,13 @@ router.delete("/:maThe", verifyToken, authorizeRoles("ChuTro", "QuanLy"), TheRaV
 
 router.post( "/iot/kiem-tra-mat-khau", verifyDeviceKey, TheRaVaoController.iotKiemTraMatKhau);
 
+
+// Nhóm IoT ESP32
+router.post("/iot/canh-bao",verifyDeviceKey,TheRaVaoController.iotCanhBaoAnNinh);
+
+// Nhóm Chủ trọ & Quản lý
+router.get("/canh-bao",verifyToken,authorizeRoles("ChuTro", "QuanLy"), TheRaVaoController.getCanhBaoAnNinh);
+
+router.delete("/canh-bao/:alertId", verifyToken,authorizeRoles("ChuTro", "QuanLy"),TheRaVaoController.anCanhBaoAnNinh);
+
 module.exports = router;

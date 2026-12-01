@@ -51,6 +51,20 @@ export interface LichSuTheItem {
   TenKhu?: string | null;
 }
 
+export interface CanhBaoAnNinhItem {
+  id: number;
+  maKhu: number;
+  tenKhu: string;
+  loaiCanhBao: "QUET_THE_SAI_LIEN_TUC" | "MAT_KHAU_SAI_LIEN_TUC" | string;
+  tieuDe: string;
+  noiDung: string;
+  soLanSai: number;
+  khoaTrongGiay: number;
+  khoaDen: string;
+  chiTiet?: string;
+  thoiGian: string;
+}
+
 export interface PhienGhiStatus {
   sessionId: string;
   mode: "NEW" | "REISSUE";
@@ -108,8 +122,6 @@ export const theRaVaoService = {
       body: JSON.stringify(payload),
     }),
 
-  
-
   // Chủ trọ & Quản lý
   getLichSuRaVao: (
     params?: {
@@ -130,12 +142,29 @@ export const theRaVaoService = {
       headers: options?.silent ? { "x-silent-fetch": "1" } : undefined,
     });
   },
-  
+
+  getCanhBaoAnNinh: (
+    params?: { maKhu?: string },
+    options?: { silent?: boolean }
+  ) => {
+    const query = params?.maKhu
+      ? `?maKhu=${encodeURIComponent(params.maKhu)}`
+      : "";
+    return request(`/canh-bao${query}`, {
+      headers: options?.silent ? { "x-silent-fetch": "1" } : undefined,
+    });
+  },
+
+  anCanhBaoAnNinh: (alertId: number) =>
+    request(`/canh-bao/${alertId}`, {
+      method: "DELETE",
+    }),
+
   moCuaBangNFC: (maMoCua: string) =>
-  request("/nfc/mo-cua", {
-    method: "POST",
-    body: JSON.stringify({ maMoCua }),
-  }),
+    request("/nfc/mo-cua", {
+      method: "POST",
+      body: JSON.stringify({ maMoCua }),
+    }),
 
   getDanhSachThe: (params?: {
     maKhu?: string;
