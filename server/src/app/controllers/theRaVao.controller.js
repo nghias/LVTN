@@ -8,7 +8,10 @@ const TheRaVaoController = {
       const result = await TheRaVaoService.xacThucQuetThe(req.body);
       return res.status(200).json(result);
     } catch (error) {
-      return res.status(500).json({ allow: false, message: error.message });
+      console.error("[IoT quetThe]", error.message);
+      return res
+        .status(500)
+        .json({ allow: false, reasonCode: "SERVER_ERROR", message: "Hệ thống đang bận." });
     }
   },
 
@@ -190,6 +193,16 @@ const TheRaVaoController = {
       return res.status(200).json(result);
     } catch (error) {
       return res.status(500).json({ allow: false, message: error.message });
+    }
+  },async iotKiemTraMatKhau(req, res) {
+    try {
+      const result = await TheRaVaoService.xacThucMatKhau(req.body);
+      return res.status(200).json(result);
+    } catch (error) {
+      console.error("[IoT kiemTraMatKhau]", error.message);
+      return res
+        .status(500)
+        .json({ allow: false, message: "Hệ thống đang bận." });
     }
   },
   // Thêm vào nhóm === IoT ESP32 === trong TheRaVaoController

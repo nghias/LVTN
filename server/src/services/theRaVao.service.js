@@ -200,17 +200,31 @@ const TheRaVaoService = {
   // =========================================================
   async xacThucQuetThe({ maKhu, uid, secret }) {
     if (!maKhu || !uid || !secret) {
-      return { allow: false, message: "Thiếu thông tin thẻ hoặc mã khu trọ." };
+      return {
+        allow: false,
+        reasonCode: "INVALID_CARD",
+        message: "Thẻ không hợp lệ.",
+      };
     }
 
     const giaTriHash = buildCardGiaTriHash(uid, secret);
     const the = await TheRaVaoModel.findByGiaTri(giaTriHash);
 
+    // Gộp chung không tồn tại & sai mã bí mật để chống dò UID/Secret
     if (!the) {
-      return { allow: false, message: "Thẻ không tồn tại hoặc sai mã bảo mật." };
+      return {
+        allow: false,
+        reasonCode: "INVALID_CARD",
+        message: "Thẻ không hợp lệ.",
+      };
     }
+
     if (the.TrangThai !== "HoatDong") {
-      return { allow: false, message: "Thẻ đang bị khóa hoặc không hoạt động." };
+      return {
+        allow: false,
+        reasonCode: "CARD_LOCKED",
+        message: "Thẻ đang bị khóa hoặc chưa kích hoạt.",
+      };
     }
 
     const ref = await loadReferenceData();
@@ -224,10 +238,18 @@ const TheRaVaoService = {
 
     if (!quanLyKhu) {
       if (!rental) {
-        return { allow: false, message: "Khách thuê không còn hợp đồng hiệu lực." };
+        return {
+          allow: false,
+          reasonCode: "EXPIRED_CONTRACT",
+          message: "Thẻ đã hết hiệu lực sử dụng.",
+        };
       }
       if (Number(rental.MaKhu) !== Number(maKhu)) {
-        return { allow: false, message: "Thẻ không thuộc cơ sở này." };
+        return {
+          allow: false,
+          reasonCode: "WRONG_FACILITY",
+          message: "Thẻ không thuộc cơ sở này.",
+        };
       }
     }
 
@@ -235,11 +257,10 @@ const TheRaVaoService = {
 
     return {
       allow: true,
+      reasonCode: "OK",
       message: "Mở cổng thành công",
       data: {
-        hoTen: ctx.HoTen,
-        tenPhong: ctx.TenPhong || "Ban quản lý",
-        tenKhu: quanLyKhu ? quanLyKhu.TenKhu : rental.TenKhu,
+        tenPhong: toAsciiOLED(ctx.TenPhong || "Ban quan ly"),
       },
     };
   },

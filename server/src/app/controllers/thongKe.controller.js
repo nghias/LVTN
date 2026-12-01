@@ -1,5 +1,13 @@
 // server/src/app/controllers/thongKe.controller.js
-const db = require('../../database/db');
+const KhuTroModel = require('../models/khuTro.model');
+const PhongTroModel = require('../models/phongTro.model');
+const HoaDonModel = require('../models/hoaDon.model');
+const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
+const GiaDienNuocModel = require('../models/giaDienNuoc.model');
+const HopDongThueModel = require('../models/hopDongThue.model');
+const ChiTietHopDongThueModel = require('../models/chiTietHopDongThue.model');
+const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
+const ThanhToanModel = require('../models/thanhToan.model');
 
 // Chuẩn hóa giá trị ngày từ MySQL (Date hoặc String) về chuỗi YYYY-MM-DD
 const toYMD = (val) => {
@@ -73,13 +81,36 @@ const buildMonthRange = (tuThang, denThang, soThangDefault = 6) => {
   };
 };
 
-// Hàm chạy câu lệnh SQL an toàn (không làm sập API nếu bảng trống)
-const safeQuery = async (sql, params = []) => {
+// Gọi hàm Model an toàn: ưu tiên hàm lọc chuyên biệt, tự động lùi về getAll/findAll + lọc bằng JS nếu Model chưa tách hàm riêng
+const fetchFromModel = async (
+  model,
+  specificMethods = [],
+  specificArgs = [],
+  fallbackFilter = null
+) => {
   try {
-    const [rows] = await db.query(sql, params);
-    return Array.isArray(rows) ? rows : [];
+    if (!model) return [];
+
+    for (const methodName of specificMethods) {
+      if (typeof model[methodName] === 'function') {
+        const rows = await model[methodName](...specificArgs);
+        return Array.isArray(rows) ? rows : [];
+      }
+    }
+
+    for (const allMethod of ['getAll', 'findAll']) {
+      if (typeof model[allMethod] === 'function') {
+        const rows = await model[allMethod]();
+        const list = Array.isArray(rows) ? rows : [];
+        return typeof fallbackFilter === 'function'
+          ? list.filter(fallbackFilter)
+          : list;
+      }
+    }
+
+    return [];
   } catch (err) {
-    console.error('Lỗi truy vấn thống kê:', err.message);
+    console.error('Lỗi gọi model thống kê:', err.message);
     return [];
   }
 };
@@ -109,46 +140,57 @@ const ThongKeController = {
       const monthKeys = new Set(months.map((m) => m.thangNam));
       const thangHienTai = months[months.length - 1].thangNam;
 
-      const [
-        allKhus,
-        allRooms,
-        dsHoaDonRaw,
-        dsChiSoRaw,
-        dsGiaDienNuoc,
-        dsHopDongRaw,
-        dsChiTietHDRaw,
-        dsThongTinCaNhan,
-        dsThanhToanRaw,
-      ] = await Promise.all([
-        quyen === 'QuanLy' && maND > 0
-          ? safeQuery(`SELECT * FROM KhuTro WHERE MaND = ? ORDER BY MaKhu ASC`, [
-              maND,
-            ])
-          : safeQuery(`SELECT * FROM KhuTro ORDER BY MaKhu ASC`),
-        safeQuery(`SELECT * FROM Phong ORDER BY MaKhu ASC, TenPhong ASC`),
-        safeQuery(`SELECT * FROM HoaDon ORDER BY NgayTinh DESC, MaHD DESC`),
-        safeQuery(
-          `SELECT * FROM ChiSoDienNuoc ORDER BY NgayGhi DESC, MaCS DESC`
-        ),
-        safeQuery(`SELECT * FROM GiaDienNuoc ORDER BY NgayApDung DESC`),
-        safeQuery(`SELECT * FROM HopDongThue ORDER BY MaHDT DESC`),
-        safeQuery(`SELECT * FROM ChiTietHopDongThue`),
-        safeQuery(`SELECT * FROM ThongTinCaNhan`),
-        safeQuery(`SELECT * FROM ThanhToan ORDER BY MaTT DESC`),
-      ]);
+      // Bước 1: Lấy danh sách khu trọ theo quyền và các bảng danh mục dùng chung
+      const [allKhusRaw, dsGiaDienNuocRaw, dsThongTinCaNhan] =
+        await Promise.all([
+          quyen === 'QuanLy' && maND > 0
+            ? fetchFromModel(
+                KhuTroModel,
+                ['getByMaND', 'findByMaND'],
+                [maND],
+                (k) => Number(k.MaND) === maND
+              )
+            : fetchFromModel(KhuTroModel),
+          fetchFromModel(GiaDienNuocModel),
+          fetchFromModel(ThongTinCaNhanModel),
+        ]);
+
+      const allKhus = [...allKhusRaw].sort(
+        (a, b) => Number(a.MaKhu) - Number(b.MaKhu)
+      );
+      const dsGiaDienNuoc = [...dsGiaDienNuocRaw].sort((a, b) =>
+        toYMD(b.NgayApDung).localeCompare(toYMD(a.NgayApDung))
+      );
 
       const selectedKhus = maKhu
         ? allKhus.filter((k) => Number(k.MaKhu) === Number(maKhu))
         : allKhus;
+      const selectedKhuIdList = selectedKhus.map((k) => Number(k.MaKhu));
+      const selectedKhuIds = new Set(selectedKhuIdList);
 
-      const selectedKhuIds = new Set(
-        selectedKhus.map((k) => Number(k.MaKhu))
-      );
+      // Bước 2: Lấy danh sách phòng thuộc các khu đã chọn qua PhongTroModel
+      const allowedRoomsRaw =
+        selectedKhuIdList.length > 0
+          ? await fetchFromModel(
+              PhongTroModel,
+              ['getByMaKhuIds', 'getByMaKhuList'],
+              [selectedKhuIdList],
+              (r) => selectedKhuIds.has(Number(r.MaKhu))
+            )
+          : [];
 
-      const allowedRooms = allRooms.filter((r) =>
-        selectedKhuIds.has(Number(r.MaKhu))
-      );
+      const allowedRooms = [...allowedRoomsRaw]
+        .filter((r) => selectedKhuIds.has(Number(r.MaKhu)))
+        .sort(
+          (a, b) =>
+            Number(a.MaKhu) - Number(b.MaKhu) ||
+            String(a.TenPhong || '').localeCompare(
+              String(b.TenPhong || ''),
+              'vi'
+            )
+        );
 
+      const allowedRoomIds = allowedRooms.map((r) => Number(r.MaPhong));
       const roomMap = new Map(
         allowedRooms.map((r) => [Number(r.MaPhong), r])
       );
@@ -157,13 +199,53 @@ const ThongKeController = {
         dsThongTinCaNhan.map((tt) => [Number(tt.MaND), tt])
       );
 
+      // Bước 3: Lấy hóa đơn, chỉ số điện nước, hợp đồng, chi tiết hợp đồng từ các Model độc lập
+      const [dsHoaDonRaw, dsChiSoRaw, dsHopDongRaw, dsChiTietHDRaw] =
+        await Promise.all([
+          allowedRoomIds.length > 0
+            ? fetchFromModel(
+                HoaDonModel,
+                ['getByMaPhongList', 'getByRoomIds'],
+                [allowedRoomIds],
+                (hd) => roomMap.has(Number(hd.MaPhong))
+              )
+            : Promise.resolve([]),
+          allowedRoomIds.length > 0
+            ? fetchFromModel(
+                ChiSoDienNuocModel,
+                ['getByMaPhongList', 'getByRoomIds'],
+                [allowedRoomIds],
+                (cs) => roomMap.has(Number(cs.MaPhong))
+              )
+            : Promise.resolve([]),
+          allowedRoomIds.length > 0
+            ? fetchFromModel(
+                HopDongThueModel,
+                ['getByMaPhongList', 'getByRoomIds'],
+                [allowedRoomIds],
+                (hdt) => roomMap.has(Number(hdt.MaPhong))
+              )
+            : Promise.resolve([]),
+          fetchFromModel(ChiTietHopDongThueModel),
+        ]);
+
       const dsHoaDon = dsHoaDonRaw
         .filter((hd) => roomMap.has(Number(hd.MaPhong)))
-        .map((hd) => ({ ...hd, NgayTinhStr: toYMD(hd.NgayTinh) }));
+        .map((hd) => ({ ...hd, NgayTinhStr: toYMD(hd.NgayTinh) }))
+        .sort(
+          (a, b) =>
+            b.NgayTinhStr.localeCompare(a.NgayTinhStr) ||
+            Number(b.MaHD) - Number(a.MaHD)
+        );
 
       const dsChiSo = dsChiSoRaw
         .filter((cs) => roomMap.has(Number(cs.MaPhong)))
-        .map((cs) => ({ ...cs, NgayGhiStr: toYMD(cs.NgayGhi) }));
+        .map((cs) => ({ ...cs, NgayGhiStr: toYMD(cs.NgayGhi) }))
+        .sort(
+          (a, b) =>
+            b.NgayGhiStr.localeCompare(a.NgayGhiStr) ||
+            Number(b.MaCS) - Number(a.MaCS)
+        );
 
       const dsHopDong = dsHopDongRaw
         .filter((hdt) => roomMap.has(Number(hdt.MaPhong)))
@@ -171,7 +253,23 @@ const ThongKeController = {
           ...hdt,
           NgayBDStr: toYMD(hdt.NgayBD),
           NgayKTStr: toYMD(hdt.NgayKT),
-        }));
+        }))
+        .sort((a, b) => Number(b.MaHDT) - Number(a.MaHDT));
+
+      // Bước 4: Lấy giao dịch thanh toán qua ThanhToanModel
+      const maHDList = dsHoaDon.map((h) => Number(h.MaHD));
+      const maHDSet = new Set(maHDList);
+      const dsThanhToanRaw =
+        typeof ThanhToanModel?.getAll === 'function' ||
+        typeof ThanhToanModel?.findAll === 'function'
+          ? await fetchFromModel(ThanhToanModel)
+          : maHDList.length > 0
+            ? await fetchFromModel(
+                ThanhToanModel,
+                ['getByMaHDList'],
+                [maHDList]
+              )
+            : [];
 
       // A. THỐNG KÊ TÌNH TRẠNG PHÒNG
       const tongSoPhong = allowedRooms.length;
@@ -304,7 +402,7 @@ const ThongKeController = {
         if (ctDaiDien) {
           const prof = profileMap.get(Number(ctDaiDien.MaND));
           daiDienByRoom.set(Number(hdt.MaPhong), {
-            HoTen: prof ? prof.HoTen : `Khách`,
+            HoTen: prof ? prof.HoTen : 'Khách',
             SDT: prof ? prof.SDT : '',
           });
         }
@@ -324,7 +422,7 @@ const ThongKeController = {
           return {
             MaHD: hd.MaHD,
             MaPhong: hd.MaPhong,
-            TenPhong: room ? room.TenPhong : ``,
+            TenPhong: room ? room.TenPhong : '',
             TenKhu: khu ? khu.TenKhu : '',
             NgayTinh: hd.NgayTinhStr,
             KyThang: hd.NgayTinhStr.slice(0, 7),
@@ -400,7 +498,7 @@ const ThongKeController = {
           return {
             MaHDT: hdt.MaHDT,
             MaPhong: hdt.MaPhong,
-            TenPhong: room ? room.TenPhong : ``,
+            TenPhong: room ? room.TenPhong : '',
             TenKhu: khu ? khu.TenKhu : '',
             NgayKT: hdt.NgayKTStr,
             TienCoc: Number(hdt.TienCoc) || 0,
@@ -434,9 +532,8 @@ const ThongKeController = {
             (Number(cs.SoNuocMoi) || 0) - (Number(cs.SoNuocCu) || 0)
           );
           const matchedPrice =
-            dsGiaDienNuoc.find(
-              (g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr
-            ) || giaMacDinh;
+            dsGiaDienNuoc.find((g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr) ||
+            giaMacDinh;
           const tienDien = soDien * (Number(matchedPrice.GiaDien) || 3800);
           const tienNuoc = soNuoc * (Number(matchedPrice.GiaNuoc) || 18000);
           return {
@@ -499,7 +596,7 @@ const ThongKeController = {
           const khu = room ? khuMap.get(Number(room.MaKhu)) : null;
           return {
             ...item,
-            TenPhong: room ? room.TenPhong : ``,
+            TenPhong: room ? room.TenPhong : '',
             TenKhu: khu ? khu.TenKhu : '',
           };
         })
@@ -527,7 +624,6 @@ const ThongKeController = {
           .map((hd) => Number(hd.MaPhong))
       ).size;
 
-      const maHDSet = new Set(dsHoaDon.map((h) => Number(h.MaHD)));
       const giaoDichChoDuyet = dsThanhToanRaw.filter(
         (tt) =>
           (!tt.MaHD || maHDSet.has(Number(tt.MaHD))) &&
@@ -637,33 +733,48 @@ const ThongKeController = {
           0
       );
 
-      // Lấy song song toàn bộ dữ liệu liên quan đến người thuê qua safeQuery
-      const [dsChiTietCuaToi, allHopDong, allKhus, allRooms, dsGiaDienNuoc] =
-        await Promise.all([
-          maND > 0
-            ? safeQuery(
-                `SELECT * FROM ChiTietHopDongThue WHERE MaND = ? ORDER BY MaHDT DESC`,
-                [maND]
-              )
-            : Promise.resolve([]),
-          safeQuery(`SELECT * FROM HopDongThue ORDER BY MaHDT DESC`),
-          safeQuery(`SELECT * FROM KhuTro ORDER BY MaKhu ASC`),
-          safeQuery(`SELECT * FROM Phong ORDER BY MaPhong ASC`),
-          safeQuery(`SELECT * FROM GiaDienNuoc ORDER BY NgayApDung DESC`),
-        ]);
+      // Lấy song song toàn bộ dữ liệu liên quan đến người thuê qua các Model độc lập
+      const [
+        dsChiTietCuaToiRaw,
+        allHopDongRaw,
+        allKhus,
+        allRooms,
+        dsGiaDienNuocRaw,
+      ] = await Promise.all([
+        maND > 0
+          ? fetchFromModel(
+              ChiTietHopDongThueModel,
+              ['getByMaND', 'findByMaND'],
+              [maND],
+              (ct) => Number(ct.MaND) === maND
+            )
+          : Promise.resolve([]),
+        fetchFromModel(HopDongThueModel),
+        fetchFromModel(KhuTroModel),
+        fetchFromModel(PhongTroModel),
+        fetchFromModel(GiaDienNuocModel),
+      ]);
+
+      const dsChiTietCuaToi = [...dsChiTietCuaToiRaw].sort(
+        (a, b) => Number(b.MaHDT) - Number(a.MaHDT)
+      );
+      const dsGiaDienNuoc = [...dsGiaDienNuocRaw].sort((a, b) =>
+        toYMD(b.NgayApDung).localeCompare(toYMD(a.NgayApDung))
+      );
 
       const myMaHDTSet = new Set(
         dsChiTietCuaToi.map((ct) => Number(ct.MaHDT))
       );
 
-      const myContracts = allHopDong
+      const myContracts = allHopDongRaw
         .filter((hd) => myMaHDTSet.has(Number(hd.MaHDT)))
         .map((hd) => ({
           ...hd,
           NgayBD: toYMD(hd.NgayBD),
           NgayKT: toYMD(hd.NgayKT),
           NgayKy: toYMD(hd.NgayKy),
-        }));
+        }))
+        .sort((a, b) => Number(b.MaHDT) - Number(a.MaHDT));
 
       const myRoomIds = [
         ...new Set(
@@ -673,6 +784,7 @@ const ThongKeController = {
 
       const myRooms = allRooms
         .filter((r) => myRoomIds.includes(Number(r.MaPhong)))
+        .sort((a, b) => Number(a.MaPhong) - Number(b.MaPhong))
         .map((r) => {
           const khu = allKhus.find(
             (k) => Number(k.MaKhu) === Number(r.MaKhu)
@@ -747,27 +859,45 @@ const ThongKeController = {
         });
       }
 
-      const placeholders = targetRoomIds.map(() => '?').join(',');
+      const targetRoomIdSet = new Set(targetRoomIds);
       const [dsHoaDonRaw, dsChiSoRaw] = await Promise.all([
-        safeQuery(
-          `SELECT * FROM HoaDon WHERE MaPhong IN (${placeholders}) ORDER BY NgayTinh DESC, MaHD DESC`,
-          targetRoomIds
+        fetchFromModel(
+          HoaDonModel,
+          ['getByMaPhongList', 'getByRoomIds'],
+          [targetRoomIds],
+          (hd) => targetRoomIdSet.has(Number(hd.MaPhong))
         ),
-        safeQuery(
-          `SELECT * FROM ChiSoDienNuoc WHERE MaPhong IN (${placeholders}) ORDER BY NgayGhi DESC, MaCS DESC`,
-          targetRoomIds
+        fetchFromModel(
+          ChiSoDienNuocModel,
+          ['getByMaPhongList', 'getByRoomIds'],
+          [targetRoomIds],
+          (cs) => targetRoomIdSet.has(Number(cs.MaPhong))
         ),
       ]);
 
-      const dsHoaDon = dsHoaDonRaw.map((hd) => ({
-        ...hd,
-        NgayTinhStr: toYMD(hd.NgayTinh),
-      }));
+      const dsHoaDon = dsHoaDonRaw
+        .filter((hd) => targetRoomIdSet.has(Number(hd.MaPhong)))
+        .map((hd) => ({
+          ...hd,
+          NgayTinhStr: toYMD(hd.NgayTinh),
+        }))
+        .sort(
+          (a, b) =>
+            b.NgayTinhStr.localeCompare(a.NgayTinhStr) ||
+            Number(b.MaHD) - Number(a.MaHD)
+        );
 
-      const dsChiSo = dsChiSoRaw.map((cs) => ({
-        ...cs,
-        NgayGhiStr: toYMD(cs.NgayGhi),
-      }));
+      const dsChiSo = dsChiSoRaw
+        .filter((cs) => targetRoomIdSet.has(Number(cs.MaPhong)))
+        .map((cs) => ({
+          ...cs,
+          NgayGhiStr: toYMD(cs.NgayGhi),
+        }))
+        .sort(
+          (a, b) =>
+            b.NgayGhiStr.localeCompare(a.NgayGhiStr) ||
+            Number(b.MaCS) - Number(a.MaCS)
+        );
 
       const hoaDonTrongKy = dsHoaDon.filter((hd) =>
         monthKeys.has(hd.NgayTinhStr.slice(0, 7))
@@ -837,9 +967,8 @@ const ThongKeController = {
           (Number(cs.SoNuocMoi) || 0) - (Number(cs.SoNuocCu) || 0)
         );
         const matchedPrice =
-          dsGiaDienNuoc.find(
-            (g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr
-          ) || giaMacDinh;
+          dsGiaDienNuoc.find((g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr) ||
+          giaMacDinh;
         return {
           ...cs,
           KyThang: cs.NgayGhiStr.slice(0, 7),

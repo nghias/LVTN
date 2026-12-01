@@ -1,0 +1,1288 @@
+// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C + RC522 + Keypad HX-543 + 4-Task FreeRTOS)
+#include <Arduino.h>
+#include <SPI.h>
+#include <Wire.h>
+#include <MFRC522.h>
+#include <ESP32Servo.h>
+#include <LiquidCrystal_I2C.h>
+#include <Keypad.h>
+#include <WiFi.h>
+#include <WiFiMulti.h>
+#include <WiFiClientSecure.h>
+#include <HTTPClient.h>
+#include <ArduinoJson.h>
+
+// ===== CHẾ ĐỘ BẢO MẬT SERIAL =====
+// Đặt 0 khi triển khai thực tế tại cổng (khóa lệnh USB debug, ẩn log nhạy cảm).
+// Chỉ đổi thành 1 khi cần kiểm thử trên bàn làm việc.
+#define ENABLE_DEBUG_SERIAL 0
+
+// ===== CẤU HÌNH CHÂN KẾT NỐI =====
+#define SS_PIN    5     // D5  -> SDA (SS) của RC522
+#define RST_PIN   27    // D27 -> RST của RC522
+#define SERVO_PIN 13    // D13 -> Tín hiệu Servo MG90S 180°
+#define I2C_SDA   21    // D21 -> SDA của LCD 1602 I2C
+#define I2C_SCL   22    // D22 -> SCL của LCD 1602 I2C
+
+// ===== CẤU HÌNH MÀN HÌNH LCD 1602 I2C (PCF8574) =====
+#define LCD_ADDR       0x27   // Đổi thành 0x3F nếu màn hình sáng đèn nhưng không hiện chữ
+#define LCD_COLS       16
+#define LCD_ROWS       2
+#define UI_REFRESH_MS  100    // Cập nhật hiển thị 10 lần/giây (chỉ ghi khi nội dung đổi)
+
+// ===== CẤU HÌNH BÀN PHÍM MA TRẬN 4x4 (HX-543) =====
+const byte KEYPAD_ROWS = 4;
+const byte KEYPAD_COLS = 4;
+
+// Sơ đồ chuẩn khi cắm giắc theo chiều 8 -> 1 (Hàng -> Cột):
+char keys[KEYPAD_ROWS][KEYPAD_COLS] = {
+  {'1', '2', '3', 'A'},
+  {'4', '5', '6', 'B'},
+  {'7', '8', '9', 'C'},
+  {'*', '0', '#', 'D'}
+};
+/* Nếu bấm phím 1 bị ra phím D, hãy comment mảng trên và mở mảng đảo chiều này:
+char keys[KEYPAD_ROWS][KEYPAD_COLS] = {
+  {'D', 'C', 'B', 'A'},
+  {'#', '9', '6', '3'},
+  {'0', '8', '5', '2'},
+  {'*', '7', '4', '1'}
+};
+*/
+
+// Hàng R1..R4 (chân 8, 7, 6, 5 của HX-543): D32, D33, D25, D26
+byte rowPins[KEYPAD_ROWS] = {32, 33, 25, 26};
+// Cột C1..C4 (chân 4, 3, 2, 1 của HX-543):
+// Đổi thành {14, 16, 17, 4} nếu mạch cắm vào D16, D17 thay vì D15, D2
+byte colPins[KEYPAD_COLS] = {14, 15, 2, 4};
+
+Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, KEYPAD_ROWS, KEYPAD_COLS);
+
+// ===== CẤU HÌNH BẢO MẬT KHÓA ĐỘC LẬP (THẺ & MẬT KHẨU) =====
+const int MAX_PIN_LEN               = 6;
+const int MAX_WRONG_CARD_ATTEMPTS   = 3;                    // Sai 3 lần liên tiếp -> khóa quét thẻ
+const unsigned long CARD_LOCK_MS    = 5UL * 60UL * 1000UL;  // Khóa quét thẻ 5 phút
+
+const int MAX_WRONG_PIN_ATTEMPTS    = 5;                    // Sai 5 lần liên tiếp -> khóa bàn phím
+const unsigned long PIN_LOCK_MS     = 5UL * 60UL * 1000UL;  // Khóa bàn phím 5 phút
+const unsigned long PIN_IDLE_MS     = 15000;                // Tự xóa ô PIN sau 15 giây không bấm
+
+// ===== CẤU HÌNH GÓC & TỐC ĐỘ MỞ CỬA =====
+#define ANGLE_CLOSE    60
+#define ANGLE_OPEN     160
+#define STEP_DELAY_MS  10
+#define OPEN_TIME      30000
+
+// ===== CẤU HÌNH WI-FI & BACKEND RENDER (CƠ SỞ 1) =====
+struct WifiCredential {
+  const char* ssid;
+  const char* pass;
+};
+
+const WifiCredential WIFI_LIST[] = {
+  {"Thanh_Nhan_2.4G", "13052004"},
+  {"STU_2",           "stu.edu.vn"},
+  {"STU_1",           "stu.edu.vn"},
+  {"STU_5G",          "stu.edu.vn"}
+};
+const int WIFI_COUNT = sizeof(WIFI_LIST) / sizeof(WIFI_LIST[0]);
+
+const char* SERVER_URL = "https://lvtn-mvac.onrender.com/api/the-ra-vao/iot";
+const char* DEVICE_KEY = "9xK4mP_2vQ8nL-5wR7zT1cB_6jF3hY-0dS9gA4uE2xM8pV6n";
+const int   MA_KHU     = 1;   // Cơ sở 1 (đổi thành 2 nếu nạp cho Cơ sở 2)
+
+const byte TARGET_BLOCK = 4;
+
+const unsigned long POLL_INTERVAL_MS  = 2000;
+const unsigned long WRITE_TIMEOUT_MS  = 60000;
+const unsigned long WIFI_RETRY_MS     = 8000;
+const unsigned long AUTH_WATCHDOG_MS  = 18000;
+
+MFRC522 rfid(SS_PIN, RST_PIN);
+MFRC522::MIFARE_Key key;
+Servo doorServo;
+LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
+WiFiMulti wifiMulti;
+
+enum CardReadStatus {
+  CARD_READ_OK,
+  CARD_READ_EMPTY,
+  CARD_READ_FAIL
+};
+
+// ===== HÀNG ĐỢI GIAO TIẾP KHÔNG CHẶN GIỮA CORE 1 (UI/INPUT) & CORE 0 (NETWORK) =====
+enum NetReqType {
+  NET_VERIFY_CARD,
+  NET_VERIFY_PIN,
+  NET_CONFIRM_WRITE,
+  NET_SEND_ALERT
+};
+
+struct NetRequest {
+  NetReqType type;
+  char uid[24];
+  char secret[24];
+  char pin[12];
+  char sessionId[48];
+  char alertType[32];
+  char alertDetail[88];
+  int wrongCount;
+  int lockSec;
+};
+
+enum NetRespType {
+  RESP_CARD_RESULT,
+  RESP_PIN_RESULT,
+  RESP_WRITE_CONFIRM,
+  RESP_REMOTE_OPEN,
+  RESP_WRITE_JOB,
+  RESP_WRITE_CANCEL,
+  RESP_WIFI_ONLINE
+};
+
+struct NetResponse {
+  NetRespType type;
+  int statusCode;
+  char reasonCode[24];
+  char label[20];
+  char sessionId[48];
+  char secret[24];
+  char uidMasked[16];
+};
+
+QueueHandle_t netReqQueue = NULL;
+QueueHandle_t netRespQueue = NULL;
+
+// ===== BIẾN ĐỒNG BỘ ĐA LUỒNG (FreeRTOS) =====
+enum DoorState {
+  DOOR_IDLE,
+  DOOR_OPENING,
+  DOOR_OPEN,
+  DOOR_CLOSING
+};
+
+portMUX_TYPE doorMux = portMUX_INITIALIZER_UNLOCKED;
+SemaphoreHandle_t displayMutex = NULL;
+
+volatile DoorState g_doorState = DOOR_IDLE;
+volatile unsigned long g_doorOpenDeadlineMs = 0;
+volatile bool g_doorTrigger = false;
+volatile bool g_manualMoveReq = false;
+volatile int g_manualTargetAngle = ANGLE_CLOSE;
+
+volatile bool g_netWifiConnected = false;
+volatile bool g_pinTypingFlag = false;
+volatile bool g_localWriteBlockPoll = false;
+
+// Trạng thái hiển thị LCD (được bảo vệ bởi displayMutex)
+bool g_opActive = false;
+String g_opLine1 = "";
+String g_opLine2 = "";
+
+unsigned long g_toastUntil = 0;
+String g_toastLine1 = "";
+String g_toastLine2 = "";
+
+bool g_lcdWriteMode = false;
+unsigned long g_lcdWriteStartMs = 0;
+
+bool g_lcdPinActive = false;
+int g_lcdPinLen = 0;
+unsigned long g_lcdPinLockUntil = 0;
+unsigned long g_lcdCardLockUntil = 0;
+
+String g_lastLine1 = "";
+String g_lastLine2 = "";
+
+// Trạng thái luồng chính (Core 1: Bàn phím + RC522)
+String pinBuffer = "";
+unsigned long lastKeyPressMs = 0;
+int wrongPinCount = 0;
+unsigned long pinLockUntilMs = 0;
+
+int wrongCardCount = 0;
+unsigned long cardLockUntilMs = 0;
+
+bool isWriteMode = false;
+bool isRemoteWrite = false;
+String pendingSessionId = "";
+String dataToWrite = "";
+unsigned long writeModeStartMs = 0;
+
+bool g_waitingNetAuth = false;
+unsigned long g_waitingNetStartMs = 0;
+
+String lastCardUid = "";
+unsigned long lastCardTimeMs = 0;
+
+// ===== TIỆN ÍCH =====
+String formatCountdownMMSS(unsigned long remainMs) {
+  unsigned long totalSec = (remainMs + 999) / 1000;
+  unsigned long mins = totalSec / 60;
+  unsigned long secs = totalSec % 60;
+  char buf[8];
+  snprintf(buf, sizeof(buf), "%02lu:%02lu", mins, secs);
+  return String(buf);
+}
+
+String pad16(String text) {
+  if (text.length() > LCD_COLS) return text.substring(0, LCD_COLS);
+  while (text.length() < LCD_COLS) text += ' ';
+  return text;
+}
+
+void maskUidSafe(const char* uid, char* out, size_t outSize) {
+  size_t len = strlen(uid);
+  if (len <= 4) {
+    snprintf(out, outSize, "****");
+  } else {
+    snprintf(out, outSize, "****%s", uid + (len - 4));
+  }
+}
+
+void copySafeStr(char* dst, size_t dstSize, const char* src) {
+  if (!dst || dstSize == 0) return;
+  if (!src) {
+    dst[0] = '\0';
+    return;
+  }
+  strncpy(dst, src, dstSize - 1);
+  dst[dstSize - 1] = '\0';
+}
+
+// =========================================================================
+// ===== HIỂN THỊ LCD 1602 I2C KHÔNG NHẤP NHÁY (CHẠY TRÊN CORE 1) ==========
+// =========================================================================
+void renderLcdFrame() {
+  if (displayMutex == NULL) return;
+  if (xSemaphoreTake(displayMutex, pdMS_TO_TICKS(25)) != pdTRUE) return;
+
+  DoorState dState;
+  unsigned long dDeadline;
+  taskENTER_CRITICAL(&doorMux);
+  dState = g_doorState;
+  dDeadline = g_doorOpenDeadlineMs;
+  taskEXIT_CRITICAL(&doorMux);
+
+  unsigned long now = millis();
+  bool wifiOk = g_netWifiConnected;
+
+  bool pinLocked  = (g_lcdPinLockUntil > 0 && (long)(g_lcdPinLockUntil - now) > 0);
+  bool cardLocked = (g_lcdCardLockUntil > 0 && (long)(g_lcdCardLockUntil - now) > 0);
+
+  long doorRemainMs = (dState == DOOR_OPEN) ? (long)(dDeadline - now) : 0;
+  if (doorRemainMs < 0) doorRemainMs = 0;
+  int dRemainSec = (int)((doorRemainMs + 999) / 1000);
+
+  String l1 = "";
+  String l2 = "";
+
+  if (g_opActive) {
+    l1 = g_opLine1;
+    l2 = g_opLine2;
+  } else if ((long)(g_toastUntil - now) > 0) {
+    l1 = g_toastLine1;
+    l2 = g_toastLine2;
+  } else if (g_lcdPinActive) {
+    // Luôn ưu tiên hiển thị nhập mật khẩu (kể cả khi đầu đọc thẻ đang khóa)
+    l1 = "NHAP MAT KHAU:";
+    String masked = "";
+    for (int i = 0; i < MAX_PIN_LEN; i++) {
+      masked += (i < g_lcdPinLen) ? "*" : "_";
+    }
+    l2 = masked + " *:X #:OK";
+  } else if (g_lcdWriteMode) {
+    unsigned long elapsed = now - g_lcdWriteStartMs;
+    int wRemainSec = (elapsed >= WRITE_TIMEOUT_MS)
+                       ? 0
+                       : (int)((WRITE_TIMEOUT_MS - elapsed + 999) / 1000);
+
+    if (dState == DOOR_OPEN) {
+      l1 = "GHI THE (" + String(wRemainSec) + "s)";
+      l2 = "Cua mo con: " + String(dRemainSec) + "s";
+    } else if (dState == DOOR_OPENING) {
+      l1 = "GHI THE (" + String(wRemainSec) + "s)";
+      l2 = "Cua dang mo...";
+    } else if (dState == DOOR_CLOSING) {
+      l1 = "GHI THE (" + String(wRemainSec) + "s)";
+      l2 = "Cua dang dong...";
+    } else {
+      l1 = "DAT THE MOI " + String(wRemainSec) + "s";
+      l2 = "Giu sat dau doc";
+    }
+  } else if (dState != DOOR_IDLE) {
+    if (dState == DOOR_OPENING) {
+      l1 = "THANH CONG!";
+      l2 = "Dang mo cua...";
+    } else if (dState == DOOR_OPEN) {
+      l1 = "CUA DANG MO";
+      l2 = "Dong sau: " + String(dRemainSec) + "s";
+    } else {
+      l1 = "DANG DONG CUA...";
+      l2 = "Xin cam on!";
+    }
+  } else if (cardLocked && pinLocked) {
+    unsigned long cRem = g_lcdCardLockUntil - now;
+    unsigned long pRem = g_lcdPinLockUntil - now;
+    unsigned long maxRem = (cRem > pRem) ? cRem : pRem;
+    l1 = "KHOA THE & PIN!";
+    l2 = formatCountdownMMSS(maxRem) + " Dung NFC";
+  } else if (cardLocked) {
+    unsigned long lockRemainMs = g_lcdCardLockUntil - now;
+    l1 = "KHOA QUET THE!";
+    l2 = formatCountdownMMSS(lockRemainMs) + " Dung PIN";
+  } else if (pinLocked) {
+    unsigned long lockRemainMs = g_lcdPinLockUntil - now;
+    l1 = "KHOA BAN PHIM!";
+    l2 = formatCountdownMMSS(lockRemainMs) + " Dung The";
+  } else {
+    if (wifiOk) {
+      l1 = "MOI QUET THE";
+      l2 = "HOAC NHAP PIN...";
+    } else {
+      l1 = "TAM MAT MANG";
+      l2 = "Dang ket noi...";
+    }
+  }
+
+  xSemaphoreGive(displayMutex);
+
+  l1 = pad16(l1);
+  l2 = pad16(l2);
+
+  // Chỉ ghi qua I2C đúng dòng nào có thay đổi -> mượt, không nhấp nháy
+  if (l1 != g_lastLine1) {
+    lcd.setCursor(0, 0);
+    lcd.print(l1);
+    g_lastLine1 = l1;
+  }
+  if (l2 != g_lastLine2) {
+    lcd.setCursor(0, 1);
+    lcd.print(l2);
+    g_lastLine2 = l2;
+  }
+}
+
+void uiTask(void *pvParameters) {
+  for (;;) {
+    renderLcdFrame();
+    vTaskDelay(pdMS_TO_TICKS(UI_REFRESH_MS));
+  }
+}
+
+void setOpMessage(const String &l1, const String &l2) {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_opActive = true;
+    g_opLine1 = l1;
+    g_opLine2 = l2;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+void clearOpMessage() {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_opActive = false;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+void showToast(const String &l1, const String &l2, unsigned long durationMs) {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_toastLine1 = l1;
+    g_toastLine2 = l2;
+    g_toastUntil = millis() + durationMs;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+void syncWriteModeToDisplay(bool active, unsigned long startMs) {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_lcdWriteMode = active;
+    g_lcdWriteStartMs = startMs;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+void syncPinStateToDisplay(bool active, int len, unsigned long lockUntil) {
+  g_pinTypingFlag = active;
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_lcdPinActive = active;
+    g_lcdPinLen = len;
+    g_lcdPinLockUntil = lockUntil;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+void syncCardLockToDisplay(unsigned long lockUntil) {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_lcdCardLockUntil = lockUntil;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
+// ===== TIẾN TRÌNH ĐỘC LẬP ĐIỀU KHIỂN CỬA (SERVO - CORE 1) =====
+void triggerOpenDoor() {
+  taskENTER_CRITICAL(&doorMux);
+  g_doorTrigger = true;
+  g_manualMoveReq = false;
+  taskEXIT_CRITICAL(&doorMux);
+}
+
+#if ENABLE_DEBUG_SERIAL
+void requestManualAngle(int angle) {
+  angle = constrain(angle, 0, 180);
+  taskENTER_CRITICAL(&doorMux);
+  if (g_doorState == DOOR_IDLE) {
+    g_manualTargetAngle = angle;
+    g_manualMoveReq = true;
+  }
+  taskEXIT_CRITICAL(&doorMux);
+}
+#endif
+
+void doorTask(void *pvParameters) {
+  int currentAngle = ANGLE_CLOSE;
+  DoorState localState = DOOR_IDLE;
+  unsigned long openDeadlineMs = 0;
+
+  for (;;) {
+    bool triggered = false;
+    bool manualReq = false;
+    int manualTarget = ANGLE_CLOSE;
+
+    taskENTER_CRITICAL(&doorMux);
+    if (g_doorTrigger) {
+      triggered = true;
+      g_doorTrigger = false;
+    }
+    if (g_manualMoveReq) {
+      manualReq = true;
+      manualTarget = g_manualTargetAngle;
+    }
+    taskEXIT_CRITICAL(&doorMux);
+
+    if (triggered) {
+      if (localState == DOOR_OPEN) {
+        openDeadlineMs = millis() + OPEN_TIME;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorOpenDeadlineMs = openDeadlineMs;
+        taskEXIT_CRITICAL(&doorMux);
+      } else {
+        localState = DOOR_OPENING;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_OPENING;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    }
+
+    if (localState == DOOR_OPENING) {
+      if (currentAngle != ANGLE_OPEN) {
+        currentAngle += (ANGLE_OPEN > currentAngle) ? 1 : -1;
+        doorServo.write(currentAngle);
+      } else {
+        localState = DOOR_OPEN;
+        openDeadlineMs = millis() + OPEN_TIME;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_OPEN;
+        g_doorOpenDeadlineMs = openDeadlineMs;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    } else if (localState == DOOR_OPEN) {
+      if ((long)(openDeadlineMs - millis()) <= 0) {
+        localState = DOOR_CLOSING;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_CLOSING;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    } else if (localState == DOOR_CLOSING) {
+      if (currentAngle != ANGLE_CLOSE) {
+        currentAngle += (ANGLE_CLOSE > currentAngle) ? 1 : -1;
+        doorServo.write(currentAngle);
+      } else {
+        localState = DOOR_IDLE;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_IDLE;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    } else if (manualReq) {
+      if (currentAngle != manualTarget) {
+        currentAngle += (manualTarget > currentAngle) ? 1 : -1;
+        doorServo.write(currentAngle);
+      } else {
+        taskENTER_CRITICAL(&doorMux);
+        g_manualMoveReq = false;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(STEP_DELAY_MS));
+  }
+}
+
+// ===== TIẾN TRÌNH MẠNG CHUYÊN BIỆT TRÊN CORE 0 (KHÔNG CHẶN BÀN PHÍM/RFID) =====
+WiFiClientSecure g_tlsClient;
+
+int performHttpsPost(const String &endpoint, const String &payload, String &outBody, uint16_t timeoutMs = 12000) {
+  if (WiFi.status() != WL_CONNECTED) return -1;
+
+  for (int attempt = 0; attempt < 2; attempt++) {
+    HTTPClient http;
+    http.setReuse(true);
+    http.setTimeout(timeoutMs);
+
+    if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
+      g_tlsClient.stop();
+      continue;
+    }
+
+    http.addHeader("Content-Type", "application/json");
+    http.addHeader("x-device-key", DEVICE_KEY);
+
+    int httpCode = http.POST(payload);
+    if (httpCode > 0) {
+      outBody = http.getString();
+      http.end();
+      return httpCode;
+    }
+
+    http.end();
+    g_tlsClient.stop();
+    if (httpCode == HTTPC_ERROR_READ_TIMEOUT || WiFi.status() != WL_CONNECTED) {
+      return -1;
+    }
+  }
+  return -1;
+}
+
+int performHttpsGet(const String &endpoint, String &outBody, uint16_t timeoutMs = 4500) {
+  if (WiFi.status() != WL_CONNECTED) return -1;
+
+  HTTPClient http;
+  http.setReuse(true);
+  http.setTimeout(timeoutMs);
+
+  if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
+    g_tlsClient.stop();
+    return -1;
+  }
+
+  http.addHeader("x-device-key", DEVICE_KEY);
+  int httpCode = http.GET();
+  if (httpCode > 0) {
+    outBody = http.getString();
+  } else {
+    g_tlsClient.stop();
+  }
+  http.end();
+  return httpCode;
+}
+
+void processNetRequest(const NetRequest &req) {
+  NetResponse resp;
+  memset(&resp, 0, sizeof(resp));
+
+  if (req.type == NET_VERIFY_CARD) {
+    resp.type = RESP_CARD_RESULT;
+    resp.statusCode = -1;
+    maskUidSafe(req.uid, resp.uidMasked, sizeof(resp.uidMasked));
+
+    JsonDocument reqDoc;
+    reqDoc["maKhu"]  = MA_KHU;
+    reqDoc["uid"]    = req.uid;
+    reqDoc["secret"] = req.secret;
+    String payload;
+    serializeJson(reqDoc, payload);
+
+    String body;
+    int code = performHttpsPost("/quet-the", payload, body, 12000);
+    if (code == 200) {
+      JsonDocument resDoc;
+      if (deserializeJson(resDoc, body) == DeserializationError::Ok) {
+        bool allow = resDoc["allow"] | false;
+        resp.statusCode = allow ? 1 : 0;
+        copySafeStr(resp.reasonCode, sizeof(resp.reasonCode), resDoc["reasonCode"] | (allow ? "OK" : "INVALID_CARD"));
+        copySafeStr(resp.label, sizeof(resp.label), resDoc["data"]["tenPhong"] | "");
+      }
+    }
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
+
+  } else if (req.type == NET_VERIFY_PIN) {
+    resp.type = RESP_PIN_RESULT;
+    resp.statusCode = -1;
+
+    JsonDocument reqDoc;
+    reqDoc["maKhu"]   = MA_KHU;
+    reqDoc["matKhau"] = req.pin;
+    String payload;
+    serializeJson(reqDoc, payload);
+
+    String body;
+    int code = performHttpsPost("/kiem-tra-mat-khau", payload, body, 12000);
+    if (code == 200) {
+      JsonDocument resDoc;
+      if (deserializeJson(resDoc, body) == DeserializationError::Ok) {
+        bool allow = resDoc["allow"] | false;
+        resp.statusCode = allow ? 1 : 0;
+      }
+    }
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
+
+  } else if (req.type == NET_CONFIRM_WRITE) {
+    resp.type = RESP_WRITE_CONFIRM;
+
+    JsonDocument reqDoc;
+    reqDoc["maKhu"]     = MA_KHU;
+    reqDoc["sessionId"] = req.sessionId;
+    reqDoc["uid"]       = req.uid;
+    reqDoc["secret"]    = req.secret;
+    String payload;
+    serializeJson(reqDoc, payload);
+
+    String body;
+    resp.statusCode = performHttpsPost("/xac-nhan-ghi", payload, body, 12000);
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
+
+  } else if (req.type == NET_SEND_ALERT) {
+    JsonDocument reqDoc;
+    reqDoc["maKhu"]         = MA_KHU;
+    reqDoc["loaiCanhBao"]   = req.alertType;
+    reqDoc["soLanSai"]      = req.wrongCount;
+    reqDoc["khoaTrongGiay"] = req.lockSec;
+    reqDoc["chiTiet"]       = req.alertDetail;
+    String payload;
+    serializeJson(reqDoc, payload);
+
+    String body;
+    performHttpsPost("/canh-bao", payload, body, 6000);
+  }
+}
+
+void runPollFromNetTask() {
+  String body;
+  int httpCode = performHttpsGet("/lenh-ghi?maKhu=" + String(MA_KHU), body, 4500);
+  if (httpCode != 200) return;
+
+  JsonDocument resDoc;
+  if (deserializeJson(resDoc, body) != DeserializationError::Ok) return;
+
+  // 1. Lệnh mở cửa từ NFC điện thoại
+  bool remoteOpen = resDoc["openDoor"] | false;
+  if (remoteOpen) {
+    NetResponse resp;
+    memset(&resp, 0, sizeof(resp));
+    resp.type = RESP_REMOTE_OPEN;
+    copySafeStr(resp.label, sizeof(resp.label), resDoc["tenPhong"] | "NFC");
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(50));
+  }
+
+  // 2. Lệnh ghi phôi thẻ mới từ Web
+  if (!g_localWriteBlockPoll) {
+    bool hasJob = resDoc["hasJob"] | false;
+    if (hasJob) {
+      const char* sid = resDoc["sessionId"] | "";
+      const char* secret = resDoc["secret"] | "";
+      if (strlen(sid) > 0 && strlen(secret) > 0 && strlen(secret) <= 16) {
+        NetResponse resp;
+        memset(&resp, 0, sizeof(resp));
+        resp.type = RESP_WRITE_JOB;
+        copySafeStr(resp.sessionId, sizeof(resp.sessionId), sid);
+        copySafeStr(resp.secret, sizeof(resp.secret), secret);
+        xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(50));
+      }
+    } else {
+      NetResponse resp;
+      memset(&resp, 0, sizeof(resp));
+      resp.type = RESP_WRITE_CANCEL;
+      xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(50));
+    }
+  }
+}
+
+void netTask(void *pvParameters) {
+  g_tlsClient.setInsecure();
+  g_tlsClient.setTimeout(12);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false);
+  WiFi.setTxPower(WIFI_POWER_17dBm);
+
+  for (int i = 0; i < WIFI_COUNT; i++) {
+    wifiMulti.addAP(WIFI_LIST[i].ssid, WIFI_LIST[i].pass);
+  }
+
+  unsigned long lastWifiTryMs = 0;
+  unsigned long lastPollMs = 0;
+  bool prevConnected = false;
+
+  wifiMulti.run(4000);
+  lastWifiTryMs = millis();
+
+  for (;;) {
+    bool connected = (WiFi.status() == WL_CONNECTED);
+    g_netWifiConnected = connected;
+
+    if (connected && !prevConnected) {
+      prevConnected = true;
+      NetResponse resp;
+      memset(&resp, 0, sizeof(resp));
+      resp.type = RESP_WIFI_ONLINE;
+      xQueueSend(netRespQueue, &resp, 0);
+    } else if (!connected) {
+      if (prevConnected) {
+        prevConnected = false;
+        g_tlsClient.stop();
+      }
+      if (millis() - lastWifiTryMs >= WIFI_RETRY_MS) {
+        lastWifiTryMs = millis();
+        wifiMulti.run(3500);
+      }
+    }
+
+    // Ưu tiên xử lý ngay tác vụ người dùng (quẹt thẻ / bấm PIN / ghi thẻ / cảnh báo)
+    NetRequest req;
+    if (xQueueReceive(netReqQueue, &req, pdMS_TO_TICKS(40)) == pdTRUE) {
+      processNetRequest(req);
+      continue;
+    }
+
+    // Hỏi lệnh NFC & ghi thẻ mỗi 2 giây
+    if (connected && !g_pinTypingFlag && (millis() - lastPollMs >= POLL_INTERVAL_MS)) {
+      lastPollMs = millis();
+      runPollFromNetTask();
+    }
+  }
+}
+
+// ===== ĐỌC / GHI RFID RC522 =====
+String getCardUID() {
+  String uidStr = "";
+  for (byte i = 0; i < rfid.uid.size; i++) {
+    if (rfid.uid.uidByte[i] < 0x10) uidStr += "0";
+    uidStr += String(rfid.uid.uidByte[i], HEX);
+  }
+  uidStr.toUpperCase();
+  return uidStr;
+}
+
+bool writeSecretToCard(const String &secret) {
+  byte buffer[16];
+  memset(buffer, 0, 16);
+  int len = min((int)secret.length(), 16);
+  for (int i = 0; i < len; i++) buffer[i] = secret[i];
+
+  MFRC522::StatusCode status = rfid.PCD_Authenticate(
+    MFRC522::PICC_CMD_MF_AUTH_KEY_A, TARGET_BLOCK, &key, &(rfid.uid)
+  );
+  if (status != MFRC522::STATUS_OK) return false;
+
+  status = rfid.MIFARE_Write(TARGET_BLOCK, buffer, 16);
+  return (status == MFRC522::STATUS_OK);
+}
+
+CardReadStatus readSecretFromCard(String &outSecret) {
+  byte buffer[18];
+  byte size = sizeof(buffer);
+
+  MFRC522::StatusCode status = rfid.PCD_Authenticate(
+    MFRC522::PICC_CMD_MF_AUTH_KEY_A, TARGET_BLOCK, &key, &(rfid.uid)
+  );
+  if (status != MFRC522::STATUS_OK) return CARD_READ_FAIL;
+
+  status = rfid.MIFARE_Read(TARGET_BLOCK, buffer, &size);
+  if (status != MFRC522::STATUS_OK) return CARD_READ_FAIL;
+
+  bool allZero = true;
+  bool allFF = true;
+  for (byte i = 0; i < 16; i++) {
+    if (buffer[i] != 0x00) allZero = false;
+    if (buffer[i] != 0xFF) allFF = false;
+  }
+  if (allZero || allFF) {
+    outSecret = "";
+    return CARD_READ_EMPTY;
+  }
+
+  outSecret = "";
+  for (byte i = 0; i < 16; i++) {
+    if (buffer[i] == 0) break;
+    if (buffer[i] < 0x20 || buffer[i] > 0x7E) {
+      outSecret = "";
+      return CARD_READ_FAIL;
+    }
+    outSecret += (char)buffer[i];
+  }
+  outSecret.trim();
+  return (outSecret.length() == 0) ? CARD_READ_EMPTY : CARD_READ_OK;
+}
+
+// ===== ĐẨY CẢNH BÁO AN NINH KHÔNG CHẶN SANG CORE 0 =====
+void enqueueSecurityAlert(
+  const char* alertType,
+  int soLanSai,
+  int khoaTrongGiay,
+  const char* detail
+) {
+  NetRequest req;
+  memset(&req, 0, sizeof(req));
+  req.type = NET_SEND_ALERT;
+  copySafeStr(req.alertType, sizeof(req.alertType), alertType);
+  copySafeStr(req.alertDetail, sizeof(req.alertDetail), detail);
+  req.wrongCount = soLanSai;
+  req.lockSec = khoaTrongGiay;
+  xQueueSend(netReqQueue, &req, 0);
+}
+
+// ===== XỬ LÝ QUẸT THẺ KHÔNG HỢP LỆ (KHÓA ĐẦU ĐỌC 5 PHÚT, VẪN CHO NHẬP PIN) =====
+void handleWrongCardAttempt(
+  const String &shortTitle,
+  const String &subLine,
+  const String &alertReason,
+  const char* uidMasked
+) {
+  wrongCardCount++;
+
+  if (wrongCardCount >= MAX_WRONG_CARD_ATTEMPTS) {
+    cardLockUntilMs = millis() + CARD_LOCK_MS;
+    syncCardLockToDisplay(cardLockUntilMs);
+
+    String detail = alertReason + " (UID " + String(uidMasked) + ")";
+    enqueueSecurityAlert(
+      "QUET_THE_SAI_LIEN_TUC",
+      wrongCardCount,
+      (int)(CARD_LOCK_MS / 1000),
+      detail.c_str()
+    );
+
+    showToast("KHOA QUET THE 5P", "Dung PIN / NFC", 2600);
+  } else {
+    int remainTries = MAX_WRONG_CARD_ATTEMPTS - wrongCardCount;
+    String line1 = shortTitle + " (" + String(remainTries) + ")";
+    showToast(line1, subLine, 2300);
+  }
+}
+
+// ===== NHẬN KẾT QUẢ TỪ CORE 0 =====
+void handleNetResponses() {
+  NetResponse resp;
+  while (xQueueReceive(netRespQueue, &resp, 0) == pdTRUE) {
+    if (resp.type == RESP_WIFI_ONLINE) {
+      // Không hiển thị SSID hay IP nội bộ ra màn hình tại cổng
+      showToast("DA KET NOI", "San sang!", 1500);
+    } else if (resp.type == RESP_REMOTE_OPEN) {
+      String lbl = strlen(resp.label) > 0 ? String(resp.label) : "NFC";
+      showToast("MO CUA NFC", lbl, 1800);
+      triggerOpenDoor();
+    } else if (resp.type == RESP_WRITE_JOB) {
+      String sid = String(resp.sessionId);
+      if (sid != pendingSessionId) {
+        pendingSessionId = sid;
+        dataToWrite      = String(resp.secret);
+        isWriteMode      = true;
+        isRemoteWrite    = true;
+        writeModeStartMs = millis();
+        lastCardUid      = "";
+        pinBuffer        = "";
+        syncPinStateToDisplay(false, 0, pinLockUntilMs);
+        syncWriteModeToDisplay(true, writeModeStartMs);
+      }
+    } else if (resp.type == RESP_WRITE_CANCEL) {
+      if (isWriteMode && isRemoteWrite) {
+        isWriteMode      = false;
+        isRemoteWrite    = false;
+        pendingSessionId = "";
+        syncWriteModeToDisplay(false, 0);
+      }
+    } else if (resp.type == RESP_CARD_RESULT) {
+      g_waitingNetAuth = false;
+      clearOpMessage();
+
+      if (resp.statusCode == 1) {
+        wrongCardCount = 0;
+        cardLockUntilMs = 0;
+        syncCardLockToDisplay(0);
+        triggerOpenDoor();
+      } else if (resp.statusCode == 0) {
+        String rc = String(resp.reasonCode);
+        if (rc == "WRONG_FACILITY") {
+          handleWrongCardAttempt("SAI CO SO", "The khu khac", "Quet the sai co so", resp.uidMasked);
+        } else if (rc == "CARD_LOCKED") {
+          handleWrongCardAttempt("THE BI KHOA", "Lien he quan ly", "Quet the dang bi khoa", resp.uidMasked);
+        } else if (rc == "EXPIRED_CONTRACT") {
+          handleWrongCardAttempt("HET HAN THE", "Lien he quan ly", "The het hieu luc su dung", resp.uidMasked);
+        } else {
+          handleWrongCardAttempt("THE SAI", "Moi quet lai!", "The khong hop le", resp.uidMasked);
+        }
+      } else {
+        showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
+      }
+    } else if (resp.type == RESP_PIN_RESULT) {
+      g_waitingNetAuth = false;
+      clearOpMessage();
+
+      if (resp.statusCode == 1) {
+        wrongPinCount = 0;
+        pinLockUntilMs = 0;
+        syncPinStateToDisplay(false, 0, 0);
+        triggerOpenDoor();
+      } else if (resp.statusCode == 0) {
+        wrongPinCount++;
+        if (wrongPinCount >= MAX_WRONG_PIN_ATTEMPTS) {
+          pinLockUntilMs = millis() + PIN_LOCK_MS;
+          syncPinStateToDisplay(false, 0, pinLockUntilMs);
+          enqueueSecurityAlert(
+            "MAT_KHAU_SAI_LIEN_TUC",
+            wrongPinCount,
+            (int)(PIN_LOCK_MS / 1000),
+            "Nhap sai mat khau ban phim 5 lan lien tiep"
+          );
+          showToast("KHOA BAN PHIM 5P", "Dung The / NFC", 2600);
+        } else {
+          int remainTries = MAX_WRONG_PIN_ATTEMPTS - wrongPinCount;
+          showToast("SAI MAT KHAU", "Con " + String(remainTries) + " lan thu", 2200);
+        }
+      } else {
+        showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
+      }
+    } else if (resp.type == RESP_WRITE_CONFIRM) {
+      g_waitingNetAuth = false;
+      clearOpMessage();
+
+      if (resp.statusCode == 200) {
+        isWriteMode      = false;
+        isRemoteWrite    = false;
+        pendingSessionId = "";
+        syncWriteModeToDisplay(false, 0);
+        showToast("GHI THE MOI", "THANH CONG!", 2200);
+      } else if (resp.statusCode == 409) {
+        showToast("THE DA DUNG", "Dung the khac!", 2200);
+      } else {
+        isWriteMode      = false;
+        isRemoteWrite    = false;
+        pendingSessionId = "";
+        syncWriteModeToDisplay(false, 0);
+        showToast("LOI DONG BO", "Thu lai sau!", 2200);
+      }
+    }
+  }
+}
+
+// ===== XỬ LÝ BÀN PHÍM HX-543 =====
+void handleKeypadInput() {
+  unsigned long now = millis();
+
+  if (pinBuffer.length() > 0 && (now - lastKeyPressMs >= PIN_IDLE_MS)) {
+    pinBuffer = "";
+    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+  }
+
+  if (pinLockUntilMs > 0 && (long)(pinLockUntilMs - now) <= 0) {
+    pinLockUntilMs = 0;
+    wrongPinCount = 0;
+    syncPinStateToDisplay(pinBuffer.length() > 0, pinBuffer.length(), 0);
+  }
+
+  char k = keypad.getKey();
+  if (!k) return;
+
+  if (g_waitingNetAuth) return;
+
+  if (isWriteMode) {
+    showToast("DANG GHI THE", "Vui long cho...", 1200);
+    return;
+  }
+
+  if (pinLockUntilMs > 0 && (long)(pinLockUntilMs - now) > 0) {
+    String remainStr = formatCountdownMMSS(pinLockUntilMs - now);
+    showToast("KHOA BAN PHIM!", remainStr + " Dung The", 1500);
+    return;
+  }
+
+  lastKeyPressMs = now;
+
+  if (k >= '0' && k <= '9') {
+    if ((int)pinBuffer.length() < MAX_PIN_LEN) {
+      pinBuffer += k;
+      syncPinStateToDisplay(true, pinBuffer.length(), pinLockUntilMs);
+    }
+  } else if (k == '*') {
+    if (pinBuffer.length() > 0) {
+      pinBuffer.remove(pinBuffer.length() - 1);
+      syncPinStateToDisplay(pinBuffer.length() > 0, pinBuffer.length(), pinLockUntilMs);
+    }
+  } else if (k == 'D') {
+    if (pinBuffer.length() > 0) {
+      pinBuffer = "";
+      syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      showToast("DA HUY NHAP", "Quay ve cho", 1000);
+    }
+  } else if (k == '#') {
+    if ((int)pinBuffer.length() < MAX_PIN_LEN) {
+      showToast("CHUA DU 6 SO", "Nhap du 6 + #", 1500);
+      return;
+    }
+
+    if (!g_netWifiConnected) {
+      pinBuffer = "";
+      syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      showToast("TAM MAT MANG", "Thu lai sau!", 1800);
+      return;
+    }
+
+    NetRequest req;
+    memset(&req, 0, sizeof(req));
+    req.type = NET_VERIFY_PIN;
+    copySafeStr(req.pin, sizeof(req.pin), pinBuffer.c_str());
+
+    pinBuffer = "";
+    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+
+    if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+      g_waitingNetAuth = true;
+      g_waitingNetStartMs = millis();
+      setOpMessage("KIEM TRA PIN", "Vui long cho...");
+    } else {
+      showToast("HE THONG BAN", "Thu lai sau!", 1500);
+    }
+  }
+}
+
+#if ENABLE_DEBUG_SERIAL
+void handleSerialCommand() {
+  if (!Serial.available()) return;
+
+  String cmd = Serial.readStringUntil('\n');
+  cmd.trim();
+
+  if (cmd == "test") {
+    triggerOpenDoor();
+  } else if (cmd == "unlock") {
+    wrongCardCount = 0;
+    cardLockUntilMs = 0;
+    wrongPinCount = 0;
+    pinLockUntilMs = 0;
+    syncCardLockToDisplay(0);
+    syncPinStateToDisplay(false, 0, 0);
+    showToast("DA MO KHOA", "The & Ban phim", 1500);
+  } else if (cmd.startsWith("g:")) {
+    int angle = cmd.substring(2).toInt();
+    requestManualAngle(angle);
+    showToast("CHINH SERVO", "Goc: " + String(angle) + " do", 1500);
+  } else if (cmd.startsWith("w:")) {
+    dataToWrite = cmd.substring(2);
+    dataToWrite.trim();
+    if (dataToWrite.length() == 0 || dataToWrite.length() > 16) return;
+    isWriteMode           = true;
+    isRemoteWrite         = false;
+    g_localWriteBlockPoll = true;
+    pendingSessionId      = "";
+    writeModeStartMs      = millis();
+    lastCardUid           = "";
+    pinBuffer             = "";
+    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+    syncWriteModeToDisplay(true, writeModeStartMs);
+  } else if (cmd == "c") {
+    isWriteMode           = false;
+    isRemoteWrite         = false;
+    g_localWriteBlockPoll = false;
+    pendingSessionId      = "";
+    syncWriteModeToDisplay(false, 0);
+    showToast("DA HUY GHI", "Quay ve cho", 1200);
+  }
+}
+#endif
+
+void setup() {
+  Serial.begin(115200);
+
+  displayMutex = xSemaphoreCreateMutex();
+  netReqQueue  = xQueueCreate(6, sizeof(NetRequest));
+  netRespQueue = xQueueCreate(8, sizeof(NetResponse));
+
+  // 1. Khởi tạo LCD 1602 I2C (giữ chuẩn 100kHz cho PCF8574 ổn định)
+  Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setClock(100000);
+  lcd.init();
+  lcd.backlight();
+  lcd.clear();
+
+  setOpMessage("HE THONG CONG", "Khoi dong...");
+  xTaskCreatePinnedToCore(uiTask, "UiTask", 3072, NULL, 1, NULL, 1);
+
+  // 2. Khởi tạo RC522 độ nhạy tối đa
+  SPI.begin(18, 19, 23, SS_PIN);
+  rfid.PCD_Init();
+  delay(40);
+  rfid.PCD_AntennaOn();
+  rfid.PCD_SetAntennaGain(rfid.RxGain_max);
+  for (byte i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
+
+  // 3. Cấu hình bàn phím HX-543 độ nhạy cao
+  keypad.setDebounceTime(15);
+  keypad.setHoldTime(400);
+
+  // 4. Khởi tạo Servo & luồng cửa độc lập (Core 1)
+  doorServo.setPeriodHertz(50);
+  doorServo.attach(SERVO_PIN, 600, 2400);
+  doorServo.write(ANGLE_CLOSE);
+  xTaskCreatePinnedToCore(doorTask, "DoorTask", 3072, NULL, 2, NULL, 1);
+
+  // 5. Khởi chạy luồng mạng chuyên biệt (Core 0, 12KB stack cho TLS ổn định)
+  xTaskCreatePinnedToCore(netTask, "NetTask", 12288, NULL, 1, NULL, 0);
+
+  clearOpMessage();
+#if ENABLE_DEBUG_SERIAL
+  Serial.println("[BOOT] Debug Serial ENABLED");
+#else
+  Serial.println("[BOOT] System Ready");
+#endif
+}
+
+void loop() {
+  unsigned long now = millis();
+
+  // 1. Nhận phản hồi mạng tức thời từ Core 0
+  handleNetResponses();
+
+  // 2. Chống kẹt trạng thái chờ xác thực quá lâu
+  if (g_waitingNetAuth && (now - g_waitingNetStartMs >= AUTH_WATCHDOG_MS)) {
+    g_waitingNetAuth = false;
+    clearOpMessage();
+    showToast("TAM MAT KET NOI", "Vui long thu lai", 2000);
+  }
+
+  // 3. Quét bàn phím & Serial debug (nếu bật)
+#if ENABLE_DEBUG_SERIAL
+  handleSerialCommand();
+#endif
+  handleKeypadInput();
+
+  // 4. Tự mở lại đầu đọc thẻ sau khi hết 5 phút khóa
+  if (cardLockUntilMs > 0 && (long)(cardLockUntilMs - now) <= 0) {
+    cardLockUntilMs = 0;
+    wrongCardCount = 0;
+    syncCardLockToDisplay(0);
+  }
+
+  // 5. Kiểm tra hết hạn chế độ ghi thẻ
+  if (isWriteMode && (now - writeModeStartMs > WRITE_TIMEOUT_MS)) {
+    isWriteMode           = false;
+    isRemoteWrite         = false;
+    g_localWriteBlockPoll = false;
+    pendingSessionId      = "";
+    syncWriteModeToDisplay(false, 0);
+    showToast("HET GIO GHI", "Quay ve cho", 1800);
+  }
+
+  // 6. Quét thẻ RC522 liên tục mỗi 5ms
+  if (g_waitingNetAuth || !rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+
+  String uid = getCardUID();
+  unsigned long cooldownMs = isWriteMode ? 1200 : 1800;
+  if (uid == lastCardUid && (now - lastCardTimeMs < cooldownMs)) {
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+  lastCardUid = uid;
+  lastCardTimeMs = now;
+
+  // Nhánh A: Chế độ ghi phôi thẻ mới
+  if (isWriteMode) {
+    if (pinBuffer.length() > 0) {
+      pinBuffer = "";
+      syncPinStateToDisplay(false, 0, pinLockUntilMs);
+    }
+
+    setOpMessage("DANG GHI THE", "Giu nguyen!");
+    bool wroteOk = writeSecretToCard(dataToWrite);
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+
+    if (wroteOk) {
+      if (isRemoteWrite && pendingSessionId.length() > 0) {
+        NetRequest req;
+        memset(&req, 0, sizeof(req));
+        req.type = NET_CONFIRM_WRITE;
+        copySafeStr(req.sessionId, sizeof(req.sessionId), pendingSessionId.c_str());
+        copySafeStr(req.uid, sizeof(req.uid), uid.c_str());
+        copySafeStr(req.secret, sizeof(req.secret), dataToWrite.c_str());
+
+        if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+          g_waitingNetAuth = true;
+          g_waitingNetStartMs = millis();
+          setOpMessage("DANG DONG BO", "Vui long cho...");
+        } else {
+          clearOpMessage();
+          showToast("HE THONG BAN", "Dat lai the!", 1800);
+        }
+      } else {
+        clearOpMessage();
+        isWriteMode = false;
+        g_localWriteBlockPoll = false;
+        syncWriteModeToDisplay(false, 0);
+        showToast("GHI THE MOI", "THANH CONG!", 2200);
+      }
+    } else {
+      clearOpMessage();
+      showToast("GHI THAT BAI", "Dat sat the!", 1800);
+    }
+
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+
+  // Nhánh B: Chế độ quẹt thẻ mở cửa
+  if (cardLockUntilMs > 0 && (long)(cardLockUntilMs - millis()) > 0) {
+    String remainStr = formatCountdownMMSS(cardLockUntilMs - millis());
+    showToast("KHOA QUET THE!", remainStr + " Dung PIN", 1600);
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+
+  if (pinBuffer.length() > 0) {
+    pinBuffer = "";
+    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+  }
+
+  String cardSecret = "";
+  CardReadStatus readSt = readSecretFromCard(cardSecret);
+  rfid.PICC_HaltA();
+  rfid.PCD_StopCrypto1();
+
+  char uidMasked[16];
+  maskUidSafe(uid.c_str(), uidMasked, sizeof(uidMasked));
+
+  if (readSt == CARD_READ_EMPTY) {
+    handleWrongCardAttempt("THE TRONG", "Chua duoc cap", "Quet the trong chua cap ma", uidMasked);
+  } else if (readSt == CARD_READ_FAIL) {
+    handleWrongCardAttempt("THE SAI", "Moi quet lai!", "Quet the khong hop le", uidMasked);
+  } else {
+    if (!g_netWifiConnected) {
+      showToast("TAM MAT MANG", "Thu lai sau!", 1800);
+    } else {
+      NetRequest req;
+      memset(&req, 0, sizeof(req));
+      req.type = NET_VERIFY_CARD;
+      copySafeStr(req.uid, sizeof(req.uid), uid.c_str());
+      copySafeStr(req.secret, sizeof(req.secret), cardSecret.c_str());
+
+      if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+        g_waitingNetAuth = true;
+        g_waitingNetStartMs = millis();
+        setOpMessage("DANG XAC NHAN", "Vui long cho...");
+      } else {
+        showToast("HE THONG BAN", "Thu lai sau!", 1500);
+      }
+    }
+  }
+
+  vTaskDelay(pdMS_TO_TICKS(5));
+}
