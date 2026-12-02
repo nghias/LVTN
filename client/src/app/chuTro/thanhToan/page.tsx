@@ -749,7 +749,7 @@ export default function QuanLyThanhToanPage() {
                               </Link>
                               <Link
                                 href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=qr`}
-                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-slate-900 hover:bg-slate-800 text-[#00FFCC] text-xs font-bold whitespace-nowrap transition no-underline"
+                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-300 text-xs font-bold whitespace-nowrap transition no-underline"
                               >
                                 Tạo mã QR
                               </Link>

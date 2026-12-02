@@ -182,7 +182,6 @@ export default function XacNhanTraTienPage() {
             setPartialNotice(msg);
             showSuccess(msg);
 
-            // Nếu mã QR đợt này đã trả đủ (VD tạo QR 2tr cho hóa đơn 3tr và khách đã chuyển đủ 2tr) -> đóng QR cũ để sẵn sàng tạo QR cho 1tr còn lại
             if (res.paid) {
               setQrData(null);
             }
@@ -421,7 +420,7 @@ export default function XacNhanTraTienPage() {
                           onClick={() => setActiveTab('qr')}
                           className={`py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
                             activeTab === 'qr'
-                              ? 'bg-slate-900 text-[#00FFCC] shadow-2xs'
+                              ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -553,7 +552,7 @@ export default function XacNhanTraTienPage() {
                               <button
                                 type="submit"
                                 disabled={loadingQR}
-                                className="px-6 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-[#00FFCC] text-xs font-bold transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                                className="px-6 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
                               >
                                 {loadingQR
                                   ? 'Đang tạo mã...'

@@ -33,6 +33,7 @@ function decryptMember(tv) {
     CCCD: safeDecrypt(tv.CCCD),
     NoiCap: safeDecrypt(tv.NoiCap),
     SDT: safeDecrypt(tv.SDT),
+    Email: safeDecrypt(tv.Email),
     DiaChi: safeDecrypt(tv.DiaChi),
   };
 }
@@ -45,6 +46,7 @@ function decryptChiTietHopDong(chiTiet) {
     CCCDChuTro: safeDecrypt(chiTiet.CCCDChuTro),
     NoiCapChuTro: safeDecrypt(chiTiet.NoiCapChuTro),
     SDTChuTro: safeDecrypt(chiTiet.SDTChuTro),
+    EmailChuTro: safeDecrypt(chiTiet.EmailChuTro),
     DiaChiChuTro: safeDecrypt(chiTiet.DiaChiChuTro),
     DanhSachThanhVien: Array.isArray(chiTiet.DanhSachThanhVien)
       ? chiTiet.DanhSachThanhVien.map(decryptMember)
@@ -131,7 +133,6 @@ const HopDongController = {
         CCCDDaiDien: safeDecrypt(row.CCCDDaiDien),
       }));
 
-      // Lọc từ khóa sau khi giải mã AES-256 (hỗ trợ tìm theo Mã HĐ, Phòng, Khu, Tên, SĐT, CCCD của mọi thành viên)
       if (tuKhoa && String(tuKhoa).trim() !== '') {
         const kw = String(tuKhoa).trim().toLowerCase();
         const maHDTIds = danhSach.map((r) => Number(r.MaHDT));
@@ -854,7 +855,6 @@ const HopDongController = {
 
       const updateRes = await HopDongModel.updateHopDong(maHDT, payload);
 
-      // Nhắc hủy tạm trú CHỈ cho thành viên thỏa đúng checkCanHuyTamTru (chưa gia hạn & tạm trú còn hạn) và chưa nhắc trước đó
       try {
         const daNhac = await TamTruModel.daGuiThongBaoNhacHuy(maHDT);
         if (!daNhac) {

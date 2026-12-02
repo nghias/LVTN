@@ -233,10 +233,6 @@ const chuanBiKeThuaTamTru = async (conn, { hdCu, ngayBDMoi, danhSachTVMoi }) => 
       return { ...tvMoi, TamTru: 'ChuaDangKy' };
     }
 
-    // Chỉ kế thừa tạm trú nguyên vẹn khi:
-    // 1. Giữ nguyên Người đại diện (chủ hộ tạm trú không đổi)
-    // 2. Thành viên cũ đang có tạm trú hợp lệ (DaDangKy / DaGiaHan)
-    // 3. Thời hạn tạm trú cũ vẫn còn hiệu lực tại ngày bắt đầu HĐ mới (NgayKTTamTru >= NgayBDMoi)
     const conHanTaiNgayBatDauMoi = Boolean(
       isTamTruConHieuLuc(tvCu.TamTru) &&
         tvCu.NgayKTTamTru &&
@@ -253,7 +249,6 @@ const chuanBiKeThuaTamTru = async (conn, { hdCu, ngayBDMoi, danhSachTVMoi }) => 
       };
     }
 
-    // Nếu tạm trú cũ đã hết hạn hoặc đổi người đại diện -> khởi tạo ChuaDangKy để làm gia hạn / cập nhật CT01
     return {
       ...tvMoi,
       TamTru: 'ChuaDangKy',
@@ -378,7 +373,7 @@ const HopDongModel = {
     return rows.length > 0;
   },
 
-  // 1. Lấy danh sách hợp đồng (Lọc tuKhoa thực hiện sau khi giải mã AES-256 ở Controller để tìm được SĐT & CCCD)
+  // 1. Lấy danh sách hợp đồng (Tương thích TiDB Cloud: tách subquery khỏi mệnh đề JOIN ... ON)
   getDanhSachHopDong: async ({
     trangThai = '',
     maKhu = '',
@@ -400,23 +395,34 @@ const HopDongModel = {
         COALESCE(ttcnDaiDien.HoTen, ndDaiDien.TenTK) AS TenDaiDien, 
         ttcnDaiDien.SDT AS SDTDaiDien,
         ttcnDaiDien.CCCD AS CCCDDaiDien,
-        (
-          SELECT COUNT(*) 
-          FROM ChiTietHopDongThue ct 
-          WHERE ct.MaHDT = hdt.MaHDT AND (ct.NgayDi IS NULL OR ct.NgayDi > ?)
-        ) AS SoThanhVien
+        COALESCE(tvCount.SoThanhVien, 0) AS SoThanhVien
       FROM HopDongThue hdt
       INNER JOIN Phong p ON hdt.MaPhong = p.MaPhong
       INNER JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
-      LEFT JOIN ChiTietHopDongThue ctdd 
-        ON ctdd.MaHDT = hdt.MaHDT
-        AND ctdd.MaND = (
-          SELECT ctPick.MaND
-          FROM ChiTietHopDongThue ctPick
-          WHERE ctPick.MaHDT = hdt.MaHDT AND ctPick.VaiTro = 'DaiDien'
-          ORDER BY (ctPick.NgayDi IS NULL OR ctPick.NgayDi > ?) DESC, ctPick.NgayVao ASC
-          LIMIT 1
-        )
+      LEFT JOIN (
+        SELECT MaHDT, COUNT(*) AS SoThanhVien
+        FROM ChiTietHopDongThue
+        WHERE NgayDi IS NULL OR NgayDi > ?
+        GROUP BY MaHDT
+      ) tvCount ON tvCount.MaHDT = hdt.MaHDT
+      LEFT JOIN (
+        SELECT MaHDT, MaND
+        FROM (
+          SELECT
+            MaHDT,
+            MaND,
+            ROW_NUMBER() OVER (
+              PARTITION BY MaHDT
+              ORDER BY
+                CASE WHEN NgayDi IS NULL OR NgayDi > ? THEN 0 ELSE 1 END ASC,
+                NgayVao ASC,
+                MaND ASC
+            ) AS rn
+          FROM ChiTietHopDongThue
+          WHERE VaiTro = 'DaiDien'
+        ) rankedDaiDien
+        WHERE rankedDaiDien.rn = 1
+      ) ctdd ON ctdd.MaHDT = hdt.MaHDT
       LEFT JOIN NguoiDung ndDaiDien ON ctdd.MaND = ndDaiDien.MaND
       LEFT JOIN ThongTinCaNhan ttcnDaiDien ON ndDaiDien.MaND = ttcnDaiDien.MaND
       WHERE 1=1
@@ -495,7 +501,6 @@ const HopDongModel = {
     const danhSachThanhVien = await ChiTietHopDongModel.getThanhVienByMaHDT(maHDT);
     hopDong.DanhSachThanhVien = danhSachThanhVien;
 
-    // Cô lập lịch sử: chỉ lấy ThanhVienCungPhong hiện tại nếu HĐ còn hiệu lực; HĐ lịch sử chỉ hiển thị thành viên của chính HĐ đó
     hopDong.ThanhVienCungPhong =
       hopDong.TrangThai === 'ConHieuLuc'
         ? await ChiTietHopDongModel.getThanhVienCungPhong(hopDong.MaPhong, todayVN)
@@ -530,7 +535,6 @@ const HopDongModel = {
     );
     hopDong.DanhSachPhiDichVu = phiDichVuRows;
 
-    // Lấy đơn giá điện nước đang có hiệu lực tại thời điểm ký hợp đồng (không bị nhảy giá khi cập nhật giá mới sau này)
     const [giaDienNuocRows] = await db.execute(
       `SELECT MaGia, GiaDien, GiaNuoc, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung
        FROM GiaDienNuoc
@@ -551,7 +555,6 @@ const HopDongModel = {
       hopDong.GiaDienNuoc = fallbackGia[0] || { GiaDien: 3500, GiaNuoc: 15000 };
     }
 
-    // Chỉ lấy chỉ số bàn giao gần NgayBD trong biên độ +-7 ngày (fallback về chỉ số gần nhất <= NgayBD)
     const [chiSoDauRows] = await db.execute(
       `SELECT MaCS, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi,
               DATE_FORMAT(NgayGhi, '%Y-%m-%d') AS NgayGhi
@@ -583,7 +586,6 @@ const HopDongModel = {
       };
     }
 
-    // Cô lập hóa đơn trong phạm vi thời hạn hợp đồng (khách cũ không thấy hóa đơn của khách mới)
     const [hoaDonRows] = await db.execute(
       `SELECT 
          hd.*,
@@ -712,7 +714,7 @@ const HopDongModel = {
     };
   },
 
-  // 4. Tạo hợp đồng mới (Chống trùng phòng, xử lý nối chuỗi MaHDTCu & kế thừa tạm trú, sửa tiền cọc tách HĐ)
+  // 4. Tạo hợp đồng mới
   createHopDong: async (payload) => {
     const {
       MaPhong,
@@ -736,7 +738,6 @@ const HopDongModel = {
     try {
       await conn.beginTransaction();
 
-      // Khóa dòng phòng chống race condition khi 2 người cùng lập hợp đồng
       const [phongRows] = await conn.execute(
         `SELECT MaPhong, TenPhong, TrangThai FROM Phong WHERE MaPhong = ? FOR UPDATE`,
         [Number(MaPhong)]
@@ -755,13 +756,11 @@ const HopDongModel = {
         ChiTietHopDongModel.filterUniqueMembers(DanhSachThanhVien);
       await kiemTraDanhSachKhachThue(conn, danhSachTVDuyNhat);
 
-      // Kiểm tra hợp đồng cũ (nếu có MaHDTCu)
       const hdCu = await kiemTraHopDongCu(conn, {
         maHDTCu: MaHDTCu,
         maPhong: MaPhong,
       });
 
-      // Chống chồng lấn lịch thuê với các hợp đồng ConHieuLuc khác của cùng phòng
       if (KieuHopDong !== 'TachHopDongRieng' && TrangThai === 'ConHieuLuc') {
         await kiemTraChongLanPhong(conn, {
           maPhong: MaPhong,
@@ -771,7 +770,6 @@ const HopDongModel = {
         });
       }
 
-      // Nếu nối tiếp hợp đồng cũ đang ConHieuLuc và đã tới/qua ngày chuyển giao -> đóng HĐ cũ sang HetHan
       if (
         hdCu &&
         hdCu.TrangThai === 'ConHieuLuc' &&
@@ -783,7 +781,6 @@ const HopDongModel = {
         );
       }
 
-      // Chuẩn bị kế thừa tạm trú cho thành viên gia hạn
       const danhSachTVDaXuLy = await chuanBiKeThuaTamTru(conn, {
         hdCu,
         ngayBDMoi: NgayBD,
@@ -880,7 +877,6 @@ const HopDongModel = {
         await ChiTietPhiDichVuModel.replaceByMaHDT(maHDTMoi, mapDichVu, conn);
       }
 
-      // Lưu chỉ số điện nước bàn giao đầu kỳ (kiểm tra không nhỏ hơn chỉ số gần nhất)
       const coChiSoDien =
         ChiSoDienBanGiao !== null &&
         ChiSoDienBanGiao !== undefined &&
@@ -973,7 +969,6 @@ const HopDongModel = {
       const maPhongCu = Number(oldRows[0].MaPhong);
       const trangThaiCu = oldRows[0].TrangThai;
 
-      // Nếu đổi phòng hoặc kích hoạt lại hợp đồng -> kiểm tra phòng mới không bị BaoTri
       const [phongMoiRows] = await conn.execute(
         `SELECT MaPhong, TenPhong, TrangThai FROM Phong WHERE MaPhong = ? FOR UPDATE`,
         [Number(MaPhong)]
@@ -1024,7 +1019,6 @@ const HopDongModel = {
         ]
       );
 
-      // Cập nhật thành viên an toàn (bảo toàn 4 cột tạm trú, chặn xóa cứng khách còn tạm trú)
       const syncResult = await ChiTietHopDongModel.replaceByMaHDT(
         Number(maHDT),
         DanhSachThanhVien,
@@ -1032,7 +1026,6 @@ const HopDongModel = {
         conn
       );
 
-      // Nếu chuyển hợp đồng từ ConHieuLuc sang DaHuy/HetHan -> tự điền NgayDi cho thành viên chưa có NgayDi
       if (trangThaiCu === 'ConHieuLuc' && ['HetHan', 'DaHuy'].includes(TrangThai)) {
         const ngayKetThucThucTe = TrangThai === 'DaHuy' ? todayVN : NgayKT;
         await conn.execute(
@@ -1072,7 +1065,7 @@ const HopDongModel = {
     }
   },
 
-  // 6. Xóa hợp đồng (Chặn xóa cứng nếu có HĐ nối tiếp, có hóa đơn trong kỳ, hoặc khách đang có tạm trú còn hạn)
+  // 6. Xóa hợp đồng
   deleteHopDong: async (maHDT) => {
     const todayVN = getTodayVN();
     const conn = await db.getConnection();
@@ -1091,7 +1084,6 @@ const HopDongModel = {
       if (!rows.length) return false;
       const { MaPhong: maPhong, NgayBD, NgayKT } = rows[0];
 
-      // 1. Chặn nếu có hợp đồng mới đang tham chiếu MaHDTCu tới hợp đồng này
       const [childRows] = await conn.execute(
         `SELECT MaHDT FROM HopDongThue WHERE MaHDTCu = ? LIMIT 1`,
         [Number(maHDT)]
@@ -1103,7 +1095,6 @@ const HopDongModel = {
         );
       }
 
-      // 2. Chặn nếu có thành viên đang giữ tạm trú còn hiệu lực -> tránh mất vết hủy tạm trú trên VNeID
       const [tamTruRows] = await conn.execute(
         `SELECT ct.MaND, COALESCE(tt.HoTen, nd.TenTK) AS HoTen
          FROM ChiTietHopDongThue ct
@@ -1122,7 +1113,6 @@ const HopDongModel = {
         );
       }
 
-      // 3. Chặn nếu đã phát sinh hóa đơn trong thời hạn của hợp đồng
       const [hoaDonRows] = await conn.execute(
         `SELECT MaHD FROM HoaDon
          WHERE MaPhong = ? AND NgayTinh >= ? AND NgayTinh <= ?

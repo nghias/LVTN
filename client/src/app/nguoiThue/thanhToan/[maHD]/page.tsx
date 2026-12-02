@@ -377,7 +377,7 @@ export default function NguoiThueThanhToanHoaDonPage() {
                             <button
                               type="submit"
                               disabled={creatingQR}
-                              className="px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-[#00FFCC] text-xs font-bold transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                              className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
                             >
                               {creatingQR
                                 ? 'Đang tạo mã...'
