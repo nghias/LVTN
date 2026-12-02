@@ -20,19 +20,20 @@ export default function DoiMatKhauPage() {
   const [showPass, setShowPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Kiểm tra từng tiêu chí bảo mật theo thời gian thực
   const hasMinLength = newPass.length >= 8;
   const hasUppercase = /[A-Z]/.test(newPass);
   const hasNumber = /\d/.test(newPass);
   const hasSpecialChar = /[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]/.test(newPass);
   const isDifferentFromOld = Boolean(newPass && oldPass && newPass !== oldPass);
+  const isConfirmMatched = Boolean(confirmPass && newPass === confirmPass);
 
   const isPasswordValid =
     hasMinLength &&
     hasUppercase &&
     hasNumber &&
     hasSpecialChar &&
-    isDifferentFromOld;
+    isDifferentFromOld &&
+    isConfirmMatched;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -66,13 +67,12 @@ export default function DoiMatKhauPage() {
         matKhauMoi: newPass,
       });
 
-      // Xóa mật khẩu cũ đã ghi nhớ trên trình duyệt (nếu có) để đảm bảo an toàn
       clearRememberedCredentials();
 
       setOldPass('');
       setNewPass('');
       setConfirmPass('');
-      showSuccess('Mật khẩu của bạn đã được mã hóa và cập nhật thành công!', 'Thành công', 2);
+      showSuccess('Cập nhật mật khẩu mới thành công!', 'Thành công', 2);
     } catch (err: unknown) {
       const safeMsg =
         err instanceof Error
@@ -143,7 +143,8 @@ export default function DoiMatKhauPage() {
                   Đổi Mật Khẩu
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Cập nhật mật khẩu định kỳ để bảo vệ tài khoản của bạn.
+                  Cập nhật mật khẩu định kỳ cho tài khoản{' '}
+                  <span className="font-bold text-slate-700">{user.TenTK}</span>.
                 </p>
               </div>
 
@@ -174,7 +175,6 @@ export default function DoiMatKhauPage() {
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
 
-                {/* Bảng kiểm tra tiêu chí mật khẩu trực quan */}
                 <div className="mt-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
                   <p className="text-[11px] font-bold text-slate-700 mb-1">
                     Yêu cầu bảo mật mật khẩu mới:
@@ -213,6 +213,11 @@ export default function DoiMatKhauPage() {
                   placeholder="Nhập lại mật khẩu mới..."
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
+                {confirmPass.length > 0 && !isConfirmMatched && (
+                  <p className="mt-1.5 text-xs font-semibold text-red-600">
+                    Mật khẩu xác nhận chưa trùng khớp.
+                  </p>
+                )}
               </div>
 
               <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
@@ -239,7 +244,7 @@ export default function DoiMatKhauPage() {
                   disabled={submitting || !isPasswordValid}
                   className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer transition"
                 >
-                  {submitting ? 'Đang mã hóa & lưu...' : 'Cập Nhật Mật Khẩu'}
+                  {submitting ? 'Đang cập nhật...' : 'Cập Nhật Mật Khẩu'}
                 </button>
               </div>
             </form>

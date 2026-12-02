@@ -1,3 +1,4 @@
+// client/src/app/chuTro/dienNuoc/them/page.tsx
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
@@ -18,9 +19,45 @@ interface RoomInputState {
   soNuocMoi: string;
 }
 
+const getTodayLocalYMD = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const formatDateVN = (ymd: string): string => {
+  if (!ymd) return '';
+  const parts = ymd.slice(0, 10).split('-');
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : ymd;
+};
+
+const formatMonthVN = (ym: string): string => {
+  if (!ym) return '';
+  const parts = ym.slice(0, 7).split('-');
+  return parts.length === 2 ? `${parts[1]}/${parts[0]}` : ym;
+};
+
+const getRoomStatusMeta = (trangThai: string) => {
+  switch (trangThai) {
+    case 'DangThue':
+      return { label: 'Đang thuê', cls: 'bg-emerald-100 text-emerald-800' };
+    case 'DaDatCoc':
+      return { label: 'Đã đặt cọc', cls: 'bg-amber-100 text-amber-800' };
+    case 'BaoTri':
+      return { label: 'Bảo trì', cls: 'bg-rose-100 text-rose-700' };
+    default:
+      return { label: 'Trống', cls: 'bg-slate-200 text-slate-700' };
+  }
+};
+
 export default function ThemChiSoDienNuocPage() {
   const router = useRouter();
   const { showSuccess, showError } = useAlertModal();
+
+  const ngayGhiHomNay = getTodayLocalYMD();
+  const thangHienTai = ngayGhiHomNay.slice(0, 7);
 
   const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
   const [phongList, setPhongList] = useState<PhongDienNuocOption[]>([]);
@@ -32,10 +69,7 @@ export default function ThemChiSoDienNuocPage() {
   });
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<string>('');
-  const [ngayGhi, setNgayGhi] = useState<string>(() => {
-    return new Date().toISOString().split('T')[0];
-  });
-  const [ngayGhiError, setNgayGhiError] = useState<string | null>(null);
+  const [thangNam, setThangNam] = useState<string>(thangHienTai);
   const [filterMode, setFilterMode] = useState<'CHUA_GHI' | 'DANG_THUE' | 'TAT_CA'>(
     'CHUA_GHI'
   );
@@ -48,7 +82,7 @@ export default function ThemChiSoDienNuocPage() {
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   const initializedKhuRef = useRef<boolean>(false);
-  const thangNam = ngayGhi ? ngayGhi.slice(0, 7) : '';
+  const laThangHienTai = thangNam === thangHienTai;
 
   useEffect(() => {
     let isMounted = true;
@@ -88,6 +122,14 @@ export default function ThemChiSoDienNuocPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [thangNam]);
 
+  const handleChangeMonth = (rawMonth: string) => {
+    const safeMonth = rawMonth || thangHienTai;
+    setThangNam(safeMonth);
+    setInputsByRoom({});
+    setAttemptedSubmit(false);
+    setGlobalTableError(null);
+  };
+
   const handleBackToList = () => {
     router.push('/chuTro/dienNuoc');
   };
@@ -97,6 +139,7 @@ export default function ThemChiSoDienNuocPage() {
     field: 'soDienMoi' | 'soNuocMoi',
     value: string
   ) => {
+    if (!laThangHienTai) return;
     const cleanVal = value.replace(/\D/g, '');
     setGlobalTableError(null);
     setInputsByRoom((prev) => ({
@@ -110,6 +153,7 @@ export default function ThemChiSoDienNuocPage() {
   };
 
   const handleKeepSameAsOld = (room: PhongDienNuocOption) => {
+    if (!laThangHienTai) return;
     setGlobalTableError(null);
     setInputsByRoom((prev) => ({
       ...prev,
@@ -168,12 +212,14 @@ export default function ThemChiSoDienNuocPage() {
     return true;
   });
 
-  // Các phòng có gõ ít nhất 1 trong 2 ô (điện hoặc nước)
-  const touchedRoomEntries = phongList.filter((room) => {
-    if (room.DaGhiThangNay) return false;
-    const entry = inputsByRoom[room.MaPhong];
-    return entry && (entry.soDienMoi !== '' || entry.soNuocMoi !== '');
-  });
+  // Các phòng có gõ ít nhất 1 trong 2 ô (chỉ tính khi đang ở tháng hiện tại)
+  const touchedRoomEntries = laThangHienTai
+    ? phongList.filter((room) => {
+        if (room.DaGhiThangNay) return false;
+        const entry = inputsByRoom[room.MaPhong];
+        return entry && (entry.soDienMoi !== '' || entry.soNuocMoi !== '');
+      })
+    : [];
 
   // Các phòng đã điền đầy đủ cả 2 ô
   const filledRoomEntries = touchedRoomEntries.filter((room) => {
@@ -185,11 +231,12 @@ export default function ThemChiSoDienNuocPage() {
     e.preventDefault();
     setAttemptedSubmit(true);
 
-    if (!ngayGhi) {
-      setNgayGhiError('Vui lòng chọn ngày ghi sổ.');
+    if (!laThangHienTai) {
+      setGlobalTableError(
+        `Ngày ghi được cố định theo ngày hôm nay (${formatDateVN(ngayGhiHomNay)}). Vui lòng chuyển bộ lọc về tháng hiện tại (${formatMonthVN(thangHienTai)}) để ghi chỉ số mới!`
+      );
       return;
     }
-    setNgayGhiError(null);
 
     if (touchedRoomEntries.length === 0) {
       setGlobalTableError(
@@ -225,8 +272,9 @@ export default function ThemChiSoDienNuocPage() {
 
     try {
       setSubmitting(true);
+      const ngayGhiThucTe = getTodayLocalYMD();
       const payload = {
-        NgayGhi: ngayGhi,
+        NgayGhi: ngayGhiThucTe,
         DanhSachChiSo: filledRoomEntries.map((room) => ({
           MaPhong: room.MaPhong,
           SoDienMoi: Number(inputsByRoom[room.MaPhong].soDienMoi),
@@ -276,9 +324,14 @@ export default function ThemChiSoDienNuocPage() {
                 >
                   <span>← Quay lại danh sách Chỉ số điện nước</span>
                 </button>
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-1.5 tracking-tight">
-                  Bảng Ghi Chỉ Số Điện Nước Nhanh
-                </h1>
+                <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                    Bảng Ghi Chỉ Số Điện Nước Nhanh
+                  </h1>
+                  <span className="px-3 py-1 rounded-full bg-slate-100 border border-slate-200 text-xs font-bold text-slate-700">
+                    Ngày ghi hôm nay: {formatDateVN(ngayGhiHomNay)}
+                  </span>
+                </div>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Bạn có thể nhập nhanh nhiều phòng và nhấn Enter để xuống dòng.
                 </p>
@@ -288,8 +341,8 @@ export default function ThemChiSoDienNuocPage() {
                 <button
                   type="button"
                   onClick={handleBulkSubmit}
-                  disabled={submitting}
-                  className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+                  disabled={submitting || !laThangHienTai}
+                  className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
                 >
                   {submitting
                     ? 'Đang lưu...'
@@ -332,23 +385,17 @@ export default function ThemChiSoDienNuocPage() {
             {/* Thanh bộ lọc giãn đều 100% chiều ngang */}
             <div className="mt-5 w-full bg-slate-50 p-4 sm:p-5 rounded-2xl border border-slate-200 flex flex-col lg:flex-row lg:items-end justify-between gap-4">
               <div className="flex-1 grid grid-cols-1 sm:grid-cols-3 gap-4 w-full">
-                {/* Cột 1: Ngày ghi sổ */}
+                {/* Cột 1: Lọc theo tháng */}
                 <div className="w-full">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5 whitespace-nowrap">
-                    Ngày ghi sổ (Kỳ {thangNam}) <span className="text-red-500">*</span>
+                    Lọc theo tháng (Kỳ {formatMonthVN(thangNam)})
                   </label>
                   <input
-                    type="date"
-                    value={ngayGhi}
-                    onChange={(e) => {
-                      setNgayGhi(e.target.value);
-                      if (e.target.value) setNgayGhiError(null);
-                    }}
-                    className={`w-full px-3.5 py-2.5 border rounded-xl text-xs font-bold text-slate-900 focus:outline-none ${inputErrorClass(
-                      ngayGhiError
-                    )}`}
+                    type="month"
+                    value={thangNam}
+                    onChange={(e) => handleChangeMonth(e.target.value)}
+                    className="w-full px-3.5 py-2.5 border border-slate-300 rounded-xl text-xs font-bold bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                   />
-                  <FormError message={ngayGhiError} />
                 </div>
 
                 {/* Cột 2: Chế độ hiển thị phòng */}
@@ -401,6 +448,22 @@ export default function ThemChiSoDienNuocPage() {
               </div>
             </div>
 
+            {/* Banner nhắc khi đang lọc xem tháng khác tháng hiện tại */}
+            {!laThangHienTai && (
+              <div className="mt-3 px-4 py-3 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-900">
+                <p>
+                  Bạn đang lọc xem kỳ <b>{formatMonthVN(thangNam)}</b>. Vì ngày ghi chỉ số luôn lấy theo ngày hiện tại (<b>{formatDateVN(ngayGhiHomNay)}</b>), bạn chỉ có thể ghi mới ở kỳ <b>{formatMonthVN(thangHienTai)}</b> hoặc bấm <b>Sửa bản ghi</b> đối với các phòng đã ghi.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => handleChangeMonth(thangHienTai)}
+                  className="px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-white font-bold cursor-pointer shrink-0"
+                >
+                  Về tháng hiện tại ({formatMonthVN(thangHienTai)})
+                </button>
+              </div>
+            )}
+
             {globalTableError && (
               <div className="mt-3 px-4 py-2.5 rounded-xl bg-red-50 border border-red-200">
                 <FormError message={globalTableError} />
@@ -415,7 +478,7 @@ export default function ThemChiSoDienNuocPage() {
             ) : displayedRooms.length === 0 ? (
               <div className="mt-6 p-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                 <p className="text-sm font-bold text-slate-700">
-                  Không có phòng nào trong chế độ lọc hiện tại (hoặc tất cả phòng đã được ghi chỉ số trong kỳ {thangNam}).
+                  Không có phòng nào trong chế độ lọc hiện tại (hoặc tất cả phòng đã được ghi chỉ số trong kỳ {formatMonthVN(thangNam)}).
                 </p>
                 <button
                   type="button"
@@ -460,6 +523,7 @@ export default function ThemChiSoDienNuocPage() {
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {displayedRooms.map((room, idx) => {
                         const isRecorded = Boolean(room.DaGhiThangNay);
+                        const statusMeta = getRoomStatusMeta(room.TrangThai);
                         const entry = inputsByRoom[room.MaPhong] || {
                           soDienMoi: '',
                           soNuocMoi: '',
@@ -508,8 +572,8 @@ export default function ThemChiSoDienNuocPage() {
                               isRecorded
                                 ? 'bg-slate-50/90 opacity-75'
                                 : isRowFilled
-                                ? 'bg-teal-50/40'
-                                : 'hover:bg-slate-50'
+                                  ? 'bg-teal-50/40'
+                                  : 'hover:bg-slate-50'
                             }`}
                           >
                             {/* Tên phòng & Trạng thái */}
@@ -519,15 +583,9 @@ export default function ThemChiSoDienNuocPage() {
                                   {room.TenPhong}
                                 </span>
                                 <span
-                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                    room.TrangThai === 'DangThue'
-                                      ? 'bg-emerald-100 text-emerald-800'
-                                      : 'bg-slate-200 text-slate-700'
-                                  }`}
+                                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${statusMeta.cls}`}
                                 >
-                                  {room.TrangThai === 'DangThue'
-                                    ? 'Đang thuê'
-                                    : 'Trống'}
+                                  {statusMeta.label}
                                 </span>
                               </div>
                               <p className="text-[11px] text-slate-500 mt-0.5">
@@ -551,7 +609,7 @@ export default function ThemChiSoDienNuocPage() {
                               />
                             </td>
 
-                            {/* Ô Số Điện Mới + Thẻ <small> báo lỗi */}
+                            {/* Ô Số Điện Mới */}
                             <td className="py-3 px-3 whitespace-nowrap align-top">
                               {isRecorded && room.ChiSoThangNay ? (
                                 <input
@@ -567,6 +625,7 @@ export default function ThemChiSoDienNuocPage() {
                                     id={`input-dien-${room.MaPhong}`}
                                     type="text"
                                     inputMode="numeric"
+                                    disabled={!laThangHienTai}
                                     value={entry.soDienMoi}
                                     onChange={(e) =>
                                       handleInputChange(
@@ -583,8 +642,12 @@ export default function ThemChiSoDienNuocPage() {
                                         visibleRoomIds
                                       )
                                     }
-                                    placeholder={`>= ${dienCu}`}
-                                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold focus:outline-none transition ${inputErrorClass(
+                                    placeholder={
+                                      laThangHienTai
+                                        ? `>= ${dienCu}`
+                                        : 'Chỉ ghi ở tháng hiện tại'
+                                    }
+                                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold focus:outline-none transition disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputErrorClass(
                                       dienErrorMsg
                                     )}`}
                                   />
@@ -609,7 +672,7 @@ export default function ThemChiSoDienNuocPage() {
                               />
                             </td>
 
-                            {/* Ô Số Nước Mới + Thẻ <small> báo lỗi */}
+                            {/* Ô Số Nước Mới */}
                             <td className="py-3 px-3 whitespace-nowrap align-top">
                               {isRecorded && room.ChiSoThangNay ? (
                                 <input
@@ -625,6 +688,7 @@ export default function ThemChiSoDienNuocPage() {
                                     id={`input-nuoc-${room.MaPhong}`}
                                     type="text"
                                     inputMode="numeric"
+                                    disabled={!laThangHienTai}
                                     value={entry.soNuocMoi}
                                     onChange={(e) =>
                                       handleInputChange(
@@ -641,8 +705,12 @@ export default function ThemChiSoDienNuocPage() {
                                         visibleRoomIds
                                       )
                                     }
-                                    placeholder={`>= ${nuocCu}`}
-                                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold focus:outline-none transition ${inputErrorClass(
+                                    placeholder={
+                                      laThangHienTai
+                                        ? `>= ${nuocCu}`
+                                        : 'Chỉ ghi ở tháng hiện tại'
+                                    }
+                                    className={`w-full px-3 py-2 rounded-xl border text-sm font-bold focus:outline-none transition disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed ${inputErrorClass(
                                       nuocErrorMsg
                                     )}`}
                                   />
@@ -654,8 +722,17 @@ export default function ThemChiSoDienNuocPage() {
                             {/* Tiêu thụ & Thành tiền tạm tính */}
                             <td className="py-3 px-4 whitespace-nowrap align-top">
                               {isRecorded && room.ChiSoThangNay ? (
-                                <span className="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
-                                  ✓ Đã ghi kỳ này
+                                <div>
+                                  <span className="inline-block px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+                                    ✓ Đã ghi kỳ này
+                                  </span>
+                                  <p className="text-[11px] text-slate-500 mt-0.5">
+                                    Ngày: {formatDateVN(room.ChiSoThangNay.NgayGhi)}
+                                  </p>
+                                </div>
+                              ) : !laThangHienTai ? (
+                                <span className="text-xs text-slate-400 italic">
+                                  Chưa ghi kỳ {formatMonthVN(thangNam)}
                                 </span>
                               ) : isRowFilled ? (
                                 <div>
@@ -693,7 +770,7 @@ export default function ThemChiSoDienNuocPage() {
                                 >
                                   Sửa bản ghi
                                 </button>
-                              ) : (
+                              ) : laThangHienTai ? (
                                 <div className="inline-flex items-center gap-1.5">
                                   <button
                                     type="button"
@@ -713,6 +790,8 @@ export default function ThemChiSoDienNuocPage() {
                                     </button>
                                   )}
                                 </div>
+                              ) : (
+                                <span className="text-[11px] text-slate-400">—</span>
                               )}
                             </td>
                           </tr>
@@ -725,7 +804,7 @@ export default function ThemChiSoDienNuocPage() {
                 {/* Thanh tổng kết bên dưới */}
                 <div className="mt-6 p-4 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row items-center justify-between gap-4">
                   <div className="text-xs text-slate-700">
-                    Đã nhập hoàn tất:{' '}
+                    Ngày ghi sổ: <strong className="text-slate-900">{formatDateVN(ngayGhiHomNay)}</strong> • Đã nhập hoàn tất:{' '}
                     <strong className="text-slate-900">
                       {filledRoomEntries.length} phòng
                     </strong>{' '}
@@ -742,8 +821,8 @@ export default function ThemChiSoDienNuocPage() {
                     </button>
                     <button
                       type="submit"
-                      disabled={submitting}
-                      className="px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+                      disabled={submitting || !laThangHienTai}
+                      className="px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {submitting
                         ? 'Đang lưu dữ liệu...'

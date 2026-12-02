@@ -14,9 +14,9 @@ const ChiSoDienNuocModel = {
     return rows;
   },
 
-  // 2. Lấy danh sách chỉ số theo danh sách MaPhong (dành cho Quản lý cơ sở)
+  // 2. Lấy danh sách chỉ số theo danh sách MaPhong
   getByMaPhongList: async (maPhongIds = []) => {
-    if (!maPhongIds || maPhongIds.length === 0) return [];
+    if (!Array.isArray(maPhongIds) || maPhongIds.length === 0) return [];
     const placeholders = maPhongIds.map(() => '?').join(',');
     const sql = `
       SELECT MaCS, MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi,
@@ -25,7 +25,7 @@ const ChiSoDienNuocModel = {
       WHERE MaPhong IN (${placeholders})
       ORDER BY NgayGhi DESC, MaCS DESC
     `;
-    const [rows] = await db.execute(sql, maPhongIds);
+    const [rows] = await db.execute(sql, maPhongIds.map(Number));
     return rows;
   },
 
@@ -38,11 +38,11 @@ const ChiSoDienNuocModel = {
       WHERE MaCS = ?
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [maCS]);
+    const [rows] = await db.execute(sql, [Number(maCS)]);
     return rows[0] || null;
   },
 
-  // 4. Lấy bản ghi chỉ số gần nhất của 1 phòng (để gợi ý SoDienCu, SoNuocCu khi thêm mới)
+  // 4. Lấy bản ghi chỉ số gần nhất của 1 phòng
   getLatestByMaPhong: async (maPhong) => {
     const sql = `
       SELECT MaCS, MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi,
@@ -52,32 +52,45 @@ const ChiSoDienNuocModel = {
       ORDER BY NgayGhi DESC, MaCS DESC
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [maPhong]);
+    const [rows] = await db.execute(sql, [Number(maPhong)]);
     return rows[0] || null;
   },
 
-  // 5. Kiểm tra trùng kỳ ghi (cùng MaPhong và cùng Tháng/Năm NgayGhi)
-  checkExistsInMonth: async (maPhong, ngayGhi, excludeMaCS = null) => {
+  // 5. Lấy toàn bộ bản ghi chỉ số trong cùng tháng (YYYY-MM) của 1 phòng (chỉ truy vấn bảng ChiSoDienNuoc)
+  getByPhongAndMonth: async (maPhong, ngayHoacThang, excludeMaCS = null) => {
+    const kyThang = String(ngayHoacThang || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(kyThang)) return [];
+
     let sql = `
-      SELECT MaCS, DATE_FORMAT(NgayGhi, '%Y-%m-%d') AS NgayGhi
+      SELECT MaCS, MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi,
+             DATE_FORMAT(NgayGhi, '%Y-%m-%d') AS NgayGhi
       FROM ChiSoDienNuoc
       WHERE MaPhong = ?
-        AND YEAR(NgayGhi) = YEAR(?)
-        AND MONTH(NgayGhi) = MONTH(?)
+        AND DATE_FORMAT(NgayGhi, '%Y-%m') = ?
     `;
-    const params = [Number(maPhong), ngayGhi, ngayGhi];
+    const params = [Number(maPhong), kyThang];
 
-    if (excludeMaCS !== null) {
+    if (excludeMaCS !== null && excludeMaCS !== undefined) {
       sql += ` AND MaCS != ?`;
       params.push(Number(excludeMaCS));
     }
 
-    sql += ` LIMIT 1`;
+    sql += ` ORDER BY NgayGhi DESC, MaCS DESC`;
     const [rows] = await db.execute(sql, params);
+    return rows;
+  },
+
+  // 6. Kiểm tra trùng kỳ ghi (giữ tương thích ngược nếu nơi khác đang gọi)
+  checkExistsInMonth: async (maPhong, ngayGhi, excludeMaCS = null) => {
+    const rows = await ChiSoDienNuocModel.getByPhongAndMonth(
+      maPhong,
+      ngayGhi,
+      excludeMaCS
+    );
     return rows[0] || null;
   },
 
-  // 6. Thêm chỉ số điện nước mới
+  // 7. Thêm chỉ số điện nước mới
   create: async ({ MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, NgayGhi }) => {
     const sql = `
       INSERT INTO ChiSoDienNuoc (MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, NgayGhi)
@@ -94,7 +107,7 @@ const ChiSoDienNuocModel = {
     return result.insertId;
   },
 
-  // 7. Cập nhật chỉ số điện nước
+  // 8. Cập nhật toàn bộ bản ghi chỉ số điện nước
   update: async (maCS, { MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, NgayGhi }) => {
     const sql = `
       UPDATE ChiSoDienNuoc
@@ -113,7 +126,22 @@ const ChiSoDienNuocModel = {
     return result.affectedRows > 0;
   },
 
-  // 8. Xóa chỉ số điện nước
+  // 9. Cập nhật nhanh SoDienMoi & SoNuocMoi (dùng khi HoaDonController sửa hóa đơn)
+  updateReadings: async (maCS, { SoDienMoi, SoNuocMoi }) => {
+    const sql = `
+      UPDATE ChiSoDienNuoc
+      SET SoDienMoi = ?, SoNuocMoi = ?
+      WHERE MaCS = ?
+    `;
+    const [result] = await db.execute(sql, [
+      Number(SoDienMoi),
+      Number(SoNuocMoi),
+      Number(maCS),
+    ]);
+    return result.affectedRows > 0;
+  },
+
+  // 10. Xóa chỉ số điện nước
   delete: async (maCS) => {
     const sql = `DELETE FROM ChiSoDienNuoc WHERE MaCS = ?`;
     const [result] = await db.execute(sql, [Number(maCS)]);

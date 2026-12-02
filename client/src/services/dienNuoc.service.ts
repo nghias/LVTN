@@ -83,10 +83,33 @@ export interface DienNuocListResponse {
 
 const RAW_ENV_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const API_ROOT = RAW_ENV_URL.replace(/\/auth\/?$/, '').replace(/\/$/, '');
+const API_ROOT = RAW_ENV_URL.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
 const DIEN_NUOC_API = API_ROOT.endsWith('/api')
   ? `${API_ROOT}/dien-nuoc`
   : `${API_ROOT}/api/dien-nuoc`;
+
+function buildHeaders(): HeadersInit {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (typeof window !== 'undefined') {
+    const token =
+      localStorage.getItem('accessToken') ||
+      localStorage.getItem('token') ||
+      localStorage.getItem('jwt');
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+  return headers;
+}
+
+async function parseJsonSafe(res: Response) {
+  return res.json().catch(() => ({
+    success: false,
+    message: 'Phản hồi từ máy chủ không hợp lệ.',
+  }));
+}
 
 export const dienNuocService = {
   // 1. Lấy danh sách Khu trọ, Phòng (kèm chỉ số cũ khóa cứng & trạng thái ghi theo tháng)
@@ -95,9 +118,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/options${qs}`, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
+      cache: 'no-store',
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 2. Lấy danh sách & lọc chỉ số điện nước (Chủ trọ / Quản lý)
@@ -117,9 +141,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}${qs}`, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
+      cache: 'no-store',
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 3. Lấy chi tiết 1 bản ghi chỉ số
@@ -127,9 +152,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
+      cache: 'no-store',
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 4. Thêm chỉ số điện nước cho 1 phòng
@@ -137,10 +163,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/chi-so`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 5. Thêm chỉ số điện nước hàng loạt cho nhiều phòng
@@ -151,10 +177,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/chi-so/hang-loat`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 6. Sửa chỉ số điện nước
@@ -165,10 +191,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
       method: 'PUT',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 7. Xóa chỉ số điện nước
@@ -176,9 +202,9 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
       method: 'DELETE',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 8. Lấy đơn giá hiện hành và lịch sử giá điện nước
@@ -186,9 +212,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/gia`, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
+      cache: 'no-store',
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 9. Cập nhật (thêm mốc mới) đơn giá điện nước
@@ -196,10 +223,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/gia`, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 10. Sửa mốc đơn giá điện nước
@@ -207,10 +234,10 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/gia/${maGia}`, {
       method: 'PUT',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
       body: JSON.stringify(payload),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 11. Xóa mốc đơn giá điện nước
@@ -218,9 +245,9 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/gia/${maGia}`, {
       method: 'DELETE',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 
   // 12. Lấy danh sách chỉ số điện nước dành riêng cho Người thuê (KhachThue)
@@ -238,8 +265,9 @@ export const dienNuocService = {
     const res = await fetch(`${DIEN_NUOC_API}/nguoi-thue${qs}`, {
       method: 'GET',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
+      headers: buildHeaders(),
+      cache: 'no-store',
     });
-    return res.json();
+    return parseJsonSafe(res);
   },
 };

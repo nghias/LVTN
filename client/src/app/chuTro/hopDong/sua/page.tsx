@@ -141,8 +141,10 @@ function NoiDungSuaHopDong() {
       loadingText="Đang tải thông tin hợp đồng..."
     >
       {() => (
+        // Chỉ cần bổ sung prop currentMaHDT={maHDTSua} vào <HopDongForm ... /> trong sua/[id]/page.tsx:
         <HopDongForm
           mode="edit"
+          currentMaHDT={maHDTSua}
           initialData={initialData}
           danhSachPhong={danhSachPhong}
           danhSachKhachThue={danhSachKhachThue}

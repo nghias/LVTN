@@ -6,6 +6,7 @@ export interface DichVuItem {
   DonViTinh: string;
   MoTa: string;
   SoHopDongApDung?: number;
+  TongHopDongLichSu?: number;
 }
 
 export interface DichVuPayload {
@@ -15,33 +16,34 @@ export interface DichVuPayload {
   MoTa: string;
 }
 
-const AUTH_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/auth';
-const API_ROOT = AUTH_URL.replace(/\/auth\/?$/, '');
-const DICH_VU_API = `${API_ROOT}/dich-vu`;
+const RAW_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+const API_ROOT = RAW_API.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
+const DICH_VU_API = API_ROOT.endsWith('/api')
+  ? `${API_ROOT}/dich-vu`
+  : `${API_ROOT}/api/dich-vu`;
 
 export const dichVuService = {
-  // 1. Lấy danh sách & tìm kiếm phí dịch vụ
   getList: async (search: string = '') => {
     const query = search.trim() ? `?search=${encodeURIComponent(search.trim())}` : '';
     const res = await fetch(`${DICH_VU_API}${query}`, {
       method: 'GET',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
     });
     return res.json();
   },
 
-  // 2. Lấy chi tiết 1 phí dịch vụ theo MaDV
   getById: async (maDV: number | string) => {
     const res = await fetch(`${DICH_VU_API}/${maDV}`, {
       method: 'GET',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
+      cache: 'no-store',
     });
     return res.json();
   },
 
-  // 3. Thêm phí dịch vụ mới
   create: async (payload: DichVuPayload) => {
     const res = await fetch(DICH_VU_API, {
       method: 'POST',
@@ -52,7 +54,6 @@ export const dichVuService = {
     return res.json();
   },
 
-  // 4. Sửa thông tin phí dịch vụ
   update: async (maDV: number | string, payload: DichVuPayload) => {
     const res = await fetch(`${DICH_VU_API}/${maDV}`, {
       method: 'PUT',
@@ -63,7 +64,6 @@ export const dichVuService = {
     return res.json();
   },
 
-  // 5. Xóa phí dịch vụ
   delete: async (maDV: number | string) => {
     const res = await fetch(`${DICH_VU_API}/${maDV}`, {
       method: 'DELETE',

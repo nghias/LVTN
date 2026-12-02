@@ -20,6 +20,14 @@ import {
 } from '@/utils/hopDongNguoiThue.util';
 import { ChiTietHopDongFull as ChiTietHopDongPdfType } from '@/types/hopDong.type';
 
+const getTodayLocalYMD = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
 export default function NguoiThueHopDongPage() {
   const router = useRouter();
   const { showSuccess, showError, showConfirm } = useAlertModal();
@@ -37,15 +45,17 @@ export default function NguoiThueHopDongPage() {
 
   // State cho Modal Xem & Xuất PDF toàn màn hình
   const [pdfModalMaHDT, setPdfModalMaHDT] = useState<number | null>(null);
-  const [chiTietPdfModal, setChiTietPdfModal] = useState<ChiTietHopDongPdfType | null>(null);
+  const [chiTietPdfModal, setChiTietPdfModal] =
+    useState<ChiTietHopDongPdfType | null>(null);
   const [dangTaiPdfModal, setDangTaiPdfModal] = useState<boolean>(false);
   const [tuDongTaiPdf, setTuDongTaiPdf] = useState<boolean>(false);
 
-  // State cho Modal Yêu cầu hủy hợp đồng
+  // State cho Modal Yêu cầu hủy hợp đồng / rời phòng
   const [cancelModalOpen, setCancelModalOpen] = useState<boolean>(false);
   const [submittingCancel, setSubmittingCancel] = useState<boolean>(false);
 
-  // 1. Tải danh sách hợp đồng của người thuê đang đăng nhập
+  const todayStr = getTodayLocalYMD();
+
   const fetchDanhSachHopDong = useCallback(async () => {
     setLoadingList(true);
     try {
@@ -74,7 +84,6 @@ export default function NguoiThueHopDongPage() {
     }
   }, [router, showError]);
 
-  // 2. Tải chi tiết hợp đồng được chọn
   const fetchChiTietHopDong = useCallback(
     async (maHDT: number) => {
       setLoadingDetail(true);
@@ -128,7 +137,18 @@ export default function NguoiThueHopDongPage() {
     [danhSach, selectedMaHDT]
   );
 
-  // Mở Modal Xem / Xuất PDF A4 khi người dùng nhấn nút
+  const laNguoiDaiDien = selectedTomTat?.VaiTroCuaToi === 'DaiDien';
+  const daChuyenDiThucTe = Boolean(
+    selectedTomTat?.NgayDiCuaToi &&
+      selectedTomTat.NgayDiCuaToi.slice(0, 10) <= todayStr
+  );
+  const coTheGuiYeuCauHuy = Boolean(
+    chiTiet &&
+      chiTiet.TrangThai === 'ConHieuLuc' &&
+      !daChuyenDiThucTe &&
+      !chiTiet.DaGuiYeuCauHuy
+  );
+
   const handleOpenPdfModal = async (maHDT: number, autoDownload = false) => {
     const hopDongCuaToi = danhSach.find((item) => item.MaHDT === maHDT);
     if (!hopDongCuaToi) {
@@ -181,7 +201,6 @@ export default function NguoiThueHopDongPage() {
     }
   };
 
-  // Xử lý gửi yêu cầu hủy hợp đồng
   const handleSubmitCancelRequest = (payload: {
     lyDoHuy: string;
     ngayDuKienTraPhong: string;
@@ -192,21 +211,32 @@ export default function NguoiThueHopDongPage() {
     if (!chiTiet) return;
 
     if (payload.lyDoHuy.trim().length < 10) {
-      showError('Vui lòng nhập lý do hủy hợp đồng tối thiểu 10 ký tự.');
+      showError('Vui lòng nhập lý do rõ ràng (tối thiểu 10 ký tự).');
       return;
     }
     if (!payload.ngayDuKienTraPhong) {
-      showError('Vui lòng chọn ngày dự kiến trả phòng.');
+      showError('Vui lòng chọn ngày dự kiến trả phòng / rời phòng.');
+      return;
+    }
+    if (payload.ngayDuKienTraPhong.slice(0, 10) < todayStr) {
+      showError('Ngày dự kiến trả phòng / rời phòng không được ở trong quá khứ.');
       return;
     }
     if (!payload.dongYDieuKhoan) {
-      showError('Vui lòng tích xác nhận gửi thông báo yêu cầu hủy hợp đồng.');
+      showError('Vui lòng tích xác nhận gửi thông báo tới Ban quản lý.');
       return;
     }
 
+    const tieuDeXacNhan = laNguoiDaiDien
+      ? 'Xác nhận gửi yêu cầu hủy hợp đồng'
+      : 'Xác nhận gửi yêu cầu rời phòng';
+    const noiDungXacNhan = laNguoiDaiDien
+      ? `Yêu cầu hủy Hợp đồng #${chiTiet.MaHDT} (Phòng ${chiTiet.TenPhong}) sẽ được gửi trực tiếp tới Quản lý khu trọ và Chủ trọ qua hệ thống Thông báo. Bạn chắc chắn muốn gửi?`
+      : `Yêu cầu chuyển đi khỏi Phòng ${chiTiet.TenPhong} (Hợp đồng #${chiTiet.MaHDT}) sẽ được gửi trực tiếp tới Quản lý khu trọ và Chủ trọ. Bạn chắc chắn muốn gửi?`;
+
     showConfirm(
-      `Yêu cầu hủy Hợp đồng (Phòng ${chiTiet.TenPhong}) sẽ được gửi trực tiếp tới Quản lý khu trọ và Chủ trọ qua hệ thống Thông báo. Bạn chắc chắn muốn gửi?`,
-      'Xác nhận gửi yêu cầu hủy hợp đồng',
+      noiDungXacNhan,
+      tieuDeXacNhan,
       async () => {
         setSubmittingCancel(true);
         try {
@@ -237,7 +267,8 @@ export default function NguoiThueHopDongPage() {
             );
 
             showSuccess(
-              'Đã gửi thông báo yêu cầu hủy hợp đồng tới Quản lý và Chủ trọ!',
+              data.thongBao ||
+                'Đã gửi yêu cầu tới Quản lý và Chủ trọ thành công!',
               'Gửi yêu cầu thành công'
             );
           }
@@ -245,7 +276,7 @@ export default function NguoiThueHopDongPage() {
           showError(
             error?.data?.thongBao ||
               error?.message ||
-              'Có lỗi xảy ra khi gửi yêu cầu hủy hợp đồng.'
+              'Có lỗi xảy ra khi gửi yêu cầu.'
           );
         } finally {
           setSubmittingCancel(false);
@@ -263,16 +294,56 @@ export default function NguoiThueHopDongPage() {
           <NguoiThueHeader user={user} />
 
           <main className="flex-1 mx-auto w-full max-w-6xl px-4 sm:px-6 lg:px-8 py-6 pb-14 space-y-6">
-            {/* 1. HEADER */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-4 border-b border-slate-200">
-              <div>
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
-                  Hợp Đồng Thuê Phòng Của Tôi
-                </h1>
-                <p className="mt-1 text-xs text-slate-500">
-                  Theo dõi thông tin hợp đồng, danh sách thành viên tạm trú và các dịch vụ đăng ký của phòng bạn.
-                </p>
+            {/* 1. HEADER & BỘ LỌC */}
+            <div className="flex flex-col gap-4 pb-4 border-b border-slate-200">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                    Hợp Đồng Thuê Phòng Của Tôi
+                  </h1>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Theo dõi thông tin hợp đồng, danh sách thành viên tạm trú và các dịch vụ đăng ký của phòng bạn.
+                  </p>
+                </div>
+
+                <Link
+                  href="/nguoiThue/tamTru"
+                  className="self-start sm:self-center whitespace-nowrap rounded-full border border-teal-300 bg-[#00FFCC]/25 hover:bg-[#00FFCC]/45 px-4 py-2 text-xs font-bold text-slate-900 no-underline transition"
+                >
+                  Quản lý Tạm trú (VNeID) →
+                </Link>
               </div>
+
+              {danhSach.length > 1 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={tuKhoa}
+                    onChange={(e) => setTuKhoa(e.target.value)}
+                    placeholder="Tìm theo mã HĐ, tên phòng, cơ sở..."
+                    className="flex-1 min-w-[200px] rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-800 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
+                  />
+                  {[
+                    { key: '', label: 'Tất cả' },
+                    { key: 'ConHieuLuc', label: 'Còn hiệu lực' },
+                    { key: 'HetHan', label: 'Hết hạn' },
+                    { key: 'DaHuy', label: 'Đã hủy' },
+                  ].map((tab) => (
+                    <button
+                      key={tab.key || 'all'}
+                      type="button"
+                      onClick={() => setFilterTrangThai(tab.key)}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold cursor-pointer transition ${
+                        filterTrangThai === tab.key
+                          ? 'bg-[#00FFCC] text-slate-900'
+                          : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             {/* 2. BỐ CỤC 2 CỘT */}
@@ -321,13 +392,24 @@ export default function NguoiThueHopDongPage() {
                       {/* Header của Card chi tiết bên phải */}
                       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 px-6 py-5">
                         <div>
-                          <h2 className="text-lg sm:text-xl font-bold text-slate-900">
-                            Hợp Đồng Thuê Phòng
-                          </h2>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-lg sm:text-xl font-bold text-slate-900">
+                              Hợp Đồng #{chiTiet.MaHDT}
+                            </h2>
+                            {chiTiet.MaHDTCu && (
+                              <span className="rounded-full bg-teal-50 border border-teal-200 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
+                                Gia hạn từ HĐ #{chiTiet.MaHDTCu}
+                              </span>
+                            )}
+                          </div>
                           <p className="mt-1 text-xs font-medium text-slate-500">
-                            {chuanHoaNFC(chiTiet.TenPhong)} — {chuanHoaNFC(chiTiet.TenKhu)}
+                            {chuanHoaNFC(chiTiet.TenPhong)} —{' '}
+                            {chuanHoaNFC(chiTiet.TenKhu)}
                             {chiTiet.DiaChiKhuTro || selectedTomTat?.DiaChiKhu
-                              ? ` | ${chuanHoaNFC(chiTiet.DiaChiKhuTro || selectedTomTat?.DiaChiKhu)}`
+                              ? ` | ${chuanHoaNFC(
+                                  chiTiet.DiaChiKhuTro ||
+                                    selectedTomTat?.DiaChiKhu
+                                )}`
                               : ''}
                           </p>
                         </div>
@@ -336,7 +418,9 @@ export default function NguoiThueHopDongPage() {
                         <div className="flex flex-wrap items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => handleOpenPdfModal(chiTiet.MaHDT, false)}
+                            onClick={() =>
+                              handleOpenPdfModal(chiTiet.MaHDT, false)
+                            }
                             className="rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-4 py-2 text-xs font-bold text-slate-900 shadow-2xs transition cursor-pointer"
                           >
                             Xem hợp đồng
@@ -344,30 +428,36 @@ export default function NguoiThueHopDongPage() {
 
                           <button
                             type="button"
-                            onClick={() => handleOpenPdfModal(chiTiet.MaHDT, true)}
+                            onClick={() =>
+                              handleOpenPdfModal(chiTiet.MaHDT, true)
+                            }
                             className="rounded-full border border-teal-300 bg-teal-50 hover:bg-teal-100 px-4 py-2 text-xs font-bold text-teal-900 transition cursor-pointer"
                           >
                             Tải PDF
                           </button>
 
-                          {chiTiet.TrangThai === 'ConHieuLuc' && !chiTiet.DaGuiYeuCauHuy && (
+                          {coTheGuiYeuCauHuy && (
                             <button
                               type="button"
                               onClick={() => setCancelModalOpen(true)}
                               className="rounded-full border border-rose-200 bg-rose-50 hover:bg-rose-100 px-4 py-2 text-xs font-bold text-rose-600 transition cursor-pointer"
                             >
-                              Yêu cầu hủy HĐ
+                              {laNguoiDaiDien
+                                ? 'Yêu cầu hủy HĐ'
+                                : 'Yêu cầu rời phòng'}
                             </button>
                           )}
                         </div>
                       </div>
 
-                      {/* Thông báo nếu đã gửi yêu cầu hủy */}
+                      {/* Thông báo nếu đã gửi yêu cầu hủy / rời phòng đang chờ phản hồi */}
                       {chiTiet.DaGuiYeuCauHuy && (
                         <div className="mx-6 mt-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-amber-200 bg-amber-50 p-3.5">
                           <div className="text-xs text-amber-900">
                             <p className="font-bold">
-                              Yêu cầu chấm dứt hợp đồng của bạn đã được gửi tới Ban quản lý!
+                              {laNguoiDaiDien
+                                ? 'Yêu cầu chấm dứt hợp đồng của bạn đã được gửi tới Ban quản lý!'
+                                : 'Yêu cầu rời phòng của bạn đã được gửi tới Ban quản lý!'}
                             </p>
                             <p className="mt-0.5 text-amber-700">
                               Theo dõi phản hồi và lịch kiểm tra bàn giao phòng tại mục Thông báo.
@@ -416,7 +506,7 @@ export default function NguoiThueHopDongPage() {
             />
           )}
 
-          {/* MODAL YÊU CẦU HỦY HỢP ĐỒNG */}
+          {/* MODAL YÊU CẦU HỦY HỢP ĐỒNG / RỜI PHÒNG */}
           <YeuCauHuyHopDongModal
             open={cancelModalOpen}
             chiTiet={chiTiet}

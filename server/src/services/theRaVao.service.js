@@ -4,6 +4,8 @@ const db = require("../database/db");
 const TheRaVaoModel = require("../app/models/theRaVao.model");
 const LichSuTheModel = require("../app/models/lichSuThe.model");
 const KhuTroModel = require("../app/models/khuTro.model");
+const { emitThongBaoMoi } = require("./socket.service");
+const { getTodayVN, isMemberMovedOut } = require("../utils/tamTru.util");
 const {
   decryptAES,
   comparePassword,
@@ -12,21 +14,17 @@ const {
   isBcryptHash,
 } = require("../utils/crypto.util");
 
-// Kích hoạt lịch tự động xóa lịch sử cũ chống tràn DB
 if (typeof LichSuTheModel.startAutoCleanupScheduler === "function") {
   LichSuTheModel.startAutoCleanupScheduler();
 }
 
-// Quản lý phiên ghi thẻ tạm trong bộ nhớ (không sửa DB khi chưa quẹt thẻ)
 const WRITE_SESSION_TTL_MS = 60000;
-const activeSessionByKhu = new Map(); // maKhu -> sessionId
-const sessionById = new Map(); // sessionId -> sessionObject
+const activeSessionByKhu = new Map();
+const sessionById = new Map();
 
-// Hàng đợi lệnh mở cửa từ điện thoại quét NFC theo từng MaKhu (tự hết hạn sau 25 giây)
 const REMOTE_OPEN_TTL_MS = 25000;
-const pendingDoorOpenByKhu = new Map(); // maKhu -> Array<{ hoTen, tenPhong, tenPhongAscii, createdAt }>
+const pendingDoorOpenByKhu = new Map();
 
-// Lưu danh sách cảnh báo an ninh gần nhất (giữ tối đa 100 cảnh báo trong 24 giờ)
 const SECURITY_ALERT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SECURITY_ALERTS = 100;
 const recentSecurityAlerts = [];
@@ -123,62 +121,132 @@ const isChuTro = (user) => getUserRole(user) === "ChuTro";
 const isQuanLy = (user) => getUserRole(user) === "QuanLy";
 
 async function loadReferenceData() {
-  const [[khuTros], [phongs], [hopDongs], [cthdts], [thongTinCaNhans]] =
+  const todayVN = getTodayVN();
+
+  const [[khuTros], [phongs], [hopDongs], [cthdts], [thongTinCaNhans], [nguoiDungs]] =
     await Promise.all([
       db.query(`SELECT MaKhu, TenKhu, MaND, MaMoCua FROM KhuTro ORDER BY MaKhu ASC`),
       db.query(`SELECT MaPhong, TenPhong, MaKhu FROM Phong`),
-      db.query(`SELECT MaHDT, MaPhong, TrangThai FROM HopDongThue`),
-      db.query(`SELECT MaHDT, MaND, NgayDi FROM ChiTietHopDongThue`),
+      db.query(
+        `SELECT MaHDT, MaPhong, TrangThai,
+                DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD,
+                DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT
+         FROM HopDongThue
+         ORDER BY MaHDT DESC`
+      ),
+      db.query(
+        `SELECT MaHDT, MaND, DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi
+         FROM ChiTietHopDongThue
+         ORDER BY MaHDT DESC`
+      ),
       db.query(`SELECT MaND, HoTen, SDT FROM ThongTinCaNhan`),
+      db.query(`SELECT MaND, Quyen FROM NguoiDung`),
     ]);
 
   const khuMap = new Map(khuTros.map((k) => [Number(k.MaKhu), k]));
   const phongMap = new Map(phongs.map((p) => [Number(p.MaPhong), p]));
   const profileMap = new Map(thongTinCaNhans.map((t) => [Number(t.MaND), t]));
-
-  const activeHdIds = new Set(
-    hopDongs
-      .filter((h) => ["ConHieuLuc", "HieuLuc", "DangHieuLuc"].includes(h.TrangThai))
-      .map((h) => Number(h.MaHDT))
-  );
+  const roleMap = new Map(nguoiDungs.map((u) => [Number(u.MaND), u.Quyen]));
   const hdMap = new Map(hopDongs.map((h) => [Number(h.MaHDT), h]));
 
+  // Chỉ coi hợp đồng còn hiệu lực khi đúng trạng thái VÀ chưa quá NgayKT theo giờ VN
+  const activeHdIds = new Set(
+    hopDongs
+      .filter(
+        (h) =>
+          ["ConHieuLuc", "HieuLuc", "DangHieuLuc"].includes(h.TrangThai) &&
+          (!h.NgayKT || h.NgayKT >= todayVN)
+      )
+      .map((h) => Number(h.MaHDT))
+  );
+
   const activeRentalByMaND = new Map();
+  const lastRentalByMaND = new Map();
+
   for (const ct of cthdts) {
     const maHDT = Number(ct.MaHDT);
-    if (!activeHdIds.has(maHDT) || ct.NgayDi) continue;
+    const maND = Number(ct.MaND);
     const hd = hdMap.get(maHDT);
     const phong = hd ? phongMap.get(Number(hd.MaPhong)) : null;
     const khu = phong ? khuMap.get(Number(phong.MaKhu)) : null;
-    if (phong && khu) {
-      activeRentalByMaND.set(Number(ct.MaND), {
-        MaHDT: maHDT,
-        MaPhong: Number(phong.MaPhong),
-        TenPhong: phong.TenPhong,
-        MaKhu: Number(khu.MaKhu),
-        TenKhu: khu.TenKhu,
-      });
+    if (!phong || !khu) continue;
+
+    const rentalInfo = {
+      MaHDT: maHDT,
+      MaPhong: Number(phong.MaPhong),
+      TenPhong: phong.TenPhong,
+      MaKhu: Number(khu.MaKhu),
+      TenKhu: khu.TenKhu,
+    };
+
+    // Lưu hợp đồng gần nhất (đã ORDER BY MaHDT DESC) để QuanLy vẫn thấy và khóa/xóa được thẻ khách cũ
+    if (!lastRentalByMaND.has(maND)) {
+      lastRentalByMaND.set(maND, rentalInfo);
+    }
+
+    // Khách chỉ mất quyền mở cổng khi HĐ hết hạn hoặc NgayDi <= hôm nay (không khóa sớm khách hẹn rời đi ở tương lai)
+    if (
+      activeHdIds.has(maHDT) &&
+      !isMemberMovedOut(ct.NgayDi, todayVN) &&
+      !activeRentalByMaND.has(maND)
+    ) {
+      activeRentalByMaND.set(maND, rentalInfo);
     }
   }
 
-  return { khuTros, khuMap, profileMap, activeRentalByMaND };
+  return {
+    khuTros,
+    khuMap,
+    profileMap,
+    roleMap,
+    activeRentalByMaND,
+    lastRentalByMaND,
+  };
 }
 
-function resolveUserContext(maND, { khuTros, profileMap, activeRentalByMaND }) {
+function resolveUserContext(
+  maND,
+  { khuTros, profileMap, roleMap, activeRentalByMaND, lastRentalByMaND }
+) {
   const id = Number(maND);
   const profile = profileMap.get(id);
+  const role = roleMap.get(id);
   const rental = activeRentalByMaND.get(id);
+  const lastRental = lastRentalByMaND.get(id);
   const qlKhu = khuTros.find((k) => Number(k.MaND) === id);
+
+  if (role === "ChuTro") {
+    return {
+      MaND: id,
+      HoTen: profile?.HoTen || "Chủ trọ",
+      SDT: safeDecrypt(profile?.SDT),
+      MaPhong: null,
+      TenPhong: "Chủ trọ",
+      MaKhu: qlKhu ? Number(qlKhu.MaKhu) : khuTros[0] ? Number(khuTros[0].MaKhu) : null,
+      TenKhu: qlKhu?.TenKhu ?? "Toàn hệ thống",
+      VaiTroHienThi: "Chủ trọ",
+    };
+  }
 
   return {
     MaND: id,
     HoTen: profile?.HoTen || "Chưa cập nhật",
     SDT: safeDecrypt(profile?.SDT),
-    MaPhong: rental?.MaPhong || null,
-    TenPhong: rental?.TenPhong || (qlKhu ? "Quản lý cơ sở" : null),
-    MaKhu: rental?.MaKhu ?? (qlKhu ? Number(qlKhu.MaKhu) : null),
-    TenKhu: rental?.TenKhu ?? qlKhu?.TenKhu ?? null,
-    VaiTroHienThi: rental ? "Khách thuê" : qlKhu ? "Quản lý cơ sở" : "Chưa xếp phòng",
+    MaPhong: rental?.MaPhong ?? lastRental?.MaPhong ?? null,
+    TenPhong:
+      rental?.TenPhong ||
+      (qlKhu ? "Quản lý cơ sở" : lastRental ? `${lastRental.TenPhong} (HĐ cũ)` : null),
+    MaKhu:
+      rental?.MaKhu ??
+      (qlKhu ? Number(qlKhu.MaKhu) : lastRental?.MaKhu ?? null),
+    TenKhu: rental?.TenKhu ?? qlKhu?.TenKhu ?? lastRental?.TenKhu ?? null,
+    VaiTroHienThi: rental
+      ? "Khách thuê"
+      : qlKhu
+        ? "Quản lý cơ sở"
+        : lastRental
+          ? "Đã kết thúc HĐ"
+          : "Chưa xếp phòng",
   };
 }
 
@@ -210,7 +278,6 @@ const TheRaVaoService = {
     const giaTriHash = buildCardGiaTriHash(uid, secret);
     const the = await TheRaVaoModel.findByGiaTri(giaTriHash);
 
-    // Gộp chung không tồn tại & sai mã bí mật để chống dò UID/Secret
     if (!the) {
       return {
         allow: false,
@@ -230,13 +297,15 @@ const TheRaVaoService = {
     const ref = await loadReferenceData();
     const maND = Number(the.MaND);
     const ctx = resolveUserContext(maND, ref);
+    const userRole = ref.roleMap.get(maND);
 
+    const laChuTro = userRole === "ChuTro";
     const quanLyKhu = ref.khuTros.find(
       (k) => Number(k.MaND) === maND && Number(k.MaKhu) === Number(maKhu)
     );
     const rental = ref.activeRentalByMaND.get(maND);
 
-    if (!quanLyKhu) {
+    if (!laChuTro && !quanLyKhu) {
       if (!rental) {
         return {
           allow: false,
@@ -269,7 +338,6 @@ const TheRaVaoService = {
     cleanupExpiredSessions();
     const khuId = Number(maKhu);
 
-    // 1. Lấy lệnh mở cổng từ NFC điện thoại (không chặn lệnh ghi thẻ đang chạy)
     const remoteCmd = dequeueRemoteDoorOpen(khuId);
     const doorPayload = remoteCmd
       ? {
@@ -280,7 +348,6 @@ const TheRaVaoService = {
         }
       : { openDoor: false };
 
-    // 2. Kiểm tra lệnh ghi phôi thẻ RFID mới
     const sid = activeSessionByKhu.get(khuId);
     if (!sid) {
       return { ...doorPayload, hasJob: false };
@@ -422,7 +489,7 @@ const TheRaVaoService = {
     };
   },
 
-  // Ghi nhận cảnh báo an ninh từ ESP32 khi quẹt sai thẻ 3 lần hoặc sai PIN 5 lần
+  // Ghi nhận cảnh báo an ninh từ ESP32 -> lưu đúng bảng ThongBao + NhanThongBao & bắn Socket realtime
   async ghiNhanCanhBaoAnNinh({
     maKhu,
     loaiCanhBao,
@@ -474,22 +541,60 @@ const TheRaVaoService = {
       recentSecurityAlerts.pop();
     }
 
-    // Lưu kèm vào bảng ThongBao (cột: MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui, TrangThai)
+    // Lưu vào bảng ThongBao + NhanThongBao đúng schema và bắn realtime tới Chủ trọ & Quản lý cơ sở
     try {
       const [admins] = await db.query(
-        `SELECT MaND FROM NguoiDung WHERE Quyen = 'ChuTro' ORDER BY MaND ASC LIMIT 1`
+        `SELECT MaND FROM NguoiDung WHERE Quyen = 'ChuTro' ORDER BY MaND ASC`
       );
       const ndGui = Number(khu?.MaND || admins[0]?.MaND || 1);
+      const dsNguoiNhan = [
+        ...new Set(
+          [khu?.MaND, ...admins.map((a) => a.MaND)]
+            .map(Number)
+            .filter((id) => id > 0)
+        ),
+      ];
+
       const [loaiRows] = await db.query(
-        `SELECT MaLTB FROM LoaiThongBao ORDER BY MaLTB ASC LIMIT 1`
+        `SELECT MaLTB, TenLTB FROM LoaiThongBao
+         ORDER BY
+           CASE
+             WHEN TenLTB LIKE '%an ninh%' OR TenLTB LIKE '%cảnh báo%' OR TenLTB LIKE '%sự cố%' THEN 0
+             ELSE 1
+           END ASC,
+           MaLTB ASC
+         LIMIT 1`
       );
       const maLTB = Number(loaiRows[0]?.MaLTB || 1);
+      const tenLTB = loaiRows[0]?.TenLTB || "Cảnh báo an ninh";
 
-      await db.query(
-        `INSERT INTO ThongBao (MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui, TrangThai)
-         VALUES (NULL, ?, ?, ?, ?, NOW(), 'ChuaDoc')`,
+      const [resTB] = await db.query(
+        `INSERT INTO ThongBao (MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui)
+         VALUES (NULL, ?, ?, ?, ?, NOW())`,
         [ndGui, maLTB, tieuDe, noiDung]
       );
+      const maTB = resTB.insertId;
+
+      for (const ndNhan of dsNguoiNhan) {
+        await db.query(
+          `INSERT INTO NhanThongBao (MaTB, NDNhan, TrangThai)
+           VALUES (?, ?, 'ChuaDoc')`,
+          [maTB, ndNhan]
+        );
+      }
+
+      if (dsNguoiNhan.length > 0 && typeof emitThongBaoMoi === "function") {
+        emitThongBaoMoi(dsNguoiNhan, {
+          MaTB: maTB,
+          NDGui: ndGui,
+          MaLTB: maLTB,
+          TenLTB: tenLTB,
+          TieuDe: tieuDe,
+          NoiDung: noiDung,
+          NgayGui: new Date(nowMs).toISOString(),
+          TrangThai: "ChuaDoc",
+        });
+      }
     } catch (notifyErr) {
       console.warn("[CanhBaoAnNinh] Ghi bang ThongBao bo qua:", notifyErr.message);
     }
@@ -858,6 +963,20 @@ const TheRaVaoService = {
         err.statusCode = 400;
         throw err;
       }
+    }
+
+    const targetRole = ref.roleMap.get(targetMaND);
+    const hasActiveRental = ref.activeRentalByMaND.has(targetMaND);
+    const isManagerOfAnyKhu = ref.khuTros.some(
+      (k) => Number(k.MaND) === targetMaND
+    );
+
+    if (targetRole !== "ChuTro" && !isManagerOfAnyKhu && !hasActiveRental) {
+      const err = new Error(
+        "Người dùng này hiện không có hợp đồng thuê còn hiệu lực để cấp/cấp lại thẻ."
+      );
+      err.statusCode = 400;
+      throw err;
     }
 
     const ctx = resolveUserContext(targetMaND, ref);

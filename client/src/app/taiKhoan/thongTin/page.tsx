@@ -3,7 +3,6 @@
 
 import { useEffect, useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
@@ -71,9 +70,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
           setGioiTinh(u.GioiTinh || 'Nam');
           setNamSinh(u.NamSinh ? String(u.NamSinh) : '');
           setCccd(u.CCCD || '');
-          if (u.NgayCap) {
-            setNgayCap(String(u.NgayCap).slice(0, 10));
-          }
+          setNgayCap(u.NgayCap ? String(u.NgayCap).slice(0, 10) : '');
           setNoiCap(u.NoiCap || '');
           setSdt(u.SDT || '');
           setEmail(u.Email || '');
@@ -104,6 +101,10 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
     }
     if (!sdt.trim()) {
       showError('Vui lòng nhập số điện thoại liên hệ!');
+      return;
+    }
+    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+      showError('Địa chỉ Email cá nhân không đúng định dạng!');
       return;
     }
 
@@ -145,14 +146,14 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
 
   return (
     <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      {/* Header trang */}
-        <button
-          type="button"
-          onClick={() => router.back()}
-          className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
-        >
-          ← Quay lại trang trước
-        </button>
+      <button
+        type="button"
+        onClick={() => router.back()}
+        className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+      >
+        ← Quay lại trang trước
+      </button>
+
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
@@ -164,7 +165,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
         </div>
       </div>
 
-      {/* Khung biểu mẫu */}
       <form
         onSubmit={handleSubmit}
         className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 sm:p-8 space-y-6"
@@ -173,7 +173,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
         <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
             <label className="block text-xs font-bold text-slate-600 mb-1.5">
-              Tên tài khoản đăng nhập
+              Tên tài khoản đăng nhập (Cố định)
             </label>
             <input
               type="text"
@@ -182,6 +182,9 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
               readOnly
               className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold text-sm cursor-not-allowed"
             />
+            <p className="text-[11px] text-slate-500 mt-1">
+              Mã đăng nhập hệ thống được cấp tự động và không thể chỉnh sửa.
+            </p>
           </div>
 
           <div>
@@ -208,7 +211,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {/* Họ và tên */}
               <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Họ và tên đầy đủ <span className="text-red-500">*</span>
@@ -222,7 +224,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Giới tính */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Giới tính
@@ -238,7 +239,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </select>
               </div>
 
-              {/* Năm sinh */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Năm sinh
@@ -252,7 +252,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Số điện thoại */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Số điện thoại <span className="text-red-500">*</span>
@@ -266,7 +265,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Số CCCD */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Số CCCD / Định danh
@@ -280,7 +278,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Ngày cấp CCCD */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Ngày cấp CCCD
@@ -293,7 +290,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Nơi cấp CCCD */}
               <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Nơi cấp CCCD
@@ -307,10 +303,9 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Địa chỉ Email */}
               <div className="sm:col-span-2 lg:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Địa chỉ Email
+                  Địa chỉ Email cá nhân (Nhận OTP & thông báo)
                 </label>
                 <input
                   type="email"
@@ -321,7 +316,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Nghề nghiệp hiện tại */}
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Nghề nghiệp hiện tại
@@ -335,7 +329,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 />
               </div>
 
-              {/* Địa chỉ thường trú / Quê quán */}
               <div className="sm:col-span-2 lg:col-span-3">
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   Địa chỉ thường trú / Quê quán
@@ -352,7 +345,6 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
           )}
         </div>
 
-        {/* Nút lưu */}
         <div className="pt-4 border-t border-slate-100 flex justify-end">
           <button
             type="submit"

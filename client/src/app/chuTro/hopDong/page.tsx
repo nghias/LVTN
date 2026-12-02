@@ -1,34 +1,25 @@
 // client/src/app/chuTro/hopDong/page.tsx
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState, useCallback } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
-import { AuthService } from "@/services/auth.service";
-import { UserProfile } from "@/types/auth.type";
 import { hopDongService } from "@/services/hopDong.service";
-import { HopDongItem, PhiDichVuItem } from "@/types/hopDong.type";
+import { HopDongItem } from "@/types/hopDong.type";
 import { dinhDangNgayVN, dinhDangTienVN } from "@/utils/soThanhChu.util";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
+import { useAlertModal } from "@/components/common/AlertModalProvider";
 
 import XoaHopDongModal from "@/components/features/hopDong/XoaHopDong";
-import XemPdfHopDongModal from "@/components/features/hopDong/XemPdfHopDong";
 import XuatBanCungModal from "@/components/features/hopDong/XuatBanCung";
-
-const DEFAULT_USER: UserProfile = {
-  MaND: 0,
-  HoTen: "Quản lý cơ sở",
-  TenTK: "quanly",
-  Quyen: "QuanLy",
-} as UserProfile;
 
 export default function QuanLyHopDongPage() {
   const router = useRouter();
   const pathname = usePathname();
+  const { showError } = useAlertModal();
 
-  const [user, setUser] = useState<UserProfile>(DEFAULT_USER);
-  const [danhSachHopDongGoc, setDanhSachHopDongGoc] = useState<HopDongItem[]>([]);
-  const [danhSachHopDong, setDanhSachHopDong] = useState<HopDongItem[]>([]);
+  // Danh sách sau khi lọc khu/phòng/từ khóa (chưa lọc trạng thái) -> giúp số đếm các tab luôn chính xác
+  const [danhSachTheoPhamVi, setDanhSachTheoPhamVi] = useState<HopDongItem[]>([]);
   const [dangTai, setDangTai] = useState<boolean>(true);
 
   // Bộ lọc Tìm kiếm
@@ -40,121 +31,112 @@ export default function QuanLyHopDongPage() {
   // Dữ liệu danh mục dùng cho Bộ lọc
   const [danhSachPhong, setDanhSachPhong] = useState<any[]>([]);
 
-  // State điều khiển các Modal
+  // State điều khiển Modal
   const [hopDongCanXoa, setHopDongCanXoa] = useState<HopDongItem | null>(null);
-  const [maHDTXemPdf, setMaHDTXemPdf] = useState<number | null>(null);
   const [maHDTXuatBanCung, setMaHDTXuatBanCung] = useState<number | null>(null);
 
-  const taiThongTinUser = async () => {
-    try {
-      const authAny = AuthService as any;
-      if (typeof authAny.getCurrentUser === "function") {
-        const u = await authAny.getCurrentUser();
-        if (u) return setUser(u);
-      }
-      if (typeof authAny.getProfile === "function") {
-        const u = await authAny.getProfile();
-        if (u) return setUser(u);
-      }
-      if (typeof authAny.me === "function") {
-        const u = await authAny.me();
-        if (u) return setUser(u);
-      }
-      const storedUser =
-        localStorage.getItem("user") || localStorage.getItem("userProfile");
-      if (storedUser) {
-        setUser(JSON.parse(storedUser));
-      }
-    } catch (error) {
-      console.error("Không thể tải thông tin người dùng:", error);
-    }
-  };
-
-  // Gọi API lấy danh sách hợp đồng theo bộ lọc
-  const taiDanhSachHopDong = async (customFilter?: {
-    tuKhoa?: string;
-    trangThai?: string;
-    maKhu?: string;
-    maPhong?: string;
-  }) => {
-    setDangTai(true);
-    try {
-      const filterParams = {
-        tuKhoa:
-          customFilter?.tuKhoa !== undefined ? customFilter.tuKhoa : tuKhoa,
-        trangThai:
-          customFilter?.trangThai !== undefined
-            ? customFilter.trangThai
-            : trangThaiLoc,
-        maKhu:
-          customFilter?.maKhu !== undefined ? customFilter.maKhu : maKhuLoc,
-        maPhong:
+  const taiDanhSachHopDong = useCallback(
+    async (customFilter?: {
+      tuKhoa?: string;
+      maKhu?: string;
+      maPhong?: string;
+    }) => {
+      setDangTai(true);
+      try {
+        const kw =
+          customFilter?.tuKhoa !== undefined ? customFilter.tuKhoa : tuKhoa;
+        const khu =
+          customFilter?.maKhu !== undefined ? customFilter.maKhu : maKhuLoc;
+        const phong =
           customFilter?.maPhong !== undefined
             ? customFilter.maPhong
-            : maPhongLoc,
-      };
+            : maPhongLoc;
 
-      const ds = await hopDongService.layDanhSach({
-        tuKhoa: filterParams.tuKhoa.trim(),
-        trangThai: filterParams.trangThai,
-        maKhu: filterParams.maKhu,
-        maPhong: filterParams.maPhong,
-      });
+        const ds = await hopDongService.layDanhSach({
+          tuKhoa: kw.trim(),
+          maKhu: khu,
+          maPhong: phong,
+        });
 
-      setDanhSachHopDong(ds);
-
-      if (
-        !filterParams.tuKhoa.trim() &&
-        !filterParams.trangThai &&
-        !filterParams.maKhu &&
-        !filterParams.maPhong
-      ) {
-        setDanhSachHopDongGoc(ds);
+        setDanhSachTheoPhamVi(ds || []);
+      } catch (error: any) {
+        showError(error?.message || "Lỗi khi tải danh sách hợp đồng");
+      } finally {
+        setDangTai(false);
       }
-    } catch (error: any) {
-      alert(error.message || "Lỗi khi tải danh sách hợp đồng");
-    } finally {
-      setDangTai(false);
-    }
-  };
+    },
+    [tuKhoa, maKhuLoc, maPhongLoc, showError]
+  );
 
-  const taiDuLieuDanhMuc = async () => {
+  const taiDuLieuDanhMuc = useCallback(async () => {
     try {
       const data = await hopDongService.layDuLieuTaoMoi();
       setDanhSachPhong(data.danhSachPhong || []);
     } catch (error) {
       console.error("Lỗi tải dữ liệu danh mục:", error);
     }
-  };
+  }, []);
 
   useEffect(() => {
-    taiThongTinUser();
     taiDanhSachHopDong();
     taiDuLieuDanhMuc();
   }, []);
+
+  // Danh sách khu trọ rút ra từ danh mục phòng theo quyền user
+  const danhSachKhu = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const p of danhSachPhong) {
+      if (p.MaKhu && !map.has(Number(p.MaKhu))) {
+        map.set(Number(p.MaKhu), p.TenKhu || `Cơ sở #${p.MaKhu}`);
+      }
+    }
+    return Array.from(map.entries()).map(([MaKhu, TenKhu]) => ({
+      MaKhu,
+      TenKhu,
+    }));
+  }, [danhSachPhong]);
 
   const danhSachPhongTheoKhu = useMemo(() => {
     if (!maKhuLoc) return danhSachPhong;
     return danhSachPhong.filter((p) => String(p.MaKhu) === String(maKhuLoc));
   }, [danhSachPhong, maKhuLoc]);
 
+  // Lọc theo trạng thái ở client để các pill thống kê luôn giữ số đếm đúng
+  const danhSachHopDong = useMemo(() => {
+    if (!trangThaiLoc) return danhSachTheoPhamVi;
+    return danhSachTheoPhamVi.filter((hd) => hd.TrangThai === trangThaiLoc);
+  }, [danhSachTheoPhamVi, trangThaiLoc]);
+
+  const soConHieuLuc = useMemo(
+    () =>
+      danhSachTheoPhamVi.filter((h) => h.TrangThai === "ConHieuLuc").length,
+    [danhSachTheoPhamVi]
+  );
+  const soHetHan = useMemo(
+    () => danhSachTheoPhamVi.filter((h) => h.TrangThai === "HetHan").length,
+    [danhSachTheoPhamVi]
+  );
+  const soDaHuy = useMemo(
+    () => danhSachTheoPhamVi.filter((h) => h.TrangThai === "DaHuy").length,
+    [danhSachTheoPhamVi]
+  );
+
+  const xuLyChonKhu = (maKhuMoi: string) => {
+    setMaKhuLoc(maKhuMoi);
+    setMaPhongLoc("");
+    taiDanhSachHopDong({
+      tuKhoa,
+      maKhu: maKhuMoi,
+      maPhong: "",
+    });
+  };
+
   const xuLyChonPhong = (maPhongMoi: string) => {
     setMaPhongLoc(maPhongMoi);
     taiDanhSachHopDong({
       tuKhoa,
-      trangThai: trangThaiLoc,
       maKhu: maKhuLoc,
       maPhong: maPhongMoi,
-    });
-  };
-
-  const xuLyChonTrangThai = (trangThaiMoi: string) => {
-    setTrangThaiLoc(trangThaiMoi);
-    taiDanhSachHopDong({
-      tuKhoa,
-      trangThai: trangThaiMoi,
-      maKhu: maKhuLoc,
-      maPhong: maPhongLoc,
     });
   };
 
@@ -165,7 +147,6 @@ export default function QuanLyHopDongPage() {
     setMaPhongLoc("");
     taiDanhSachHopDong({
       tuKhoa: "",
-      trangThai: "",
       maKhu: "",
       maPhong: "",
     });
@@ -175,29 +156,16 @@ export default function QuanLyHopDongPage() {
     tuKhoa.trim() || trangThaiLoc || maKhuLoc || maPhongLoc
   );
 
-  // Chuyển hướng sang trang Thêm Hợp Đồng mới
-  const moFormTaoMoi = () => {
-    router.push(`${pathname}/them`);
-  };
-
-  const chuyenTrangSua = (maHDT: number) => {
+  const moFormTaoMoi = () => router.push(`${pathname}/them`);
+  const chuyenTrangSua = (maHDT: number) =>
     router.push(`${pathname}/sua?id=${maHDT}`);
-  };
-  const chuyenTrangChiTiet = (maHDT: number) => {
+  const chuyenTrangChiTiet = (maHDT: number) =>
     router.push(`${pathname}/chiTiet?id=${maHDT}`);
-  };
+
   const lamMoiDuLieu = () => {
     taiDanhSachHopDong();
     taiDuLieuDanhMuc();
   };
-
-  const soConHieuLuc = danhSachHopDong.filter(
-    (h) => h.TrangThai === "ConHieuLuc"
-  ).length;
-  const soHetHan = danhSachHopDong.filter(
-    (h) => h.TrangThai === "HetHan"
-  ).length;
-  const soDaHuy = danhSachHopDong.filter((h) => h.TrangThai === "DaHuy").length;
 
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
@@ -219,14 +187,18 @@ export default function QuanLyHopDongPage() {
                 onClick={moFormTaoMoi}
                 className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
               >
-                Thêm Hợp Đồng
+                + Thêm Hợp Đồng
               </button>
             </div>
 
             {/* Khung Tìm kiếm & Bộ lọc */}
             <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
               <div className="grid grid-cols-1 gap-2.5 md:grid-cols-12 md:items-center">
-                <div className="relative md:col-span-7">
+                <div
+                  className={`relative ${
+                    danhSachKhu.length > 1 ? "md:col-span-5" : "md:col-span-7"
+                  }`}
+                >
                   <input
                     type="text"
                     placeholder="Tìm mã HĐ, tên phòng, khu trọ, họ tên / CCCD / SĐT..."
@@ -251,6 +223,23 @@ export default function QuanLyHopDongPage() {
                   )}
                 </div>
 
+                {danhSachKhu.length > 1 && (
+                  <div className="md:col-span-2">
+                    <select
+                      value={maKhuLoc}
+                      onChange={(e) => xuLyChonKhu(e.target.value)}
+                      className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
+                    >
+                      <option value="">-- Tất cả cơ sở --</option>
+                      {danhSachKhu.map((khu) => (
+                        <option key={khu.MaKhu} value={String(khu.MaKhu)}>
+                          {khu.TenKhu}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="md:col-span-2">
                   <select
                     value={maPhongLoc}
@@ -270,7 +259,7 @@ export default function QuanLyHopDongPage() {
                 <div className="md:col-span-2">
                   <select
                     value={trangThaiLoc}
-                    onChange={(e) => xuLyChonTrangThai(e.target.value)}
+                    onChange={(e) => setTrangThaiLoc(e.target.value)}
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-xs font-medium text-slate-700 focus:border-[#00FFCC] focus:bg-white focus:outline-none"
                   >
                     <option value="">-- Trạng thái --</option>
@@ -286,7 +275,7 @@ export default function QuanLyHopDongPage() {
                     onClick={() => taiDanhSachHopDong()}
                     className="w-full cursor-pointer whitespace-nowrap rounded-xl border border-teal-300 bg-[#00FFCC] px-3 py-2.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
                   >
-                    Tìm kiếm
+                    Tìm
                   </button>
 
                   {coBoLocDangBat && (
@@ -294,9 +283,9 @@ export default function QuanLyHopDongPage() {
                       type="button"
                       onClick={datLaiBoLoc}
                       title="Đặt lại bộ lọc"
-                      className="cursor-pointer whitespace-nowrap rounded-xl border border-slate-200 bg-slate-100 px-3 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-200"
+                      className="cursor-pointer whitespace-nowrap rounded-xl border border-slate-200 bg-slate-100 px-2.5 py-2.5 text-xs font-bold text-slate-600 transition hover:bg-slate-200"
                     >
-                      Đặt lại
+                      ✕
                     </button>
                   )}
                 </div>
@@ -308,7 +297,7 @@ export default function QuanLyHopDongPage() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => xuLyChonTrangThai("")}
+                  onClick={() => setTrangThaiLoc("")}
                   className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-medium transition ${
                     trangThaiLoc === ""
                       ? "border-teal-400 bg-[#00FFCC] text-slate-900 shadow-2xs"
@@ -317,14 +306,14 @@ export default function QuanLyHopDongPage() {
                 >
                   Tổng cộng:{" "}
                   <strong className="font-bold">
-                    {danhSachHopDong.length} hợp đồng
+                    {danhSachTheoPhamVi.length} hợp đồng
                   </strong>
                 </button>
 
                 <button
                   type="button"
                   onClick={() =>
-                    xuLyChonTrangThai(
+                    setTrangThaiLoc(
                       trangThaiLoc === "ConHieuLuc" ? "" : "ConHieuLuc"
                     )
                   }
@@ -340,14 +329,14 @@ export default function QuanLyHopDongPage() {
                         ? "bg-white"
                         : "bg-emerald-500"
                     }`}
-                  ></span>
+                  />
                   Còn hiệu lực: {soConHieuLuc}
                 </button>
 
                 <button
                   type="button"
                   onClick={() =>
-                    xuLyChonTrangThai(trangThaiLoc === "HetHan" ? "" : "HetHan")
+                    setTrangThaiLoc(trangThaiLoc === "HetHan" ? "" : "HetHan")
                   }
                   className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
                     trangThaiLoc === "HetHan"
@@ -359,30 +348,28 @@ export default function QuanLyHopDongPage() {
                     className={`h-2 w-2 rounded-full ${
                       trangThaiLoc === "HetHan" ? "bg-white" : "bg-amber-500"
                     }`}
-                  ></span>
+                  />
                   Hết hạn: {soHetHan}
                 </button>
 
-                {soDaHuy > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      xuLyChonTrangThai(trangThaiLoc === "DaHuy" ? "" : "DaHuy")
-                    }
-                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
-                      trangThaiLoc === "DaHuy"
-                        ? "bg-rose-600 text-white ring-2 ring-rose-300"
-                        : "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                <button
+                  type="button"
+                  onClick={() =>
+                    setTrangThaiLoc(trangThaiLoc === "DaHuy" ? "" : "DaHuy")
+                  }
+                  className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-semibold transition ${
+                    trangThaiLoc === "DaHuy"
+                      ? "bg-rose-600 text-white ring-2 ring-rose-300"
+                      : "bg-rose-50 text-rose-700 hover:bg-rose-100"
+                  }`}
+                >
+                  <span
+                    className={`h-2 w-2 rounded-full ${
+                      trangThaiLoc === "DaHuy" ? "bg-white" : "bg-rose-500"
                     }`}
-                  >
-                    <span
-                      className={`h-2 w-2 rounded-full ${
-                        trangThaiLoc === "DaHuy" ? "bg-white" : "bg-rose-500"
-                      }`}
-                    ></span>
-                    Đã hủy: {soDaHuy}
-                  </button>
-                )}
+                  />
+                  Đã hủy: {soDaHuy}
+                </button>
               </div>
             </div>
 
@@ -392,7 +379,9 @@ export default function QuanLyHopDongPage() {
                 <table className="w-full border-collapse text-left text-xs sm:text-[13px]">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50/80 text-[10px] font-bold uppercase tracking-wider text-slate-500 sm:text-[11px]">
-                      
+                      <th className="whitespace-nowrap px-2.5 py-3 pl-3.5">
+                        Mã HĐ
+                      </th>
                       <th className="whitespace-nowrap px-2.5 py-3">
                         Phòng / Khu trọ
                       </th>
@@ -441,7 +430,16 @@ export default function QuanLyHopDongPage() {
                           key={hd.MaHDT}
                           className="transition hover:bg-[#00FFCC]/5"
                         >
-                          
+                          <td className="whitespace-nowrap px-2.5 py-3 pl-3.5 align-middle">
+                            <div className="font-bold text-slate-900">
+                              #{String(hd.MaHDT).padStart(3, "0")}
+                            </div>
+                            {hd.MaHDTCu && (
+                              <span className="mt-0.5 inline-block rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 border border-teal-200">
+                                Nối #{String(hd.MaHDTCu).padStart(3, "0")}
+                              </span>
+                            )}
+                          </td>
 
                           <td className="px-2.5 py-3 align-middle">
                             <div className="font-bold text-slate-900">
@@ -472,7 +470,7 @@ export default function QuanLyHopDongPage() {
 
                           <td className="whitespace-nowrap px-2 py-3 text-center align-middle">
                             <span className="inline-flex items-center justify-center whitespace-nowrap rounded-full bg-[#00FFCC]/25 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
-                              {hd.SoThanhVien || 1} thành viên
+                              {hd.SoThanhVien ?? 0} thành viên
                             </span>
                           </td>
 
@@ -516,15 +514,15 @@ export default function QuanLyHopDongPage() {
                                 hd.TrangThai === "ConHieuLuc"
                                   ? "bg-[#00FFCC]/30 text-slate-900"
                                   : hd.TrangThai === "HetHan"
-                                  ? "bg-amber-100 text-amber-800"
-                                  : "bg-rose-100 text-rose-700"
+                                    ? "bg-amber-100 text-amber-800"
+                                    : "bg-rose-100 text-rose-700"
                               }`}
                             >
                               {hd.TrangThai === "ConHieuLuc"
                                 ? "Còn hiệu lực"
                                 : hd.TrangThai === "HetHan"
-                                ? "Hết hạn"
-                                : "Đã hủy"}
+                                  ? "Hết hạn"
+                                  : "Đã hủy"}
                             </span>
                           </td>
 
@@ -570,12 +568,6 @@ export default function QuanLyHopDongPage() {
             hopDongCanXoa={hopDongCanXoa}
             onClose={() => setHopDongCanXoa(null)}
             onSuccess={lamMoiDuLieu}
-          />
-
-          {/* Modal Xem PDF */}
-          <XemPdfHopDongModal
-            maHDT={maHDTXemPdf}
-            onClose={() => setMaHDTXemPdf(null)}
           />
 
           {/* Modal Xuất bản cứng */}

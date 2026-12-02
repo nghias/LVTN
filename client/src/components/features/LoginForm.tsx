@@ -90,7 +90,6 @@ export default function LoginForm() {
   const [infoPanel, setInfoPanel] = useState<'support' | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // State lưu thông tin liên hệ lấy từ Database
   const [supportData, setSupportData] = useState<SupportContactData>({
     chuTro: null,
     danhSachCoSo: [],
@@ -117,7 +116,6 @@ export default function LoginForm() {
       const baseUrl = getApiBaseUrl();
 
       try {
-        // Thử gọi endpoint /auth/support-contacts trước, nếu chưa có thì lấy từ /phong-tro/public/home-data
         let res = await fetch(`${baseUrl}/auth/support-contacts`, {
           cache: 'no-store',
         });
@@ -149,7 +147,6 @@ export default function LoginForm() {
           ? payload.tinDangList
           : [];
 
-        // Trích xuất thông tin Chủ trọ từ Database
         const rawChuTro =
           (payload.chuTro as Record<string, unknown>) ||
           (payload.chuTroInfo as Record<string, unknown>) ||
@@ -174,7 +171,6 @@ export default function LoginForm() {
             }
           : null;
 
-        // Trích xuất danh sách Quản lý theo từng Cơ sở (KhuTro) từ Database
         const danhSachCoSo = rawKhuList.map((khu, idx) => {
           const maKhu = (khu.MaKhu ?? khu.maKhu ?? idx + 1) as number | string;
           const matchingTin = rawTinList.find(
@@ -234,9 +230,9 @@ export default function LoginForm() {
     e.preventDefault();
     setInfoPanel(null);
 
-    const cleanTenTK = tenTK.trim();
+    const cleanTenTK = tenTK.trim().toLowerCase();
     if (!cleanTenTK || !matKhau) {
-      showError('Vui lòng nhập đầy đủ tài khoản và mật khẩu!');
+      showError('Vui lòng nhập đầy đủ tên tài khoản và mật khẩu!');
       return;
     }
 
@@ -253,9 +249,8 @@ export default function LoginForm() {
         return;
       }
 
-      // Xử lý lưu hoặc xóa ghi nhớ mật khẩu 30 ngày (Mã hóa AES-GCM)
       if (rememberMe) {
-        await saveRememberedCredentials(cleanTenTK, matKhau);
+        await saveRememberedCredentials(user.TenTK || cleanTenTK, matKhau);
       } else {
         clearRememberedCredentials();
       }
@@ -287,7 +282,7 @@ export default function LoginForm() {
   return (
     <div className="w-full max-w-[960px]">
       <div className="w-full bg-white text-slate-900 rounded-[28px] p-6 sm:p-10 md:p-12 shadow-[0_8px_30px_rgb(0,0,0,0.08)] border border-slate-200 grid grid-cols-1 md:grid-cols-12 gap-8 md:gap-12">
-        {/* CỘT TRÁI: Logo từ /img/logo.png + Tiêu đề lớn */}
+        {/* CỘT TRÁI: Logo + Tiêu đề lớn */}
         <div className="md:col-span-6 flex flex-col justify-between">
           <div>
             <div className="w-16 h-16 rounded-2xl bg-[#00FFCC]/20 border border-[#00FFCC] p-1.5 flex items-center justify-center mb-6 shadow-xs overflow-hidden">
@@ -310,10 +305,10 @@ export default function LoginForm() {
             </p>
           </div>
 
-          {/* Hộp thông tin Liên hệ hỗ trợ (Lấy trực tiếp từ Database) */}
+          {/* Hộp thông tin Liên hệ hỗ trợ */}
           <div className="mt-6">
             {infoPanel === 'support' && (
-              <div className="p-4 rounded-2xl bg-[#00FFCC]/15 border border-[#00FFCC] text-xs text-slate-700 leading-relaxed space-y-1.5">
+              <div className="p-4 rounded-2xl bg-[#00FFCC]/15 border border-[#00FFCC] text-xs text-slate-700 leading-relaxed space-y-2">
                 <div className="flex items-center justify-between font-bold text-slate-900 text-sm mb-1">
                   <span>Hỗ trợ trực tuyến</span>
                   <button
@@ -341,13 +336,14 @@ export default function LoginForm() {
                     )}
 
                     {supportData.danhSachCoSo.map((cs) => (
-                      <p key={cs.maKhu}>
+                      <div key={cs.maKhu}>
                         <strong className="text-slate-900">
-                          - {`Quản lý ${cs.tenKhu}`}{' '}
-                        </strong>{' '}
-                        <p>({cs.tenQuanLy}): {cs.sdtQuanLy}</p>
-                      </p>
-                      
+                          - {`Quản lý ${cs.tenKhu}`}
+                        </strong>
+                        <p className="pl-2.5 text-slate-700">
+                          ({cs.tenQuanLy}): {cs.sdtQuanLy}
+                        </p>
+                      </div>
                     ))}
                   </>
                 ) : (
@@ -368,17 +364,20 @@ export default function LoginForm() {
                 htmlFor="tenTK"
                 className="block text-xs font-bold text-slate-700 mb-1.5 ml-1"
               >
-                Email, số điện thoại hoặc tên tài khoản
+                Tên tài khoản đăng nhập
               </label>
               <input
                 id="tenTK"
                 type="text"
                 value={tenTK}
                 onChange={(e) => setTenTK(e.target.value)}
-                placeholder="Nhập tài khoản của bạn"
+                placeholder="VD: xt260000 hoặc xt260000@thexomtro.com.vn"
                 disabled={isSubmitting}
                 className="w-full px-4 py-3.5 bg-white border border-slate-300 rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC] transition"
               />
+              <p className="mt-1.5 ml-1 text-[11px] text-slate-500">
+                Có thể nhập ngắn gọn phần mã (VD: <span className="font-semibold text-slate-700">xt264829</span>), hệ thống tự động nối đuôi <span className="font-semibold text-slate-700">@thexomtro.com.vn</span>.
+              </p>
             </div>
 
             <div>
@@ -389,7 +388,6 @@ export default function LoginForm() {
                 Nhập mật khẩu của bạn
               </label>
 
-              {/* Ô nhập mật khẩu kèm nút Icon Con Mắt bên trong */}
               <div className="relative">
                 <input
                   id="matKhau"
@@ -411,7 +409,6 @@ export default function LoginForm() {
                 </button>
               </div>
 
-              {/* Hàng tùy chọn: Ghi nhớ mật khẩu + Quên mật khẩu */}
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
                 <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer select-none">
                   <input
@@ -433,7 +430,6 @@ export default function LoginForm() {
               </div>
             </div>
 
-            {/* Cụm nút dưới đáy */}
             <div className="pt-4 flex items-center justify-between gap-4">
               <button
                 type="button"

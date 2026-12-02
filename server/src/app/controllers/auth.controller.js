@@ -1,6 +1,5 @@
 // server/src/app/controllers/auth.controller.js
 const crypto = require('crypto');
-const bcrypt = require('bcryptjs');
 const AuthService = require('../../services/auth.service');
 const NguoiDungModel = require('../models/nguoiDung.model');
 const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
@@ -11,21 +10,37 @@ const {
   generateAccessToken,
 } = require('../../utils/jwt.util');
 const { successResponse, errorResponse } = require('../../utils/response.util');
-const { encryptAES, decryptAES } = require('../../utils/crypto.util');
+const {
+  decryptAES,
+  hashPassword,
+  comparePassword,
+  normalizePiiValue,
+} = require('../../utils/crypto.util');
 
 const otpStore = new Map();
+const otpCooldownStore = new Map();
+
+const OTP_TTL_MS = 5 * 60 * 1000;
+const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
+const MAX_OTP_ATTEMPTS = 5;
+
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
 
-// Giải mã an toàn (nếu dữ liệu trong bảng ThongTinCaNhan đang là chữ thường thì giữ nguyên)
-const safeDecrypt = (val) => {
-  if (!val) return '';
-  try {
-    const decrypted = typeof decryptAES === 'function' ? decryptAES(val) : val;
-    return decrypted || val;
-  } catch {
-    return val;
-  }
+const GENERIC_OTP_SENT_MESSAGE =
+  'Nếu địa chỉ Email này có trong hệ thống, mã xác thực gồm 6 chữ số đã được gửi đến hộp thư của bạn. Vui lòng kiểm tra!';
+
+const escapeHtml = (str = '') =>
+  String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const isHashEqual = (hashA, hashB) => {
+  if (!hashA || !hashB || hashA.length !== hashB.length) return false;
+  return crypto.timingSafeEqual(Buffer.from(hashA, 'hex'), Buffer.from(hashB, 'hex'));
 };
 
 // Hàm gửi email OTP qua Brevo Transactional Email API
@@ -38,6 +53,8 @@ async function sendResetOtpEmail(toEmail, hoTen, otpCode) {
   if (!apiKey) {
     throw new Error('Thiếu cấu hình BREVO_API_KEY trong file .env');
   }
+
+  const safeName = escapeHtml(hoTen || 'bạn');
 
   const response = await fetch('https://api.brevo.com/v3/smtp/email', {
     method: 'POST',
@@ -61,7 +78,7 @@ async function sendResetOtpEmail(toEmail, hoTen, otpCode) {
       htmlContent: `
         <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 12px;">
           <h2 style="color: #0d9488; margin-top: 0;">Khôi phục mật khẩu</h2>
-          <p>Xin chào <strong>${hoTen || 'bạn'}</strong>,</p>
+          <p>Xin chào <strong>${safeName}</strong>,</p>
           <p>Bạn vừa yêu cầu đặt lại mật khẩu cho tài khoản trên Hệ thống Quản lý Nhà trọ. Mã xác thực OTP của bạn là:</p>
           <div style="background: #f0fdfa; border: 1px dashed #0d9488; padding: 16px; text-align: center; font-size: 28px; font-weight: bold; letter-spacing: 6px; color: #0f766e; border-radius: 8px; margin: 20px 0;">
             ${otpCode}
@@ -142,12 +159,12 @@ const AuthController = {
     }
   },
 
-  // 3. [POST] /api/auth/refresh-token (hoặc refresh)
+  // 3. [POST] /api/auth/refresh-token
   refreshToken: async (req, res, next) => {
     try {
       const token = req.cookies?.refreshToken || req.body?.refreshToken;
       if (!token) {
-        return errorResponse(res, 'Không tìm thấy Refresh Token!', 401);
+        return errorResponse(res, 'Phiên đăng nhập đã hết hạn!', 401);
       }
 
       const decoded =
@@ -180,6 +197,7 @@ const AuthController = {
     }
   },
 
+  // Thông tin liên hệ hỗ trợ (đã giải mã SĐT của Chủ trọ & Quản lý)
   getSupportContacts: async (req, res) => {
     try {
       const db = require('../../database/db');
@@ -206,23 +224,34 @@ const AuthController = {
         `),
       ]);
 
+      const chuTro = chuTroRows[0]
+        ? {
+            ...chuTroRows[0],
+            SDT: decryptAES(chuTroRows[0].SDT),
+          }
+        : null;
+
+      const khuTroList = (khuTroRows || []).map((row) => ({
+        ...row,
+        SDTQuanLy: decryptAES(row.SDTQuanLy),
+      }));
+
       return res.status(200).json({
         success: true,
         data: {
-          chuTro: chuTroRows[0] || null,
-          khuTroList: khuTroRows || [],
+          chuTro,
+          khuTroList,
         },
       });
     } catch (error) {
       console.error('Lỗi lấy thông tin liên hệ hỗ trợ:', error);
       return res.status(500).json({
         success: false,
-        message: 'Không thể lấy thông tin liên hệ hỗ trợ',
+        message: 'Không thể lấy thông tin liên hệ hỗ trợ lúc này.',
       });
     }
   },
 
-  // Bí danh nếu auth.router.js gọi AuthController.refresh
   refresh: async (req, res, next) => {
     return AuthController.refreshToken(req, res, next);
   },
@@ -253,7 +282,7 @@ const AuthController = {
     }
   },
 
-  // 6. [PUT] /api/auth/profile
+  // 6. [PUT] /api/auth/profile (Bỏ qua TenTK — không cho phép chỉnh sửa TenTK)
   updateProfile: async (req, res, next) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
@@ -280,33 +309,33 @@ const AuthController = {
 
       const currentProfile = await ThongTinCaNhanModel.getByMaND(maND);
 
-      // Kiểm tra trùng Email, SĐT, CCCD trên bảng ThongTinCaNhan
+      const cleanEmail = normalizePiiValue(Email, 'email');
+      const cleanSDT = normalizePiiValue(SDT, 'sdt');
+      const cleanCCCD = normalizePiiValue(CCCD, 'cccd');
+
+      // Kiểm tra trùng Email, SĐT, CCCD bằng Blind Index
       const duplicate = await ThongTinCaNhanModel.checkDuplicate(maND, {
-        Email,
-        SDT,
-        CCCD,
+        Email: cleanEmail,
+        SDT: cleanSDT,
+        CCCD: cleanCCCD,
       });
 
       if (duplicate) {
-        if (
-          Email &&
-          duplicate.Email &&
-          duplicate.Email.toLowerCase() === String(Email).trim().toLowerCase()
-        ) {
+        if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
           return errorResponse(
             res,
             'Địa chỉ Email này đã được sử dụng bởi tài khoản khác!',
             400
           );
         }
-        if (SDT && duplicate.SDT === String(SDT).trim()) {
+        if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
           return errorResponse(
             res,
             'Số điện thoại này đã được đăng ký cho tài khoản khác!',
             400
           );
         }
-        if (CCCD && duplicate.CCCD === String(CCCD).trim()) {
+        if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
           return errorResponse(
             res,
             'Số CCCD này đã tồn tại trên hệ thống!',
@@ -319,21 +348,14 @@ const AuthController = {
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || currentProfile?.GioiTinh || 'Nam',
         NamSinh: NamSinh ? Number(NamSinh) : currentProfile?.NamSinh || null,
-        CCCD:
-          CCCD !== undefined
-            ? String(CCCD).trim()
-            : currentProfile?.CCCD || null,
-        NgayCap:
-          NgayCap !== undefined ? NgayCap : currentProfile?.NgayCap || null,
+        CCCD: CCCD !== undefined ? cleanCCCD || null : currentProfile?.CCCD || null,
+        NgayCap: NgayCap !== undefined ? NgayCap || null : currentProfile?.NgayCap || null,
         NoiCap:
           NoiCap !== undefined
             ? String(NoiCap).trim()
             : currentProfile?.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
-        SDT: String(SDT).trim(),
-        Email:
-          Email !== undefined
-            ? String(Email).trim()
-            : currentProfile?.Email || null,
+        SDT: cleanSDT,
+        Email: Email !== undefined ? cleanEmail || null : currentProfile?.Email || null,
         DiaChi:
           DiaChi !== undefined
             ? String(DiaChi).trim()
@@ -349,6 +371,13 @@ const AuthController = {
         user: updatedUser,
       });
     } catch (error) {
+      if (error.code === 'ER_DUP_ENTRY') {
+        return errorResponse(
+          res,
+          'Thông tin Email, Số điện thoại hoặc CCCD đã được sử dụng bởi tài khoản khác!',
+          400
+        );
+      }
       next(error);
     }
   },
@@ -374,46 +403,47 @@ const AuthController = {
     }
   },
 
-  // 8. [POST] /api/auth/forgot-password/send-otp (Chỉ lấy theo trường Email trong ThongTinCaNhan)
+  // 8. [POST] /api/auth/forgot-password/send-otp
+  // Chỉ tra cứu thuộc tính Email qua EmailHash + Chống Account Enumeration + Cooldown 60s
   sendForgotPasswordOtp: async (req, res) => {
     try {
-      const email = String(req.body?.email || '')
-        .trim()
-        .toLowerCase();
+      const email = normalizePiiValue(req.body?.email, 'email');
       if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
         return errorResponse(res, 'Vui lòng nhập địa chỉ Email hợp lệ!', 400);
       }
 
-      // Chỉ kiểm tra trường Email trong bảng ThongTinCaNhan (không tìm theo TenTK)
-      const profile = await ThongTinCaNhanModel.findByEmailOrSDT(email);
-      if (
-        !profile ||
-        !profile.Email ||
-        String(profile.Email).trim().toLowerCase() !== email
-      ) {
+      // Chống spam yêu cầu gửi liên tục trên cùng 1 email
+      const lastSentAt = otpCooldownStore.get(email) || 0;
+      const now = Date.now();
+      if (now - lastSentAt < OTP_RESEND_COOLDOWN_MS) {
+        const waitSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastSentAt)) / 1000);
         return errorResponse(
           res,
-          'Email này chưa được đăng ký trong hệ thống!',
-          404
+          `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu gửi lại mã xác thực!`,
+          429
         );
+      }
+      otpCooldownStore.set(email, now);
+
+      // Tra cứu duy nhất trên trường Email (qua EmailHash) trong bảng ThongTinCaNhan
+      const profile = await ThongTinCaNhanModel.findByEmail(email);
+      if (!profile || !profile.Email) {
+        // Không trả 404 để chống dò quét danh sách Email
+        return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
       const account = await NguoiDungModel.findById(profile.MaND);
       if (!account) {
-        return errorResponse(
-          res,
-          'Không tìm thấy tài khoản người dùng liên kết với Email này!',
-          404
-        );
+        return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
-      const otpCode = String(crypto.randomInt(100000, 999999));
+      const otpCode = String(crypto.randomInt(100000, 1000000));
       const otpHash = crypto.createHash('sha256').update(otpCode).digest('hex');
 
       otpStore.set(email, {
         maND: account.MaND,
         otpHash,
-        expiresAt: Date.now() + 5 * 60 * 1000,
+        expiresAt: now + OTP_TTL_MS,
         attempts: 0,
         verified: false,
       });
@@ -423,15 +453,12 @@ const AuthController = {
 
       await sendResetOtpEmail(targetEmail, hoTen, otpCode);
 
-      return successResponse(
-        res,
-        'Mã xác thực gồm 6 chữ số đã được gửi đến Email của bạn!'
-      );
+      return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
     } catch (error) {
       console.error('[ForgotPassword Send OTP Error]:', error.message || error);
       return errorResponse(
         res,
-        'Không thể gửi email xác thực lúc này. Vui lòng kiểm tra lại cấu hình email!',
+        'Hệ thống tạm thời chưa thể xử lý yêu cầu. Vui lòng thử lại sau!',
         500
       );
     }
@@ -440,9 +467,7 @@ const AuthController = {
   // 9. [POST] /api/auth/forgot-password/verify-otp
   verifyForgotPasswordOtp: async (req, res) => {
     try {
-      const email = String(req.body?.email || '')
-        .trim()
-        .toLowerCase();
+      const email = normalizePiiValue(req.body?.email, 'email');
       const otp = String(req.body?.otp || '').trim();
 
       const record = otpStore.get(email);
@@ -450,24 +475,28 @@ const AuthController = {
         otpStore.delete(email);
         return errorResponse(
           res,
-          'Mã xác thực đã hết hạn hoặc không tồn tại. Vui lòng lấy mã mới!',
+          'Mã xác thực không chính xác hoặc đã hết hạn. Vui lòng kiểm tra lại!',
           400
         );
       }
 
-      if (record.attempts >= 5) {
+      if (record.attempts >= MAX_OTP_ATTEMPTS) {
         otpStore.delete(email);
         return errorResponse(
           res,
-          'Bạn đã nhập sai quá 5 lần. Vui lòng yêu cầu gửi lại mã mới!',
+          'Bạn đã nhập sai quá số lần quy định. Vui lòng yêu cầu gửi lại mã mới!',
           400
         );
       }
 
       const inputHash = crypto.createHash('sha256').update(otp).digest('hex');
-      if (inputHash !== record.otpHash) {
+      if (!isHashEqual(inputHash, record.otpHash)) {
         record.attempts += 1;
-        return errorResponse(res, 'Mã xác thực không chính xác!', 400);
+        return errorResponse(
+          res,
+          'Mã xác thực không chính xác hoặc đã hết hạn. Vui lòng kiểm tra lại!',
+          400
+        );
       }
 
       record.verified = true;
@@ -475,10 +504,7 @@ const AuthController = {
 
       return successResponse(res, 'Xác thực mã OTP thành công!');
     } catch (error) {
-      console.error(
-        '[ForgotPassword Verify OTP Error]:',
-        error.message || error
-      );
+      console.error('[ForgotPassword Verify OTP Error]:', error.message || error);
       return errorResponse(res, 'Không thể xác thực mã lúc này!', 400);
     }
   },
@@ -486,9 +512,7 @@ const AuthController = {
   // 10. [POST] /api/auth/forgot-password/reset
   resetPasswordWithOtp: async (req, res) => {
     try {
-      const email = String(req.body?.email || '')
-        .trim()
-        .toLowerCase();
+      const email = normalizePiiValue(req.body?.email, 'email');
       const otp = String(req.body?.otp || '').trim();
       const matKhauMoi = String(req.body?.matKhauMoi || '');
 
@@ -502,8 +526,18 @@ const AuthController = {
         );
       }
 
+      if (record.attempts >= MAX_OTP_ATTEMPTS) {
+        otpStore.delete(email);
+        return errorResponse(
+          res,
+          'Phiên khôi phục mật khẩu đã bị khóa do nhập sai quá nhiều lần. Vui lòng lấy mã mới!',
+          400
+        );
+      }
+
       const inputHash = crypto.createHash('sha256').update(otp).digest('hex');
-      if (inputHash !== record.otpHash) {
+      if (!isHashEqual(inputHash, record.otpHash)) {
+        record.attempts += 1;
         return errorResponse(res, 'Mã xác thực không hợp lệ!', 400);
       }
 
@@ -517,14 +551,16 @@ const AuthController = {
 
       const user = await NguoiDungModel.findById(record.maND);
       if (!user) {
-        return errorResponse(res, 'Không tìm thấy tài khoản người dùng!', 404);
+        otpStore.delete(email);
+        return errorResponse(
+          res,
+          'Phiên khôi phục mật khẩu không hợp lệ. Vui lòng thử lại!',
+          400
+        );
       }
 
       if (user.MatKhau) {
-        const isSameAsOld = user.MatKhau.startsWith('$2')
-          ? await bcrypt.compare(matKhauMoi, user.MatKhau)
-          : matKhauMoi === user.MatKhau;
-
+        const isSameAsOld = await comparePassword(matKhauMoi, user.MatKhau);
         if (isSameAsOld) {
           return errorResponse(
             res,
@@ -534,8 +570,7 @@ const AuthController = {
         }
       }
 
-      const salt = await bcrypt.genSalt(10);
-      const hashedNewPass = await bcrypt.hash(matKhauMoi, salt);
+      const hashedNewPass = await hashPassword(matKhauMoi);
       await NguoiDungModel.updatePassword(record.maND, hashedNewPass);
 
       otpStore.delete(email);

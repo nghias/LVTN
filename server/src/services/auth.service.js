@@ -1,21 +1,17 @@
 // server/src/services/auth.service.js
 const NguoiDungModel = require('../app/models/nguoiDung.model');
 const ThongTinCaNhanModel = require('../app/models/thongTinCaNhan.model');
-const { comparePassword, hashPassword, decryptAES, encryptAES } = require('../utils/crypto.util');
+const {
+  comparePassword,
+  hashPassword,
+  normalizeLoginTenTK,
+} = require('../utils/crypto.util');
 const { generateAccessToken, generateRefreshToken } = require('../utils/jwt.util');
 
-// Hàm giải mã an toàn (Nếu trong DB đang lưu dạng chữ thường như 0931493785 thì giữ nguyên)
-const safeDecrypt = (val) => {
-  if (!val) return '';
-  try {
-    const decrypted = decryptAES ? decryptAES(val) : val;
-    return decrypted || val;
-  } catch {
-    return val;
-  }
-};
+const STRONG_PASSWORD_REGEX =
+  /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
 
-// Hàm ghép thông tin từ bảng NguoiDung và bảng ThongTinCaNhan
+// Ghép thông tin tài khoản (TenTK) và hồ sơ cá nhân (Email riêng biệt, đã giải mã sẵn từ Model)
 const mergeAccountAndProfile = (account, profile) => {
   if (!account) return null;
   return {
@@ -26,37 +22,23 @@ const mergeAccountAndProfile = (account, profile) => {
     HoTen: profile?.HoTen || account.TenTK,
     GioiTinh: profile?.GioiTinh || 'Nam',
     NamSinh: profile?.NamSinh || null,
-    CCCD: safeDecrypt(profile?.CCCD),
+    CCCD: profile?.CCCD || '',
     NgayCap: profile?.NgayCap || null,
-    NoiCap: safeDecrypt(profile?.NoiCap) || 'Cục Cảnh sát QLHC về TTXH',
-    SDT: safeDecrypt(profile?.SDT),
-    Email: profile?.Email || account.TenTK,
-    DiaChi: safeDecrypt(profile?.DiaChi),
+    NoiCap: profile?.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
+    SDT: profile?.SDT || '',
+    Email: profile?.Email || '',
+    DiaChi: profile?.DiaChi || '',
     NgheNghiep: profile?.NgheNghiep || '',
   };
 };
 
 const AuthService = {
-  // 1. Xử lý Đăng nhập (Tìm ở NguoiDung theo TenTK, nếu không có thì tìm ở ThongTinCaNhan theo Email/SDT)
+  // 1. Đăng nhập chỉ dùng TenTK (tự chuẩn hóa chữ thường và tự nối đuôi @thexomtro.com.vn)
   login: async (taiKhoan, matKhau) => {
-    const cleanIdentifier = String(taiKhoan).trim();
-
-    // Bước 1: Tìm trong bảng NguoiDung theo TenTK
-    let account = await NguoiDungModel.findByLoginIdentifier(cleanIdentifier);
-    let profile = null;
-
-    if (account) {
-      profile = await ThongTinCaNhanModel.getByMaND(account.MaND);
-    } else {
-      // Nếu người dùng nhập SĐT hoặc Email phụ trong bảng ThongTinCaNhan
-      profile = await ThongTinCaNhanModel.findByEmailOrSDT(cleanIdentifier);
-      if (!profile && encryptAES) {
-        profile = await ThongTinCaNhanModel.findByEmailOrSDT(encryptAES(cleanIdentifier));
-      }
-      if (profile) {
-        account = await NguoiDungModel.findById(profile.MaND);
-      }
-    }
+    const normalizedTenTK = normalizeLoginTenTK(taiKhoan);
+    const account = normalizedTenTK
+      ? await NguoiDungModel.findByLoginIdentifier(normalizedTenTK)
+      : null;
 
     if (!account) {
       const error = new Error('Tài khoản hoặc mật khẩu không chính xác!');
@@ -64,7 +46,6 @@ const AuthService = {
       throw error;
     }
 
-    // Bước 2: Đối chiếu mật khẩu bằng Bcrypt
     const isMatch = await comparePassword(matKhau, account.MatKhau);
     if (!isMatch) {
       const error = new Error('Tài khoản hoặc mật khẩu không chính xác!');
@@ -72,9 +53,9 @@ const AuthService = {
       throw error;
     }
 
+    const profile = await ThongTinCaNhanModel.getByMaND(account.MaND);
     const userProfile = mergeAccountAndProfile(account, profile);
 
-    // Bước 3: Tạo JWT Token
     const tokenPayload = {
       maND: userProfile.MaND,
       tenTK: userProfile.TenTK,
@@ -92,18 +73,18 @@ const AuthService = {
     };
   },
 
-  // 2. Lấy thông tin người dùng hiện tại cho API /api/auth/me và /api/auth/profile
+  // 2. Lấy thông tin người dùng hiện tại cho /api/auth/me và /api/auth/profile
   getCurrentUserProfile: async (maND) => {
     if (!maND) {
-      const error = new Error('Không xác định được định danh người dùng!');
+      const error = new Error('Không xác định được phiên đăng nhập!');
       error.statusCode = 401;
       throw error;
     }
 
     const account = await NguoiDungModel.findById(maND);
     if (!account) {
-      const error = new Error('Không tìm thấy tài khoản người dùng!');
-      error.statusCode = 404;
+      const error = new Error('Tài khoản không tồn tại hoặc đã bị thu hồi!');
+      error.statusCode = 401;
       throw error;
     }
 
@@ -111,12 +92,20 @@ const AuthService = {
     return mergeAccountAndProfile(account, profile);
   },
 
-  // 3. Đổi mật khẩu
+  // 3. Đổi mật khẩu (kiểm tra độ mạnh mật khẩu ngay tại Backend)
   changePassword: async (maND, matKhauCu, matKhauMoi) => {
+    if (!STRONG_PASSWORD_REGEX.test(String(matKhauMoi || ''))) {
+      const error = new Error(
+        'Mật khẩu mới phải có ít nhất 8 ký tự, bao gồm chữ in hoa, chữ số và ký tự đặc biệt!'
+      );
+      error.statusCode = 400;
+      throw error;
+    }
+
     const account = await NguoiDungModel.findById(maND);
     if (!account) {
-      const error = new Error('Người dùng không tồn tại!');
-      error.statusCode = 404;
+      const error = new Error('Phiên đăng nhập không hợp lệ!');
+      error.statusCode = 401;
       throw error;
     }
 

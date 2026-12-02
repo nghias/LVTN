@@ -1,4 +1,6 @@
-const STORAGE_KEY = 'xt_remembered_auth_v1';
+// client/src/utils/rememberMe.util.ts
+const LEGACY_STORAGE_KEY = 'xt_remembered_auth_v1';
+const STORAGE_KEY = 'xt_remembered_auth_v2';
 const SECRET_SALT = 'XomTro_AES_GCM_Client_Salt_2026_SecureKey';
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000; // Đúng 30 ngày
 
@@ -41,10 +43,13 @@ export async function saveRememberedCredentials(
   if (typeof window === 'undefined' || !window.crypto?.subtle) return;
 
   try {
+    // Dọn bản ghi cũ (nếu còn sót tài khoản Gmail trước khi migrate)
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+
     const key = await getCryptoKey();
     const iv = window.crypto.getRandomValues(new Uint8Array(12));
     const payload: RememberedData = {
-      tenTK,
+      tenTK: tenTK.trim().toLowerCase(),
       matKhau,
       expiresAt: Date.now() + THIRTY_DAYS_MS,
     };
@@ -74,6 +79,11 @@ export async function getRememberedCredentials(): Promise<{
 } | null> {
   if (typeof window === 'undefined' || !window.crypto?.subtle) return null;
 
+  // Dọn dữ liệu v1 cũ để tránh tự điền Gmail cũ không còn đăng nhập được
+  if (localStorage.getItem(LEGACY_STORAGE_KEY)) {
+    localStorage.removeItem(LEGACY_STORAGE_KEY);
+  }
+
   const raw = localStorage.getItem(STORAGE_KEY);
   if (!raw || !raw.includes('.')) return null;
 
@@ -94,7 +104,6 @@ export async function getRememberedCredentials(): Promise<{
     const decodedText = new TextDecoder().decode(decryptedBuffer);
     const data: RememberedData = JSON.parse(decodedText);
 
-    // Kiểm tra thời hạn 30 ngày
     if (!data.expiresAt || Date.now() > data.expiresAt) {
       localStorage.removeItem(STORAGE_KEY);
       return null;
@@ -113,5 +122,6 @@ export async function getRememberedCredentials(): Promise<{
 // 3. Xóa thông tin ghi nhớ khi người dùng bỏ tích
 export function clearRememberedCredentials(): void {
   if (typeof window === 'undefined') return;
+  localStorage.removeItem(LEGACY_STORAGE_KEY);
   localStorage.removeItem(STORAGE_KEY);
 }

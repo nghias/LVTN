@@ -35,7 +35,6 @@ interface LoiFormState {
   chung?: string;
 }
 
-// Lấy chuỗi YYYY-MM-DD chuẩn theo múi giờ máy/Việt Nam
 const dinhDangNgayLocal = (date: Date = new Date()): string => {
   const nam = date.getFullYear();
   const thang = String(date.getMonth() + 1).padStart(2, "0");
@@ -43,7 +42,6 @@ const dinhDangNgayLocal = (date: Date = new Date()): string => {
   return `${nam}-${thang}-${ngay}`;
 };
 
-// Cộng thêm số tháng chính xác từ chuỗi ngày YYYY-MM-DD
 const congThemThang = (chuoiNgay: string, soThang: number): string => {
   if (!chuoiNgay) return "";
   const [nam, thang, ngay] = chuoiNgay.split("-").map(Number);
@@ -77,7 +75,6 @@ const chuyenChuoiThanhSo = (chuoiHienThi: string): number => {
   return chuoiSo ? Number(chuoiSo) : 0;
 };
 
-// Chỉ coi là "Đã chuyển đi" khi NgayDi <= ngày hiện tại; ngày tương lai là "Dự kiến chuyển đi"
 const laDaChuyenDiThucTe = (
   ngayDi?: string | null,
   mocHienTai?: string
@@ -87,7 +84,6 @@ const laDaChuyenDiThucTe = (
   return ngayDi <= todayStr;
 };
 
-// Helper đọc linh hoạt bảng PhiDichVu (cột mới MaDV/TenDV/DonGia & alias cũ MaPDV/TenPDV/Gia)
 const layMaDV = (pdv: PhiDichVuItem): number =>
   Number(pdv?.MaDV ?? pdv?.MaPDV ?? 0);
 
@@ -122,8 +118,27 @@ const parseDichVuBanDau = (
   return map;
 };
 
+const getTamTruLabel = (tamTru?: string) => {
+  switch (tamTru) {
+    case "DaDangKy":
+      return { text: "Đã đăng ký", cls: "bg-emerald-50 text-emerald-700 border-emerald-200" };
+    case "DaGiaHan":
+      return { text: "Đã gia hạn", cls: "bg-teal-50 text-teal-700 border-teal-200" };
+    case "DangCho":
+      return { text: "Đang chờ duyệt", cls: "bg-amber-50 text-amber-800 border-amber-200" };
+    case "HetHan":
+      return { text: "Hết hạn tạm trú", cls: "bg-rose-50 text-rose-700 border-rose-200" };
+    case "DaHuy":
+    case "DaHuyTamTru":
+      return { text: "Đã xóa tạm trú", cls: "bg-slate-100 text-slate-600 border-slate-200" };
+    default:
+      return { text: "Chưa đăng ký", cls: "bg-slate-50 text-slate-600 border-slate-200" };
+  }
+};
+
 interface HopDongFormProps {
   mode: "create" | "edit";
+  currentMaHDT?: number | null;
   initialData?: {
     maPhong?: number | "";
     maHDTCu?: number | "";
@@ -156,6 +171,7 @@ interface HopDongFormProps {
 
 export default function HopDongForm({
   mode,
+  currentMaHDT = null,
   initialData,
   danhSachPhong,
   danhSachKhachThue,
@@ -257,16 +273,15 @@ export default function HopDongForm({
     [danhSachPhong, maPhong]
   );
 
-  const danhSachHopDongCuDaLoc = useMemo(() => {
-    if (!maPhong) return danhSachHopDongCu;
-    const cungPhong = danhSachHopDongCu.filter(
-      (hd) => Number(hd.MaPhong) === Number(maPhong)
+  // Chỉ cho phép nối chuỗi Hợp đồng kỳ trước thuộc CÙNG PHÒNG (khớp ràng buộc Backend)
+  const danhSachHopDongCuCungPhong = useMemo(() => {
+    if (!maPhong) return [];
+    return danhSachHopDongCu.filter(
+      (hd) =>
+        Number(hd.MaPhong) === Number(maPhong) &&
+        (!currentMaHDT || Number(hd.MaHDT) !== Number(currentMaHDT))
     );
-    const phongKhac = danhSachHopDongCu.filter(
-      (hd) => Number(hd.MaPhong) !== Number(maPhong)
-    );
-    return [...cungPhong, ...phongKhac];
-  }, [danhSachHopDongCu, maPhong]);
+  }, [danhSachHopDongCu, maPhong, currentMaHDT]);
 
   const { soDichVuDaChon, tongPhiDichVuThang } = useMemo(() => {
     let count = 0;
@@ -282,7 +297,6 @@ export default function HopDongForm({
     return { soDichVuDaChon: count, tongPhiDichVuThang: total };
   }, [danhSachPhiDichVu, dichVuChonMap]);
 
-  // Đếm người đang ở thực tế tính đến hôm nay (chưa có NgayDi hoặc NgayDi ở tương lai)
   const soThanhVienDangO = useMemo(
     () =>
       thanhVienChon.filter(
@@ -300,14 +314,28 @@ export default function HopDongForm({
 
   const xuLyChonPhong = (idPhong: number) => {
     setMaPhong(idPhong || "");
+    // Reset MaHDTCu nếu đổi sang phòng khác không khớp hợp đồng cũ
+    if (maHDTCu) {
+      const hdCuObj = danhSachHopDongCu.find(
+        (hd) => Number(hd.MaHDT) === Number(maHDTCu)
+      );
+      if (!hdCuObj || Number(hdCuObj.MaPhong) !== idPhong) {
+        setMaHDTCu("");
+      }
+    }
+
     const phongMoi = danhSachPhong.find((p) => Number(p.MaPhong) === idPhong);
 
-    if (
-      mode === "create" &&
-      phongMoi?.Gia &&
-      chuyenChuoiThanhSo(tienCocHienThi) === 0
-    ) {
-      setTienCocHienThi(dinhDangSoCoDauCham(phongMoi.Gia));
+    if (mode === "create" && phongMoi) {
+      if (phongMoi.Gia && chuyenChuoiThanhSo(tienCocHienThi) === 0) {
+        setTienCocHienThi(dinhDangSoCoDauCham(phongMoi.Gia));
+      }
+      if (phongMoi.ChiSoDienGanNhat !== undefined) {
+        setChiSoDienBanGiao(String(Number(phongMoi.ChiSoDienGanNhat) || 0));
+      }
+      if (phongMoi.ChiSoNuocGanNhat !== undefined) {
+        setChiSoNuocBanGiao(String(Number(phongMoi.ChiSoNuocGanNhat) || 0));
+      }
     }
 
     setLoiForm((prev) => ({
@@ -491,6 +519,20 @@ export default function HopDongForm({
   };
 
   const xoaThanhVienKhoiForm = (index: number) => {
+    const target = thanhVienChon[index];
+    if (
+      mode === "edit" &&
+      target &&
+      ["DaDangKy", "DaGiaHan"].includes(target.TamTru)
+    ) {
+      setLoiForm((prev) => ({
+        ...prev,
+        thanhVien:
+          'Không thể xóa cứng thành viên đang có tạm trú. Hãy nhập "Ngày chuyển đi" để hệ thống giữ lại thông tin nhắc hủy tạm trú!',
+      }));
+      return;
+    }
+
     setThanhVienChon((prev) => {
       const conLai = prev.filter((_, idx) => idx !== index);
       if (conLai.length > 0 && !conLai.some((tv) => tv.VaiTro === "DaiDien")) {
@@ -575,15 +617,25 @@ export default function HopDongForm({
     if (mode === "create") {
       if (chiSoDienBanGiao.trim() === "" || Number(chiSoDienBanGiao) < 0) {
         loiMoi.chiSoDien = "Chỉ số điện bàn giao phải là số >= 0!";
+      } else if (
+        phongDangChon?.ChiSoDienGanNhat !== undefined &&
+        Number(chiSoDienBanGiao) < Number(phongDangChon.ChiSoDienGanNhat)
+      ) {
+        loiMoi.chiSoDien = `Không được nhỏ hơn chỉ số gần nhất của phòng (${phongDangChon.ChiSoDienGanNhat} kWh)!`;
       }
+
       if (chiSoNuocBanGiao.trim() === "" || Number(chiSoNuocBanGiao) < 0) {
         loiMoi.chiSoNuoc = "Chỉ số nước bàn giao phải là số >= 0!";
+      } else if (
+        phongDangChon?.ChiSoNuocGanNhat !== undefined &&
+        Number(chiSoNuocBanGiao) < Number(phongDangChon.ChiSoNuocGanNhat)
+      ) {
+        loiMoi.chiSoNuoc = `Không được nhỏ hơn chỉ số gần nhất của phòng (${phongDangChon.ChiSoNuocGanNhat} m³)!`;
       }
     }
 
     const coDongChuaChon = thanhVienChon.some((tv) => Number(tv.MaND) <= 0);
     const dsHopLe = thanhVienChon.filter((tv) => Number(tv.MaND) > 0);
-    // Thành viên đang ở thực tế = chưa có NgayDi HOẶC NgayDi > hôm nay (dự kiến chuyển đi)
     const dsDangO = dsHopLe.filter(
       (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today)
     );
@@ -676,6 +728,7 @@ export default function HopDongForm({
       KieuHopDong: "DaiDienChung",
       DanhSachThanhVien: dsHopLe,
       DanhSachMaPDV: danhSachDichVuGuiLen,
+      DanhSachDichVu: danhSachDichVuGuiLen,
     };
 
     if (mode === "create") {
@@ -746,31 +799,39 @@ export default function HopDongForm({
             )}
           </div>
 
-          {/* Hợp đồng kỳ trước */}
-          <FormField label="Hợp đồng kỳ trước (Nếu có)">
-            <select
-              value={maHDTCu}
-              onChange={(e) =>
-                setMaHDTCu(e.target.value ? Number(e.target.value) : "")
-              }
-              className="w-full px-3.5 py-2.5 border border-slate-300 bg-white rounded-xl text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
-            >
-              <option value="">-- Không có --</option>
-              {danhSachHopDongCuDaLoc.map((hdc) => (
-                <option key={hdc.MaHDT} value={hdc.MaHDT}>
-                  HĐ #{hdc.MaHDT} - {hdc.TenPhong}
-                  {Number(hdc.MaPhong) === Number(maPhong)
-                    ? " (Cùng phòng)"
-                    : ""}
+          {/* Hợp đồng kỳ trước (Lọc đúng theo cùng phòng) */}
+          <div>
+            <FormField label="Hợp đồng kỳ trước (Nếu gia hạn)">
+              <select
+                value={maHDTCu}
+                disabled={!maPhong}
+                onChange={(e) =>
+                  setMaHDTCu(e.target.value ? Number(e.target.value) : "")
+                }
+                className="w-full px-3.5 py-2.5 border border-slate-300 bg-white rounded-xl text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] disabled:bg-slate-100 disabled:text-slate-400"
+              >
+                <option value="">
+                  {maPhong ? "-- Không nối tiếp --" : "-- Chọn phòng trước --"}
                 </option>
-              ))}
-            </select>
-          </FormField>
+                {danhSachHopDongCuCungPhong.map((hdc) => (
+                  <option key={hdc.MaHDT} value={hdc.MaHDT}>
+                    HĐ #{hdc.MaHDT} ({hienThiNgayVN(hdc.NgayBD)} →{" "}
+                    {hienThiNgayVN(hdc.NgayKT)} • {hdc.TrangThai})
+                  </option>
+                ))}
+              </select>
+            </FormField>
+            {maHDTCu && (
+              <small className="mt-1.5 block text-[11px] text-teal-700">
+                Khi nối tiếp cùng phòng, hệ thống sẽ tự kế thừa tạm trú còn hạn (nếu giữ nguyên người đại diện) và không yêu cầu hủy tạm trú ở HĐ cũ.
+              </small>
+            )}
+          </div>
 
-          {/* Tiền Thuê Nhà */}
+          {/* Tiền đặt cọc */}
           <div>
             <FormField
-              label="Tiền Thuê Nhà (VNĐ)"
+              label="Tiền đặt cọc (VNĐ)"
               required
               error={loiForm.tienCoc}
             >
@@ -801,7 +862,7 @@ export default function HopDongForm({
                     )
                   )
                 }
-                className="rounded-lg  bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 +100.000
               </button>
@@ -814,7 +875,7 @@ export default function HopDongForm({
                     )
                   )
                 }
-                className="rounded-lg   bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+                className="rounded-lg bg-[#00FFCC]/20 px-2 py-0.5 font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
               >
                 +500.000
               </button>
@@ -1008,7 +1069,7 @@ export default function HopDongForm({
 
             {mode === "edit" && trangThaiHD !== trangThaiGoc && (
               <small className="mt-1.5 block text-xs text-amber-700">
-                • Đã đổi trạng thái sang{" "}
+                Đã đổi trạng thái sang{" "}
                 <span className="font-semibold">{trangThaiHD}</span>
                 {trangThaiHD === "DaHuy"
                   ? ". Có thể chốt Ngày kết thúc về ngày rời phòng thực tế."
@@ -1037,7 +1098,7 @@ export default function HopDongForm({
               {phongDangChon?.SoNguoiToiDa
                 ? ` / ${phongDangChon.SoNguoiToiDa} người tối đa`
                 : " người"}{" "}
-              • Để trống Ngày chuyển đi nếu chưa có lịch rời phòng.
+              • Trạng thái tạm trú được đồng bộ tự động từ mục Quản lý Tạm trú.
             </p>
           </div>
           <button
@@ -1055,8 +1116,11 @@ export default function HopDongForm({
           {thanhVienChon.map((tv, idx) => {
             const daChuyenDi = laDaChuyenDiThucTe(tv.NgayDi, today);
             const duKienChuyenDi = Boolean(tv.NgayDi && tv.NgayDi > today);
+            const khoaXoaViTamTru =
+              mode === "edit" &&
+              ["DaDangKy", "DaGiaHan"].includes(tv.TamTru);
+            const ttBadge = getTamTruLabel(tv.TamTru);
 
-            // Các khách thuê đã chọn ở các dòng khác để tránh chọn trùng
             const maNDChonODongKhac = new Set(
               thanhVienChon
                 .filter((_, i) => i !== idx)
@@ -1118,13 +1182,22 @@ export default function HopDongForm({
                   <button
                     type="button"
                     onClick={() => xoaThanhVienKhoiForm(idx)}
-                    className="rounded-lg bg-red-50 hover:bg-red-100 border border-red-200 px-2.5 py-1 text-xs font-medium text-red-700 cursor-pointer transition"
+                    title={
+                      khoaXoaViTamTru
+                        ? "Thành viên đang có tạm trú — hãy nhập Ngày chuyển đi thay vì xóa dòng"
+                        : "Xóa thành viên khỏi hợp đồng"
+                    }
+                    className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
+                      khoaXoaViTamTru
+                        ? "bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed"
+                        : "bg-red-50 hover:bg-red-100 border-red-200 text-red-700 cursor-pointer"
+                    }`}
                   >
-                    Xóa dòng
+                    {khoaXoaViTamTru ? "Đã có tạm trú (Nhập ngày đi)" : "Xóa dòng"}
                   </button>
                 </div>
 
-                {/* Hàng 1: Chọn khách thuê (gọn), Vai trò, Khai báo tạm trú */}
+                {/* Hàng 1: Chọn khách thuê, Vai trò, Trạng thái tạm trú (chỉ đọc) */}
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
                   <div className="md:col-span-6">
                     <label className="block text-xs font-medium text-slate-600 mb-1">
@@ -1132,10 +1205,11 @@ export default function HopDongForm({
                     </label>
                     <select
                       value={tv.MaND}
+                      disabled={khoaXoaViTamTru}
                       onChange={(e) =>
                         capNhatThanhVienForm(idx, "MaND", Number(e.target.value))
                       }
-                      className={`w-full rounded-xl border px-3 py-2 text-sm font-normal text-slate-900 bg-white focus:outline-none transition ${inputErrorClass(
+                      className={`w-full rounded-xl border px-3 py-2 text-sm font-normal text-slate-900 bg-white focus:outline-none transition disabled:bg-slate-100 disabled:text-slate-600 ${inputErrorClass(
                         missingMember
                       )}`}
                     >
@@ -1178,22 +1252,17 @@ export default function HopDongForm({
 
                   <div className="md:col-span-3">
                     <label className="block text-xs font-medium text-slate-600 mb-1">
-                      Khai báo tạm trú
+                      Tạm trú (tự động đồng bộ)
                     </label>
-                    <select
-                      value={tv.TamTru}
-                      onChange={(e) =>
-                        capNhatThanhVienForm(idx, "TamTru", e.target.value)
-                      }
-                      className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-normal text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                    <div
+                      className={`w-full rounded-xl border px-3 py-2 text-xs font-semibold ${ttBadge.cls}`}
                     >
-                      <option value="ChuaDangKy">Chưa đăng ký</option>
-                      <option value="DangCho">Đang chờ duyệt</option>
-                      <option value="DaDangKy">Đã đăng ký</option>
-                      <option value="DaGiaHan">Đã gia hạn</option>
-                      <option value="HetHan">Hết hạn tạm trú</option>
-                      <option value="DaHuyTamTru">Đã xóa tạm trú</option>
-                    </select>
+                      {mode === "create"
+                        ? maHDTCu
+                          ? "Tự kế thừa nếu còn hạn"
+                          : "Chưa đăng ký"
+                        : ttBadge.text}
+                    </div>
                   </div>
                 </div>
 

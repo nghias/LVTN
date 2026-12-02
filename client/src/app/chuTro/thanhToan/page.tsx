@@ -42,6 +42,20 @@ export default function QuanLyThanhToanPage() {
     return dateStr;
   };
 
+  // Nhận diện giao dịch PayOS tự động (không đưa vào khung duyệt tay)
+  const isPayOSAuto = (item: GiaoDichThanhToan) => {
+    return Boolean(
+      item.OrderCode ||
+        (item as any).isPayOSAuto ||
+        (item.GhiChu && /\[PAYOS:\d+\]/.test(item.GhiChu))
+    );
+  };
+
+  const isSuccessStatus = (status?: string) =>
+    status === 'ThanhCong' ||
+    status === 'DaThanhToan' ||
+    status === 'DaXacNhan';
+
   // Rút gọn tên cơ sở trong thẻ/bảng để không bị tràn dòng
   const formatShortKhu = (tenKhu?: string, maKhu?: number | string | null) => {
     if (!tenKhu) return maKhu ? `Cơ sở ${maKhu}` : 'Cơ sở';
@@ -143,11 +157,13 @@ export default function QuanLyThanhToanPage() {
     );
   }, [hoaDonList, selectedKhu]);
 
-  // Giao dịch đang chờ xác nhận
+  // Chỉ hiển thị các giao dịch thủ công đang chờ xác nhận (loại bỏ đơn PayOS tự động đang chờ quét mã)
   const pendingTransactions = useMemo(() => {
     return lichSuList.filter((item) => {
       const isPending =
         item.TrangThai === 'ChoXacNhan' || item.TrangThai === '0';
+      if (!isPending || isPayOSAuto(item)) return false;
+
       const matchKhu =
         selectedKhu === 'ALL' || String(item.MaKhu) === selectedKhu;
       const kw = keyword.trim().toLowerCase();
@@ -156,7 +172,7 @@ export default function QuanLyThanhToanPage() {
         item.TenPhong?.toLowerCase().includes(kw) ||
         item.TenKhachThue?.toLowerCase().includes(kw) ||
         String(item.MaHD).includes(kw);
-      return isPending && matchKhu && matchKw;
+      return matchKhu && matchKw;
     });
   }, [lichSuList, selectedKhu, keyword]);
 
@@ -212,7 +228,14 @@ export default function QuanLyThanhToanPage() {
   );
   const tongConNo = Math.max(0, tongPhaiThu - tongDaThu);
 
-  const renderPaymentBadge = (trangThai: string) => {
+  const renderPaymentBadge = (trangThai: string, tienThua: number) => {
+    if (tienThua > 0) {
+      return (
+        <span className="inline-block px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-800 text-xs font-bold whitespace-nowrap">
+          Trả dư
+        </span>
+      );
+    }
     if (trangThai === 'DaThanhToan') {
       return (
         <span className="inline-block px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold whitespace-nowrap">
@@ -266,7 +289,7 @@ export default function QuanLyThanhToanPage() {
               </div>
             </div>
 
-            {/* 2. Tabs chọn Cơ sở (Hiển thị đầy đủ tên cơ sở) */}
+            {/* 2. Tabs chọn Cơ sở */}
             {khuTroList.length > 0 && (
               <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
                 {khuTroList.length > 1 && (
@@ -365,7 +388,7 @@ export default function QuanLyThanhToanPage() {
                   <strong className="font-bold text-slate-800">
                     Trạng thái kênh thanh toán:
                   </strong>{' '}
-                  Đã kích hoạt xác thực tự động. Hệ thống tự động sinh mã QR theo từng hóa đơn và gạch nợ ngay khi chuyển khoản thành công.
+                  Đã kích hoạt xác thực tự động PayOS. Hỗ trợ gạch nợ toàn phần hoặc từng phần ngay khi chuyển khoản thành công.
                 </p>
               </div>
 
@@ -448,12 +471,12 @@ export default function QuanLyThanhToanPage() {
               </div>
             </div>
 
-            {/* 6. Danh sách giao dịch đang chờ xác nhận nhanh */}
+            {/* 6. Danh sách giao dịch thủ công đang chờ xác nhận nhanh */}
             {pendingTransactions.length > 0 && filterMode !== 'LICH_SU' && (
               <div className="p-4 sm:p-5 rounded-3xl bg-slate-50/70 border-2 border-[#00FFCC] space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-slate-900">
-                    Giao dịch đang chờ xác nhận trả ({pendingTransactions.length})
+                    Yêu cầu thanh toán thủ công đang chờ xác nhận ({pendingTransactions.length})
                   </h2>
                 </div>
 
@@ -474,7 +497,7 @@ export default function QuanLyThanhToanPage() {
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap bg-[#00FFCC]/30 text-slate-900 border border-teal-200">
                             {gd.PhuongThuc === 'TienMat'
                               ? 'Tiền mặt'
-                              : 'Chuyển khoản QR'}
+                              : 'Chuyển khoản thủ công'}
                           </span>
                           <span className="text-sm font-bold text-emerald-700 whitespace-nowrap">
                             {formatVND(gd.SoTien)}
@@ -586,13 +609,17 @@ export default function QuanLyThanhToanPage() {
                             {item.NgayTT}
                           </td>
                           <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            {item.TrangThai === 'ThanhCong' ? (
+                            {isSuccessStatus(item.TrangThai) ? (
                               <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
                                 Đã xác nhận
                               </span>
                             ) : item.TrangThai === 'TuChoi' ? (
                               <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">
                                 Đã từ chối
+                              </span>
+                            ) : isPayOSAuto(item) ? (
+                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
+                                Đang chờ quét QR
                               </span>
                             ) : (
                               <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
@@ -623,97 +650,129 @@ export default function QuanLyThanhToanPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-                {filteredHoaDons.map((hd) => (
-                  <div
-                    key={hd.MaHD}
-                    className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md transition overflow-hidden flex flex-col"
-                  >
-                    <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
-                      <div className="space-y-3">
-                        {/* Hàng tên Phòng, nhãn Cơ sở rút gọn & Trạng thái */}
-                        <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <h3 className="text-base sm:text-lg font-bold text-slate-900 whitespace-nowrap">
-                                Phòng {hd.TenPhong}
-                              </h3>
-                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">
-                                {formatShortKhu(hd.TenKhu, hd.MaKhu)}
+                {filteredHoaDons.map((hd) => {
+                  const tienThua = Math.max(
+                    0,
+                    Math.round(Number(hd.TienDaTra) - Number(hd.TongTien))
+                  );
+                  return (
+                    <div
+                      key={hd.MaHD}
+                      className="bg-white rounded-2xl border border-slate-200 shadow-xs hover:shadow-md transition overflow-hidden flex flex-col"
+                    >
+                      <div className="p-5 flex-1 flex flex-col justify-between space-y-4">
+                        <div className="space-y-3">
+                          {/* Hàng tên Phòng, nhãn Cơ sở rút gọn & Trạng thái */}
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              <div className="flex items-center gap-1.5">
+                                <h3 className="text-base sm:text-lg font-bold text-slate-900 whitespace-nowrap">
+                                  Phòng {hd.TenPhong}
+                                </h3>
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">
+                                  {formatShortKhu(hd.TenKhu, hd.MaKhu)}
+                                </span>
+                              </div>
+                              <p className="text-xs font-semibold text-slate-500 mt-0.5">
+                                Kỳ {formatDateVN(hd.NgayTinh)}
+                              </p>
+                            </div>
+
+                            {renderPaymentBadge(hd.TrangThaiThanhToan, tienThua)}
+                          </div>
+
+                          {/* Tổng tiền kỳ này */}
+                          <div className="pt-1 border-t border-slate-100 flex items-baseline justify-between">
+                            <span className="text-xs font-bold text-slate-500">
+                              Tổng tiền kỳ này
+                            </span>
+                            <span className="text-lg font-bold text-slate-900">
+                              {formatVND(hd.TongTien)}
+                            </span>
+                          </div>
+
+                          {/* Khung chi tiết Khách thuê, Đã trả, Còn nợ / Trả dư */}
+                          <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-500">
+                                Khách đại diện:
+                              </span>
+                              <span className="font-bold text-slate-900 truncate">
+                                {hd.TenKhachThue}
                               </span>
                             </div>
-                            <p className="text-xs font-semibold text-slate-500 mt-0.5">
-                              Kỳ {formatDateVN(hd.NgayTinh)}
-                            </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-slate-500">
+                                Đã trả:
+                              </span>
+                              <span className="font-bold text-emerald-700">
+                                {formatVND(hd.TienDaTra)}
+                              </span>
+                            </div>
+                            {tienThua > 0 ? (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-indigo-700">
+                                  Trả dư (cần hoàn):
+                                </span>
+                                <span className="font-bold text-indigo-700">
+                                  +{formatVND(tienThua)}
+                                </span>
+                              </div>
+                            ) : (
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-semibold text-slate-500">
+                                  Còn nợ:
+                                </span>
+                                <span
+                                  className={`font-bold ${
+                                    Number(hd.ConNo) > 0
+                                      ? 'text-rose-600'
+                                      : 'text-slate-700'
+                                  }`}
+                                >
+                                  {formatVND(hd.ConNo)}
+                                </span>
+                              </div>
+                            )}
                           </div>
-
-                          {renderPaymentBadge(hd.TrangThaiThanhToan)}
                         </div>
 
-                        {/* Tổng tiền kỳ này */}
-                        <div className="pt-1 border-t border-slate-100 flex items-baseline justify-between">
-                          <span className="text-xs font-bold text-slate-500">
-                            Tổng tiền kỳ này
-                          </span>
-                          <span className="text-lg font-bold text-slate-900">
-                            {formatVND(hd.TongTien)}
-                          </span>
-                        </div>
-
-                        {/* Khung chi tiết Khách thuê, Đã trả, Còn nợ */}
-                        <div className="p-3 rounded-xl bg-slate-50/80 border border-slate-200/80 space-y-1.5 text-xs">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-500">
-                              Khách đại diện:
-                            </span>
-                            <span className="font-bold text-slate-900 truncate">
-                              {hd.TenKhachThue}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-500">
-                              Đã trả:
-                            </span>
-                            <span className="font-bold text-emerald-700">
-                              {formatVND(hd.TienDaTra)}
-                            </span>
-                          </div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="font-semibold text-slate-500">
-                              Còn nợ:
-                            </span>
-                            <span
-                              className={`font-bold ${
-                                Number(hd.ConNo) > 0
-                                  ? 'text-rose-600'
-                                  : 'text-slate-700'
-                              }`}
+                        {/* Cụm nút hành động TÁCH RIÊNG Thu tiền mặt & Tạo mã QR */}
+                        <div className="pt-3 border-t border-slate-100 flex items-center gap-2">
+                          {Number(hd.ConNo) > 0 ? (
+                            <>
+                              <Link
+                                href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=tienMat`}
+                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition no-underline"
+                              >
+                                Thu tiền mặt
+                              </Link>
+                              <Link
+                                href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=qr`}
+                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-slate-900 hover:bg-slate-800 text-[#00FFCC] text-xs font-bold whitespace-nowrap transition no-underline"
+                              >
+                                Tạo mã QR
+                              </Link>
+                            </>
+                          ) : (
+                            <Link
+                              href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=tienMat`}
+                              className="flex-1 py-2.5 px-3 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition no-underline"
                             >
-                              {formatVND(hd.ConNo)}
-                            </span>
-                          </div>
+                              Chi tiết thanh toán
+                            </Link>
+                          )}
+                          <Link
+                            href={`/chuTro/hoaDon/chiTiet/${hd.MaHD}`}
+                            className="px-3.5 py-2.5 text-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold whitespace-nowrap transition no-underline"
+                          >
+                            Hóa đơn
+                          </Link>
                         </div>
-                      </div>
-
-                      {/* Cụm nút điều hướng */}
-                      <div className="pt-3 border-t border-slate-100 flex items-center gap-2">
-                        <Link
-                          href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}`}
-                          className="flex-1 py-2.5 px-3 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition no-underline"
-                        >
-                          {Number(hd.ConNo) > 0
-                            ? 'Mã QR & Xác nhận trả'
-                            : 'Chi tiết thanh toán'}
-                        </Link>
-                        <Link
-                          href={`/chuTro/hoaDon/chiTiet/${hd.MaHD}`}
-                          className="px-4 py-2.5 text-center rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold whitespace-nowrap transition no-underline"
-                        >
-                          Hóa đơn
-                        </Link>
                       </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </main>

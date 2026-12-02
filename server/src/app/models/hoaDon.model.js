@@ -5,8 +5,8 @@ const HoaDonModel = {
   // 1. Lấy toàn bộ danh sách hóa đơn (sắp xếp mới nhất lên đầu)
   getAll: async () => {
     const [rows] = await db.execute(
-      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc, 
-              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra, 
+      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc,
+              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra,
               DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
        FROM HoaDon
        ORDER BY NgayTinh DESC, MaHD DESC`
@@ -17,8 +17,8 @@ const HoaDonModel = {
   // 2. Lấy chi tiết 1 hóa đơn theo MaHD
   getById: async (maHD) => {
     const [rows] = await db.execute(
-      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc, 
-              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra, 
+      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc,
+              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra,
               DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
        FROM HoaDon
        WHERE MaHD = ?
@@ -28,7 +28,7 @@ const HoaDonModel = {
     return rows[0] || null;
   },
 
-  // 3. Kiểm tra phòng đã có hóa đơn trong tháng (YYYY-MM) chưa
+  // 3. Kiểm tra phòng đã có hóa đơn trong tháng (YYYY-MM) theo NgayTinh
   getByPhongAndMonth: async (maPhong, thangNam) => {
     const [rows] = await db.execute(
       `SELECT MaHD, MaCS, MaPhong, DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
@@ -57,8 +57,8 @@ const HoaDonModel = {
     if (!Array.isArray(roomIds) || roomIds.length === 0) return [];
     const placeholders = roomIds.map(() => '?').join(',');
     const [rows] = await db.execute(
-      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc, 
-              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra, 
+      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc,
+              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra,
               DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
        FROM HoaDon
        WHERE MaPhong IN (${placeholders})
@@ -85,7 +85,7 @@ const HoaDonModel = {
     } = data;
 
     const [result] = await db.execute(
-      `INSERT INTO HoaDon 
+      `INSERT INTO HoaDon
         (MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc, TienPhuPhi, TienPhatSinh, TongTien, TienDaTra, NgayTinh)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
@@ -148,21 +148,6 @@ const HoaDonModel = {
       [Number(maHD)]
     );
     return result.affectedRows > 0;
-  },
-
-  // 3. Kiểm tra phòng đã có hóa đơn trong tháng (YYYY-MM) chưa (kiểm tra cả NgayTinh và NgayGhi của MaCS)
-  getByPhongAndMonth: async (maPhong, thangNam) => {
-    const ky = String(thangNam).trim();
-    const [rows] = await db.execute(
-      `SELECT hd.MaHD, hd.MaCS, hd.MaPhong, DATE_FORMAT(hd.NgayTinh, '%Y-%m-%d') AS NgayTinh
-       FROM HoaDon hd
-       LEFT JOIN ChiSoDienNuoc cs ON hd.MaCS = cs.MaCS
-       WHERE hd.MaPhong = ? 
-         AND (DATE_FORMAT(hd.NgayTinh, '%Y-%m') = ? OR DATE_FORMAT(cs.NgayGhi, '%Y-%m') = ?)
-       LIMIT 1`,
-      [Number(maPhong), ky, ky]
-    );
-    return rows[0] || null;
   },
 };
 

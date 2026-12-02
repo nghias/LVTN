@@ -4,7 +4,6 @@ const ChiTietPhiDichVuModel = require('../models/chiTietPhiDichVu.model');
 
 const DichVuController = {
   // 1. [GET] /api/dich-vu (?search=...)
-  // Lấy danh sách phí dịch vụ + Tìm kiếm + Đếm số hợp đồng đang áp dụng
   getDanhSachDichVu: async (req, res) => {
     try {
       const { search = '' } = req.query;
@@ -15,13 +14,17 @@ const DichVuController = {
       ]);
 
       const data = dsDichVu.map((dv) => {
-        const assignedContracts = dsChiTiet.filter(
+        const assignedAll = dsChiTiet.filter(
           (ct) => Number(ct.MaDV) === Number(dv.MaDV)
+        );
+        const assignedActive = assignedAll.filter(
+          (ct) => ct.TrangThaiHopDong === 'ConHieuLuc'
         );
 
         return {
           ...dv,
-          SoHopDongApDung: assignedContracts.length,
+          SoHopDongApDung: assignedActive.length,
+          TongHopDongLichSu: assignedAll.length,
         };
       });
 
@@ -39,11 +42,10 @@ const DichVuController = {
   },
 
   // 2. [GET] /api/dich-vu/:maDV
-  // Lấy thông tin chi tiết 1 phí dịch vụ
   getChiTietDichVu: async (req, res) => {
     try {
       const maDV = Number(req.params.maDV);
-      if (!maDV) {
+      if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Mã dịch vụ không hợp lệ',
@@ -59,12 +61,16 @@ const DichVuController = {
       }
 
       const dsChiTiet = await ChiTietPhiDichVuModel.getByMaDV(maDV);
+      const soConHieuLuc = dsChiTiet.filter(
+        (ct) => ct.TrangThaiHopDong === 'ConHieuLuc'
+      ).length;
 
       return res.status(200).json({
         success: true,
         data: {
           ...dichVu,
-          SoHopDongApDung: dsChiTiet.length,
+          SoHopDongApDung: soConHieuLuc,
+          TongHopDongLichSu: dsChiTiet.length,
         },
       });
     } catch (error) {
@@ -77,44 +83,50 @@ const DichVuController = {
   },
 
   // 3. [POST] /api/dich-vu
-  // Thêm phí dịch vụ mới (Chỉ thêm thông tin dịch vụ thường)
   themDichVu: async (req, res) => {
     try {
       const { TenDV, DonGia, DonViTinh, MoTa } = req.body;
 
-      if (!TenDV || !TenDV.trim()) {
+      if (!TenDV || !String(TenDV).trim()) {
         return res.status(400).json({
           success: false,
           message: 'Vui lòng nhập tên phí dịch vụ',
         });
       }
 
-      if (DonGia === undefined || DonGia === '' || Number(DonGia) < 0) {
+      const donGiaNum = Number(DonGia);
+      if (
+        DonGia === undefined ||
+        DonGia === null ||
+        String(DonGia).trim() === '' ||
+        !Number.isFinite(donGiaNum) ||
+        donGiaNum < 0
+      ) {
         return res.status(400).json({
           success: false,
-          message: 'Đơn giá dịch vụ không hợp lệ',
+          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ',
         });
       }
 
-      if (!DonViTinh || !DonViTinh.trim()) {
+      if (!DonViTinh || !String(DonViTinh).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập đơn vị tính (VD: Tháng, Xe/Tháng, Người/Tháng...)',
+          message:
+            'Vui lòng nhập đơn vị tính (VD: Tháng, Xe/Tháng, Người/Tháng...)',
         });
       }
 
-      // Kiểm tra trùng tên dịch vụ
       const existed = await PhiDichVuModel.getByName(TenDV);
       if (existed) {
         return res.status(400).json({
           success: false,
-          message: `Phí dịch vụ "${TenDV.trim()}" đã tồn tại trong hệ thống`,
+          message: `Phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống`,
         });
       }
 
       const maDVMoi = await PhiDichVuModel.create({
         TenDV,
-        DonGia,
+        DonGia: donGiaNum,
         DonViTinh,
         MoTa,
       });
@@ -134,34 +146,40 @@ const DichVuController = {
   },
 
   // 4. [PUT] /api/dich-vu/:maDV
-  // Sửa thông tin phí dịch vụ
   suaDichVu: async (req, res) => {
     try {
       const maDV = Number(req.params.maDV);
       const { TenDV, DonGia, DonViTinh, MoTa } = req.body;
 
-      if (!maDV) {
+      if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Mã dịch vụ không hợp lệ',
         });
       }
 
-      if (!TenDV || !TenDV.trim()) {
+      if (!TenDV || !String(TenDV).trim()) {
         return res.status(400).json({
           success: false,
           message: 'Vui lòng nhập tên phí dịch vụ',
         });
       }
 
-      if (DonGia === undefined || DonGia === '' || Number(DonGia) < 0) {
+      const donGiaNum = Number(DonGia);
+      if (
+        DonGia === undefined ||
+        DonGia === null ||
+        String(DonGia).trim() === '' ||
+        !Number.isFinite(donGiaNum) ||
+        donGiaNum < 0
+      ) {
         return res.status(400).json({
           success: false,
-          message: 'Đơn giá dịch vụ không hợp lệ',
+          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ',
         });
       }
 
-      if (!DonViTinh || !DonViTinh.trim()) {
+      if (!DonViTinh || !String(DonViTinh).trim()) {
         return res.status(400).json({
           success: false,
           message: 'Vui lòng nhập đơn vị tính',
@@ -180,13 +198,13 @@ const DichVuController = {
       if (duplicate) {
         return res.status(400).json({
           success: false,
-          message: `Tên phí dịch vụ "${TenDV.trim()}" đã tồn tại trong hệ thống`,
+          message: `Tên phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống`,
         });
       }
 
       await PhiDichVuModel.update(maDV, {
         TenDV,
-        DonGia,
+        DonGia: donGiaNum,
         DonViTinh,
         MoTa,
       });
@@ -205,11 +223,10 @@ const DichVuController = {
   },
 
   // 5. [DELETE] /api/dich-vu/:maDV
-  // Xóa phí dịch vụ (Chặn xóa nếu đang có hợp đồng thuê sử dụng)
   xoaDichVu: async (req, res) => {
     try {
       const maDV = Number(req.params.maDV);
-      if (!maDV) {
+      if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Mã dịch vụ không hợp lệ',
@@ -224,11 +241,15 @@ const DichVuController = {
         });
       }
 
-      const soHopDongDangDung = await ChiTietPhiDichVuModel.countByMaDV(maDV);
-      if (soHopDongDangDung > 0) {
+      const { tongHopDong, hopDongConHieuLuc } =
+        await ChiTietPhiDichVuModel.countByMaDV(maDV);
+      if (tongHopDong > 0) {
         return res.status(400).json({
           success: false,
-          message: `Không thể xóa! Phí dịch vụ "${currentDV.TenDV}" đang được áp dụng trong ${soHopDongDangDung} hợp đồng thuê.`,
+          message:
+            hopDongConHieuLuc > 0
+              ? `Không thể xóa! Phí dịch vụ "${currentDV.TenDV}" đang được áp dụng trong ${hopDongConHieuLuc} hợp đồng còn hiệu lực (tổng ${tongHopDong} hợp đồng lịch sử).`
+              : `Không thể xóa! Phí dịch vụ "${currentDV.TenDV}" đang nằm trong dữ liệu lịch sử của ${tongHopDong} hợp đồng đã kết thúc.`,
         });
       }
 

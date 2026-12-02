@@ -5,7 +5,27 @@ const TAM_TRU_API = API_BASE.endsWith('/api')
   ? `${API_BASE}/tam-tru`
   : `${API_BASE}/api/tam-tru`;
 
-export type TrangThaiTamTru = 'ChuaDangKy' | 'DangCho' | 'DaDangKy' | 'DaHuy';
+export type TrangThaiTamTru =
+  | 'ChuaDangKy'
+  | 'DangCho'
+  | 'DaDangKy'
+  | 'DaGiaHan'
+  | 'HetHan'
+  | 'DaHuy'
+  | 'DaHuyTamTru';
+
+export type TrangThaiHienThiTamTru =
+  | 'ChuaDangKy'
+  | 'DangCho'
+  | 'DaDangKy'
+  | 'DaGiaHan'
+  | 'SapHetHan'
+  | 'HetHan'
+  | 'CanHuy'
+  | 'CanCapNhat'
+  | 'DaChuyenTiep'
+  | 'DaHuy';
+
 export type HinhThucTamTru = 'TuLam' | 'ChuTroLamGiup' | null;
 
 export interface TamTruItem {
@@ -19,8 +39,13 @@ export interface TamTruItem {
   NgayBDTamTru: string | null;
   NgayKTTamTru: string | null;
   MaPhong: number;
+  MaHDTCu?: number | null;
+  MaHDTKeTiep?: number | null;
+  CoTamTruKyTruoc?: boolean;
+  DaDoiDaiDien?: boolean;
   TenPhong: string;
   TrangThaiPhong?: string;
+  NgayKyHopDong?: string | null;
   NgayBDHopDong: string;
   NgayKTHopDong: string;
   TrangThaiHopDong: 'ConHieuLuc' | 'HetHan' | 'DaHuy' | string;
@@ -37,8 +62,15 @@ export interface TamTruItem {
   DiaChiThuongTru?: string;
   TenQuanLy?: string;
   SDTQuanLy?: string;
+  DaChuyenTiep: boolean;
   CanHuyTamTru: boolean;
+  DaHetHanTamTru: boolean;
+  SapHetHanTamTru: boolean;
+  CanGiaHanTamTru: boolean;
+  CanCapNhatChuHo: boolean;
+  HopDongDangHieuLuc: boolean;
   SoNgayConLai: number | null;
+  TrangThaiHienThi: TrangThaiHienThiTamTru;
 }
 
 export interface ThongTinChuTroTamTru {
@@ -54,17 +86,32 @@ export interface TamTruThongKe {
   dangCho: number;
   chuaDangKy: number;
   daDangKy: number;
+  sapHetHan: number;
+  hetHan: number;
+  daChuyenTiep: number;
   daHuy: number;
 }
 
 async function requestJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+
+  if (typeof window !== 'undefined') {
+    const token =
+      localStorage.getItem('token') ||
+      localStorage.getItem('accessToken') ||
+      localStorage.getItem('jwt');
+    if (token && !headers['Authorization']) {
+      headers['Authorization'] = `Bearer ${token}`;
+    }
+  }
+
   const res = await fetch(`${TAM_TRU_API}${endpoint}`, {
     ...options,
     credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(options.headers || {}),
-    },
+    headers,
     cache: 'no-store',
   });
   const json = await res.json().catch(() => ({}));

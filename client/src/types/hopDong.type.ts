@@ -6,7 +6,9 @@ export type TrangThaiTamTru =
   | "DaDangKy"
   | "DaGiaHan"
   | "HetHan"
-  | "DaHuyTamTru";
+  | "DaHuy"
+  | "DaHuyTamTru"
+  | "DaChuyenTiep";
 
 export interface ThanhVienHopDong {
   MaND: number;
@@ -25,6 +27,9 @@ export interface ThanhVienHopDong {
   NgayDi: string | null;
   VaiTro: "DaiDien" | "ThanhVien";
   TamTru: TrangThaiTamTru;
+  HinhThucTamTru?: "TuLam" | "ChuTroLamGiup" | null;
+  NgayBDTamTru?: string | null;
+  NgayKTTamTru?: string | null;
   DanhSachMaThe?: string;
   SoLuongThe?: number;
 }
@@ -56,7 +61,7 @@ export interface HopDongItem {
   NgayKT: string;
   NgayKy: string;
   TienCoc: number;
-  TrangThai: 'ConHieuLuc' | 'HetHan' | 'DaHuy';
+  TrangThai: "ConHieuLuc" | "HetHan" | "DaHuy";
   TenPhong: string;
   DienTich: number;
   GiaPhong: number;

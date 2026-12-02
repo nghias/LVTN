@@ -34,6 +34,7 @@ export interface KhachThueItem {
   NgayDi?: string | null;
 }
 
+// Không còn trường TenTK trong payload vì Backend tự sinh khi tạo và khóa bất biến khi sửa
 export interface KhachThuePayload {
   HoTen: string;
   GioiTinh?: string;
@@ -45,8 +46,16 @@ export interface KhachThuePayload {
   Email?: string;
   DiaChi?: string;
   NgheNghiep?: string;
-  TenTK?: string;
   MatKhau?: string;
+}
+
+export interface CreateKhachThueResponse {
+  success: boolean;
+  message: string;
+  data?: {
+    MaND: number;
+    TenTK: string;
+  };
 }
 
 const getAuthHeaders = (): HeadersInit => {
@@ -104,7 +113,7 @@ export const KhachThueService = {
     return data.data || data;
   },
 
-  create: async (payload: KhachThuePayload) => {
+  create: async (payload: KhachThuePayload): Promise<CreateKhachThueResponse> => {
     const res = await fetch(`${API_URL}/khach-thue`, {
       method: 'POST',
       headers: getAuthHeaders(),
@@ -160,6 +169,5 @@ export const KhachThueService = {
   },
 };
 
-// Export thêm alias chữ thường để tương thích với các file import { khachThueService }
 export const khachThueService = KhachThueService;
 export default KhachThueService;

@@ -1,17 +1,24 @@
+// client/src/components/features/hopDong/XuatBanCung.tsx
 'use client';
 
 import React, { useEffect, useState } from 'react';
 import { hopDongService } from '@/services/hopDong.service';
 import { ChiTietHopDongFull } from '@/types/hopDong.type';
 import HopDongPdfModal from '@/components/features/hopDong/HopDongPdf';
+import { useAlertModal } from '@/components/common/AlertModalProvider';
 
 interface XuatBanCungModalProps {
   maHDT: number | null;
   onClose: () => void;
 }
 
-export default function XuatBanCungModal({ maHDT, onClose }: XuatBanCungModalProps) {
-  const [chiTietBanCung, setChiTietBanCung] = useState<ChiTietHopDongFull | null>(null);
+export default function XuatBanCungModal({
+  maHDT,
+  onClose,
+}: XuatBanCungModalProps) {
+  const { showError } = useAlertModal();
+  const [chiTietBanCung, setChiTietBanCung] =
+    useState<ChiTietHopDongFull | null>(null);
   const [dangChuanBi, setDangChuanBi] = useState<boolean>(false);
 
   useEffect(() => {
@@ -20,16 +27,34 @@ export default function XuatBanCungModal({ maHDT, onClose }: XuatBanCungModalPro
       return;
     }
 
+    let isCancelled = false;
     setDangChuanBi(true);
+
     hopDongService
       .xemChiTiet(maHDT)
-      .then((data) => setChiTietBanCung(data))
-      .catch((error: any) => {
-        alert(error.message || 'Không thể chuẩn bị file hợp đồng để tải về');
-        onClose();
+      .then((data) => {
+        if (!isCancelled) {
+          setChiTietBanCung(data);
+        }
       })
-      .finally(() => setDangChuanBi(false));
-  }, [maHDT]);
+      .catch((error: any) => {
+        if (!isCancelled) {
+          showError(
+            error?.message || 'Không thể chuẩn bị file hợp đồng để tải về'
+          );
+          onClose();
+        }
+      })
+      .finally(() => {
+        if (!isCancelled) {
+          setDangChuanBi(false);
+        }
+      });
+
+    return () => {
+      isCancelled = true;
+    };
+  }, [maHDT, onClose, showError]);
 
   if (!maHDT) return null;
 
@@ -45,14 +70,17 @@ export default function XuatBanCungModal({ maHDT, onClose }: XuatBanCungModalPro
 
   if (!chiTietBanCung) return null;
 
+  const handleClose = () => {
+    setChiTietBanCung(null);
+    onClose();
+  };
+
   return (
     <HopDongPdfModal
       hopDong={chiTietBanCung}
       tuDongTaiPdf={true}
-      onClose={() => {
-        setChiTietBanCung(null);
-        onClose();
-      }}
+      onAfterAutoDownload={handleClose}
+      onClose={handleClose}
     />
   );
 }

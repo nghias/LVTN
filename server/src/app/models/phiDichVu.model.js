@@ -2,7 +2,6 @@
 const db = require('../../database/db');
 
 const PhiDichVuModel = {
-  // 1. Lấy tất cả dịch vụ / phụ phí (có hỗ trợ tìm kiếm theo từ khóa)
   getAll: async (search = '') => {
     let sql = `
       SELECT MaDV, TenDV, DonGia, DonViTinh, MoTa
@@ -26,7 +25,6 @@ const PhiDichVuModel = {
     return rows;
   },
 
-  // 2. Lấy dịch vụ theo MaDV
   getById: async (maDV) => {
     const sql = `
       SELECT MaDV, TenDV, DonGia, DonViTinh, MoTa
@@ -38,7 +36,6 @@ const PhiDichVuModel = {
     return rows[0] || null;
   },
 
-  // 3. Kiểm tra trùng tên dịch vụ (dùng khi Thêm mới hoặc Sửa)
   getByName: async (tenDV, excludeMaDV = null) => {
     let sql = `
       SELECT MaDV, TenDV, DonGia, DonViTinh, MoTa
@@ -57,23 +54,31 @@ const PhiDichVuModel = {
     return rows[0] || null;
   },
 
-  // 4. Thêm dịch vụ mới
   create: async ({ TenDV, DonGia, DonViTinh, MoTa }) => {
+    const donGiaNum = Number(DonGia);
+    if (!Number.isFinite(donGiaNum) || donGiaNum < 0) {
+      throw new Error('Đơn giá dịch vụ phải là số không âm hợp lệ!');
+    }
+
     const sql = `
       INSERT INTO PhiDichVu (TenDV, DonGia, DonViTinh, MoTa)
       VALUES (?, ?, ?, ?)
     `;
     const [result] = await db.execute(sql, [
       String(TenDV).trim(),
-      Number(DonGia) || 0,
+      donGiaNum,
       String(DonViTinh).trim(),
       MoTa ? String(MoTa).trim() : '',
     ]);
     return result.insertId;
   },
 
-  // 5. Cập nhật dịch vụ
   update: async (maDV, { TenDV, DonGia, DonViTinh, MoTa }) => {
+    const donGiaNum = Number(DonGia);
+    if (!Number.isFinite(donGiaNum) || donGiaNum < 0) {
+      throw new Error('Đơn giá dịch vụ phải là số không âm hợp lệ!');
+    }
+
     const sql = `
       UPDATE PhiDichVu
       SET TenDV = ?, DonGia = ?, DonViTinh = ?, MoTa = ?
@@ -81,7 +86,7 @@ const PhiDichVuModel = {
     `;
     const [result] = await db.execute(sql, [
       String(TenDV).trim(),
-      Number(DonGia) || 0,
+      donGiaNum,
       String(DonViTinh).trim(),
       MoTa ? String(MoTa).trim() : '',
       Number(maDV),
@@ -89,7 +94,6 @@ const PhiDichVuModel = {
     return result.affectedRows > 0;
   },
 
-  // 6. Xóa dịch vụ
   delete: async (maDV) => {
     const sql = `DELETE FROM PhiDichVu WHERE MaDV = ?`;
     const [result] = await db.execute(sql, [Number(maDV)]);

@@ -8,9 +8,27 @@ import {
   chuanHoaNFC,
 } from '@/utils/hopDongNguoiThue.util';
 
+const getTodayLocalYMD = () => {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const addDaysLocalYMD = (days: number) => {
+  const d = new Date();
+  d.setDate(d.getDate() + days);
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
 interface YeuCauHuyHopDongModalProps {
   open: boolean;
   chiTiet: ChiTietHopDongNguoiThue | null;
+  vaiTro?: string;
   submitting: boolean;
   onClose: () => void;
   onSubmit: (payload: {
@@ -25,6 +43,7 @@ interface YeuCauHuyHopDongModalProps {
 export default function YeuCauHuyHopDongModal({
   open,
   chiTiet,
+  vaiTro = 'DaiDien',
   submitting,
   onClose,
   onSubmit,
@@ -35,12 +54,14 @@ export default function YeuCauHuyHopDongModal({
   const [ghiChuThem, setGhiChuThem] = useState<string>('');
   const [dongYDieuKhoan, setDongYDieuKhoan] = useState<boolean>(false);
 
+  const todayYMD = getTodayLocalYMD();
+  const laDaiDien = vaiTro === 'DaiDien';
+
   useEffect(() => {
     if (open) {
-      const next30Days = new Date();
-      next30Days.setDate(next30Days.getDate() + 30);
-      setNgayDuKienTraPhong(next30Days.toISOString().split('T')[0]);
+      setNgayDuKienTraPhong(addDaysLocalYMD(30));
       setLyDoHuy('');
+      setSdtLienHe('');
       setGhiChuThem('');
       setDongYDieuKhoan(false);
     }
@@ -65,10 +86,14 @@ export default function YeuCauHuyHopDongModal({
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-100 bg-white px-5 py-4">
           <div>
             <span className="text-[11px] font-bold uppercase text-rose-600">
-              Thông báo chấm dứt thuê phòng
+              {laDaiDien
+                ? 'Thông báo chấm dứt thuê phòng'
+                : 'Thông báo chuyển đi khỏi phòng'}
             </span>
-            <h3 className="text:xs font-bold text-slate-900">
-              Yêu cầu hủy Hợp đồng
+            <h3 className="text-base font-bold text-slate-900">
+              {laDaiDien
+                ? `Yêu cầu hủy Hợp đồng #${chiTiet.MaHDT}`
+                : `Yêu cầu rời phòng — HĐ #${chiTiet.MaHDT}`}
             </h3>
           </div>
           <button
@@ -82,25 +107,26 @@ export default function YeuCauHuyHopDongModal({
 
         <form onSubmit={handleFormSubmit} className="p-5 space-y-4">
           <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-900 space-y-1">
-            <p className="font-bold">Lưu ý về quy trình báo trả phòng:</p>
+            <p className="font-bold">Lưu ý về quy trình báo rời phòng:</p>
             <p>
               Yêu cầu của bạn sẽ được gửi trực tiếp qua hệ thống{' '}
               <strong>Thông báo</strong> tới Quản lý khu trọ (
-              <strong>{chuanHoaNFC(chiTiet.TenKhu)}</strong>) và Chủ trọ để sắp xếp
-              lịch nghiệm thu phòng, chốt chỉ số điện nước và hoàn trả tiền cọc theo
-              điều khoản hợp đồng.
+              <strong>{chuanHoaNFC(chiTiet.TenKhu)}</strong>) và Chủ trọ để sắp
+              xếp lịch nghiệm thu, chốt chỉ số điện nước, xóa tạm trú và hoàn trả
+              tiền cọc (nếu có) theo điều khoản hợp đồng.
             </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="mb-1 block text-xs font-bold text-slate-700">
-                Ngày dự kiến trả phòng <span className="text-rose-500">*</span>
+                {laDaiDien ? 'Ngày dự kiến trả phòng' : 'Ngày dự kiến rời phòng'}{' '}
+                <span className="text-rose-500">*</span>
               </label>
               <input
                 type="date"
                 required
-                min={new Date().toISOString().split('T')[0]}
+                min={todayYMD}
                 value={ngayDuKienTraPhong}
                 onChange={(e) => setNgayDuKienTraPhong(e.target.value)}
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs focus:border-[#00E6B8] focus:bg-white focus:outline-none"
@@ -139,14 +165,14 @@ export default function YeuCauHuyHopDongModal({
             </div>
 
             <label className="mb-1 block text-xs font-bold text-slate-700">
-              Lý do xin hủy hợp đồng chi tiết <span className="text-rose-500">*</span>
+              Lý do chi tiết <span className="text-rose-500">*</span>
             </label>
             <textarea
               rows={3}
               required
               value={lyDoHuy}
               onChange={(e) => setLyDoHuy(e.target.value)}
-              placeholder="Nhập rõ lý do bạn muốn chấm dứt hợp đồng thuê phòng..."
+              placeholder="Nhập rõ lý do bạn muốn chấm dứt hợp đồng / rời phòng..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs focus:border-[#00E6B8] focus:bg-white focus:outline-none"
             />
           </div>
@@ -172,10 +198,12 @@ export default function YeuCauHuyHopDongModal({
               className="mt-0.5 h-4 w-4 rounded accent-[#0F172A]"
             />
             <span className="text-xs leading-relaxed text-slate-700">
-              Tôi xác nhận gửi thông báo yêu cầu chấm dứt Hợp đồng{' '}
-              (Phòng{' '}
-              <strong>{chuanHoaNFC(chiTiet.TenPhong)}</strong>) tới Quản lý khu trọ và
-              Chủ trọ.
+              Tôi xác nhận gửi thông báo{' '}
+              {laDaiDien
+                ? `yêu cầu chấm dứt Hợp đồng #${chiTiet.MaHDT}`
+                : `yêu cầu rời khỏi phòng (Hợp đồng #${chiTiet.MaHDT})`}{' '}
+              (Phòng <strong>{chuanHoaNFC(chiTiet.TenPhong)}</strong>) tới Quản
+              lý khu trọ và Chủ trọ.
             </span>
           </label>
 
@@ -192,7 +220,9 @@ export default function YeuCauHuyHopDongModal({
               disabled={submitting}
               className="rounded-xl bg-[#00F5C4] hover:bg-[#00E0B0] disabled:opacity-50 px-5 py-2.5 text-xs font-bold text-slate-900 shadow-2xs cursor-pointer"
             >
-              {submitting ? 'Đang gửi thông báo...' : 'Gửi yêu cầu tới Ban quản lý'}
+              {submitting
+                ? 'Đang gửi thông báo...'
+                : 'Gửi yêu cầu tới Ban quản lý'}
             </button>
           </div>
         </form>

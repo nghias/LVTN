@@ -1,9 +1,11 @@
+// client/src/app/chuTro/hopDong/chiTiet/page.tsx
 "use client";
 
 import React, { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
+import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
 import { ChiTietHopDongFull } from "@/types/hopDong.type";
 import { HopDongA4View } from "@/components/features/hopDong/HopDongPdf";
@@ -17,15 +19,14 @@ function NoiDungChiTietHopDong() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
+  const { showError } = useAlertModal();
 
-  // Lấy mã hợp đồng từ URL (?id=... hoặc ?maHDT=...)
   const rawId =
     searchParams.get("id") ||
     searchParams.get("maHDT") ||
     (params?.id as string);
   const maHDT = rawId ? Number(rawId) : null;
 
-  // Ref dùng riêng cho việc xuất file PDF chuẩn khổ A4
   const pdfExportRef = useRef<HTMLDivElement>(null);
   const paperContentRef = useRef<HTMLDivElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
@@ -50,28 +51,44 @@ function NoiDungChiTietHopDong() {
   const [dangTaoPdf, setDangTaoPdf] = useState<boolean>(false);
   const [dangTaiVe, setDangTaiVe] = useState<boolean>(false);
 
+  // Dọn bộ nhớ Blob URL khi rời trang
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
+    };
+  }, [pdfBlobUrl]);
+
   // 1. Tải dữ liệu chi tiết hợp đồng
   useEffect(() => {
     if (!maHDT) {
-      alert("Không tìm thấy mã hợp đồng cần xem!");
-      router.back();
+      showError("Không tìm thấy mã hợp đồng cần xem!");
+      router.push("/chuTro/hopDong");
       return;
     }
 
+    let active = true;
     setDangTaiDuLieu(true);
     hopDongService
       .xemChiTiet(maHDT)
       .then((data) => {
-        setHopDong(data);
+        if (active) setHopDong(data);
       })
       .catch((error: any) => {
-        alert(error.message || "Không thể tải chi tiết hợp đồng");
-        router.back();
+        if (active) {
+          showError(error?.message || "Không thể tải chi tiết hợp đồng");
+          router.push("/chuTro/hopDong");
+        }
       })
-      .finally(() => setDangTaiDuLieu(false));
-  }, [maHDT, router]);
+      .finally(() => {
+        if (active) setDangTaiDuLieu(false);
+      });
 
-  // 2. Tính toán tỷ lệ co giãn tờ giấy A4 trên màn hình điện thoại
+    return () => {
+      active = false;
+    };
+  }, [maHDT, router, showError]);
+
+  // 2. Tính toán tỷ lệ co giãn tờ giấy A4 trên điện thoại
   useEffect(() => {
     const capNhatKichThuocManHinh = () => {
       const width = window.innerWidth;
@@ -82,7 +99,7 @@ function NoiDungChiTietHopDong() {
         setCheDoXem("TRUC_TIEP");
       }
 
-      const A4_WIDTH_PX = 794; // 210mm ~ 794px
+      const A4_WIDTH_PX = 794;
       const containerWidth =
         previewContainerRef.current?.clientWidth || width - 16;
 
@@ -194,9 +211,9 @@ function NoiDungChiTietHopDong() {
   }, [hopDong, tabHienThi, cheDoXem, laManHinhNho]);
 
   const tatCaThanhVien =
-    hopDong?.ThanhVienCungPhong && hopDong.ThanhVienCungPhong.length > 0
-      ? hopDong.ThanhVienCungPhong
-      : hopDong?.DanhSachThanhVien || [];
+    hopDong?.DanhSachThanhVien && hopDong.DanhSachThanhVien.length > 0
+      ? hopDong.DanhSachThanhVien
+      : hopDong?.ThanhVienCungPhong || [];
 
   const nguoiDaiDien =
     tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien") || tatCaThanhVien[0];
@@ -219,7 +236,7 @@ function NoiDungChiTietHopDong() {
         .save();
     } catch (err) {
       console.error("Lỗi khi tải file PDF:", err);
-      alert("Không thể tải file PDF. Vui lòng thử lại.");
+      showError("Không thể tải file PDF. Vui lòng thử lại.");
     } finally {
       setDangTaiVe(false);
     }
@@ -232,7 +249,6 @@ function NoiDungChiTietHopDong() {
           <QuanLyHeader user={user} />
 
           <main className="mx-auto max-w-360 px-2.5 py-4 sm:px-5 sm:py-6">
-            {/* Thanh điều hướng & công cụ trên cùng */}
             <div className="mb-4 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
@@ -245,15 +261,18 @@ function NoiDungChiTietHopDong() {
                   </button>
 
                   {hopDong && (
-                    <div>
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h1 className="text-base font-bold text-slate-900 sm:text-xl">
-                          Hợp Đồng Thuê Phòng
-                        </h1>
-                        <span className="rounded-full border border-[#00FFCC] bg-[#00FFCC]/30 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
-                          {nfc(hopDong.TenPhong)} {nfc(hopDong.TenKhu)}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h1 className="text-base font-bold text-slate-900 sm:text-xl">
+                        Hợp Đồng #{hopDong.MaHDT}
+                      </h1>
+                      <span className="rounded-full border border-[#00FFCC] bg-[#00FFCC]/30 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
+                        {nfc(hopDong.TenPhong)} • {nfc(hopDong.TenKhu)}
+                      </span>
+                      {hopDong.MaHDTCu && (
+                        <span className="rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
+                          Gia hạn từ HĐ #{hopDong.MaHDTCu}
                         </span>
-                      </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -332,7 +351,6 @@ function NoiDungChiTietHopDong() {
               </div>
             </div>
 
-            {/* Nội dung hiển thị Hợp đồng */}
             {dangTaiDuLieu ? (
               <div className="flex h-80 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-slate-600 shadow-2xs">
                 <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00F5C4] border-t-[#0F172A]" />
@@ -393,7 +411,6 @@ function NoiDungChiTietHopDong() {
                   </div>
                 )}
 
-                {/* Khung A4 ẩn chuẩn kích thước dùng riêng cho html2pdf khi bấm Tải PDF */}
                 <div className="pointer-events-none fixed top-0 -left-[9999px] w-[177mm] bg-white text-black">
                   <HopDongA4View
                     hopDong={hopDong}

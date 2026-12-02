@@ -55,7 +55,7 @@ export default function SuaKhachThuePage() {
       backHref="/chuTro/khachThue"
       backLabel="Quay lại danh sách Khách thuê"
       title="Chỉnh Sửa Hồ Sơ Khách Thuê"
-      subtitle="Cập nhật thông tin định danh cá nhân và tài khoản khách thuê"
+      subtitle="Cập nhật hồ sơ định danh cá nhân (Tên tài khoản đăng nhập được cố định)"
       maxWidth="max-w-4xl"
       loading={loading}
       loadingText="Đang tải thông tin khách thuê..."

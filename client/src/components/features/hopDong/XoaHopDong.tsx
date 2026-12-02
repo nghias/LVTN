@@ -1,8 +1,10 @@
+// client/src/components/features/hopDong/XoaHopDong.tsx
 'use client';
 
 import React, { useState } from 'react';
 import { hopDongService } from '@/services/hopDong.service';
 import { HopDongItem } from '@/types/hopDong.type';
+import { useAlertModal } from '@/components/common/AlertModalProvider';
 
 interface XoaHopDongModalProps {
   hopDongCanXoa: HopDongItem | null;
@@ -15,6 +17,7 @@ export default function XoaHopDongModal({
   onClose,
   onSuccess,
 }: XoaHopDongModalProps) {
+  const { showSuccess, showError } = useAlertModal();
   const [dangXoa, setDangXoa] = useState<boolean>(false);
 
   if (!hopDongCanXoa) return null;
@@ -23,11 +26,11 @@ export default function XoaHopDongModal({
     setDangXoa(true);
     try {
       const res = await hopDongService.xoaHopDong(hopDongCanXoa.MaHDT);
-      alert(res.thongBao);
+      showSuccess(res.thongBao || 'Đã xóa hợp đồng thành công!', 'Thành công', 1.4);
       onSuccess();
       onClose();
     } catch (error: any) {
-      alert(error.message || 'Lỗi khi xóa hợp đồng');
+      showError(error?.message || 'Không thể xóa hợp đồng này.');
     } finally {
       setDangXoa(false);
     }
@@ -41,14 +44,16 @@ export default function XoaHopDongModal({
             !
           </div>
           <div>
-            <h3 className="text-lg font-bold text-[#0F172A]">Xác Nhận Xóa Hợp Đồng</h3>
+            <h3 className="text-lg font-bold text-[#0F172A]">
+              Xác Nhận Xóa Hợp Đồng
+            </h3>
             <p className="text-xs text-slate-500">
-              Thao tác này sẽ xóa dữ liệu hợp đồng khỏi hệ thống
+              Thao tác này sẽ xóa vĩnh viễn hợp đồng khỏi hệ thống
             </p>
           </div>
         </div>
 
-        <div className="mb-6 rounded-xl border border-emerald-200 bg-[#ECFDF5]/60 p-4 text-sm text-[#0F172A]">
+        <div className="mb-4 rounded-xl border border-emerald-200 bg-[#ECFDF5]/60 p-4 text-sm text-[#0F172A]">
           <p className="mb-1">
             Mã hợp đồng:{' '}
             <strong className="text-[#059669]">
@@ -56,11 +61,17 @@ export default function XoaHopDongModal({
             </strong>
           </p>
           <p className="mb-1">
-            Phòng thuê: <strong>{hopDongCanXoa.TenPhong}</strong> ({hopDongCanXoa.TenKhu})
+            Phòng thuê: <strong>{hopDongCanXoa.TenPhong}</strong> (
+            {hopDongCanXoa.TenKhu})
           </p>
           <p>
-            Người đại diện: <strong>{hopDongCanXoa.TenDaiDien || 'Chưa cập nhật'}</strong>
+            Người đại diện:{' '}
+            <strong>{hopDongCanXoa.TenDaiDien || 'Chưa cập nhật'}</strong>
           </p>
+        </div>
+
+        <div className="mb-6 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
+          Lưu ý: Hợp đồng đã phát sinh hóa đơn, có hợp đồng nối tiếp hoặc có khách đang còn hạn tạm trú sẽ không thể xóa cứng. Hãy dùng chức năng <b>Sửa → Đã hủy</b> để bảo toàn lịch sử.
         </div>
 
         <div className="flex justify-end gap-3">
@@ -68,7 +79,7 @@ export default function XoaHopDongModal({
             type="button"
             onClick={onClose}
             disabled={dangXoa}
-            className="rounded-full border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+            className="cursor-pointer rounded-full border border-slate-300 px-5 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
           >
             Hủy
           </button>
@@ -76,7 +87,7 @@ export default function XoaHopDongModal({
             type="button"
             onClick={xuLyXacNhanXoa}
             disabled={dangXoa}
-            className="rounded-full bg-rose-600 px-5 py-2 text-sm font-bold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50"
+            className="cursor-pointer rounded-full bg-rose-600 px-5 py-2 text-sm font-bold text-white shadow-xs hover:bg-rose-700 disabled:opacity-50"
           >
             {dangXoa ? 'Đang xóa...' : 'Xác nhận xóa'}
           </button>

@@ -20,12 +20,37 @@ const safeNgayVN = (
   fallback = "....../....../............",
 ): string => {
   if (!dateStr) return fallback;
+  const clean = String(dateStr).slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    const [y, m, d] = clean.split("-");
+    return `${d}/${m}/${y}`;
+  }
   const formatted = dinhDangNgayVN(dateStr);
   if (!formatted || formatted.includes("NaN") || formatted.includes("Invalid")) {
     return fallback;
   }
   return formatted;
 };
+
+const parseYMD = (raw?: string | null) => {
+  const clean = String(raw || "").slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    const [y, m, d] = clean.split("-");
+    return { ngay: d, thang: m, nam: y };
+  }
+  const now = new Date();
+  return {
+    ngay: String(now.getDate()).padStart(2, "0"),
+    thang: String(now.getMonth() + 1).padStart(2, "0"),
+    nam: String(now.getFullYear()),
+  };
+};
+
+const laDaDangKyTamTru = (tt?: string | null) =>
+  tt === "DaDangKy" || tt === "DaGiaHan";
+
+const laDaXoaTamTru = (tt?: string | null) =>
+  tt === "DaHuy" || tt === "DaHuyTamTru";
 
 interface HopDongA4ViewProps {
   hopDong: ChiTietHopDongFull;
@@ -43,13 +68,12 @@ export function HopDongA4View({
   tabHienThi = "HOP_DONG",
   contractRef,
 }: HopDongA4ViewProps) {
-  const ngayKyDate = new Date(hopDong.NgayKy || hopDong.NgayBD || new Date());
-  const validNgayKyDate = Number.isNaN(ngayKyDate.getTime())
-    ? new Date()
-    : ngayKyDate;
-  const ngayKyStr = String(validNgayKyDate.getDate()).padStart(2, "0");
-  const thangKyStr = String(validNgayKyDate.getMonth() + 1).padStart(2, "0");
-  const namKyStr = String(validNgayKyDate.getFullYear());
+  const { ngay: ngayKyStr, thang: thangKyStr, nam: namKyStr } = parseYMD(
+    hopDong.NgayKy || hopDong.NgayBD,
+  );
+  const { nam: namKyCuStr } = parseYMD(
+    (hopDong as any).NgayKyHopDongCu || hopDong.NgayKy || hopDong.NgayBD,
+  );
 
   const danhSachTVGoc = Array.isArray(hopDong.DanhSachThanhVien)
     ? hopDong.DanhSachThanhVien
@@ -58,8 +82,9 @@ export function HopDongA4View({
     ? hopDong.ThanhVienCungPhong
     : [];
 
+  // Ưu tiên DanhSachThanhVien của chính hợp đồng để giữ đủ thông tin thẻ từ RFID và đúng nhân sự của HĐ
   const tatCaThanhVien =
-    thanhVienCungPhong.length > 0 ? thanhVienCungPhong : danhSachTVGoc;
+    danhSachTVGoc.length > 0 ? danhSachTVGoc : thanhVienCungPhong;
 
   const nguoiDaiDien: ThanhVienHopDong =
     tatCaThanhVien.find((tv) => tv.MaND === maNDDungTen) ||
@@ -111,20 +136,37 @@ export function HopDongA4View({
       nfc(ti?.TenTI).toLowerCase().includes(tuKhoa.toLowerCase()),
     );
 
-  const timPhiDichVu = (tuKhoa: string) =>
-    danhSachPhiDV.find((p: any) => {
-      const ten = nfc(p?.TenDV || p?.TenPDV).toLowerCase();
-      return ten.includes(tuKhoa.toLowerCase());
-    });
-
+  const layMaDV = (dv?: any) => Number(dv?.MaDV ?? dv?.MaPDV ?? 0);
+  const layTenDV = (dv?: any) => nfc(dv?.TenDV || dv?.TenPDV);
   const layDonGiaDV = (dv?: any) => Number(dv?.DonGia ?? dv?.Gia ?? 0);
   const laySoLuongDV = (dv?: any) => Number(dv?.SoLuong ?? 1);
+
+  const timPhiDichVu = (tuKhoa: string) =>
+    danhSachPhiDV.find((p: any) =>
+      layTenDV(p).toLowerCase().includes(tuKhoa.toLowerCase()),
+    );
 
   const phiWifi =
     timPhiDichVu("wifi") || timPhiDichVu("internet") || timPhiDichVu("mạng");
   const phiRac = timPhiDichVu("rác");
   const phiGiuXe = timPhiDichVu("xe");
   const phiVeSinh = timPhiDichVu("vệ sinh") || timPhiDichVu("chiếu sáng");
+
+  // Các dịch vụ bổ sung khác ngoài 4 dịch vụ cố định (và loại trừ điện/nước đã có dòng riêng)
+  const maDVMaoDinh = new Set(
+    [phiWifi, phiRac, phiGiuXe, phiVeSinh]
+      .filter(Boolean)
+      .map((dv) => layMaDV(dv)),
+  );
+  const phiDichVuBoSung = danhSachPhiDV.filter((dv: any) => {
+    const id = layMaDV(dv);
+    const tenLower = layTenDV(dv).toLowerCase();
+    return (
+      !maDVMaoDinh.has(id) &&
+      !tenLower.includes("tiền điện") &&
+      !tenLower.includes("tiền nước")
+    );
+  });
 
   const tongSoTheTu = tatCaThanhVien.reduce(
     (sum, tv) => sum + Number(tv?.SoLuongThe || 0),
@@ -153,12 +195,13 @@ export function HopDongA4View({
     hopDong.ChiSoBanGiao?.NgayGhi || hopDong.NgayKy || hopDong.NgayBD;
 
   const hd = hopDong.HoaDonMoiNhat;
-  const thangHoaDon = hd
-    ? new Date(hd.NgayTinh).getMonth() + 1
-    : validNgayKyDate.getMonth() + 1;
-  const namHoaDon = hd
-    ? new Date(hd.NgayTinh).getFullYear()
-    : validNgayKyDate.getFullYear();
+  const hdDate = parseYMD(hd?.NgayTinh || hopDong.NgayKy || hopDong.NgayBD);
+  const thangHoaDon = hdDate.thang;
+  const namHoaDon = hdDate.nam;
+
+  const tienPhongHD = hd
+    ? Number(hd.TienPhong ?? hopDong.GiaPhong ?? 0)
+    : Number(hopDong.GiaPhong || 0);
   const cSoDienCu = hd ? Number(hd.SoDienCu) : soDienCuBanGiao;
   const cSoDienMoi = hd ? Number(hd.SoDienMoi) : soDienMoiBanGiao;
   const tieuThuDien = Math.max(0, cSoDienMoi - cSoDienCu);
@@ -171,19 +214,22 @@ export function HopDongA4View({
   const giaNuocApDung = hd ? Number(hd.GiaNuoc) : giaNuoc;
   const thanhTienNuoc = hd ? Number(hd.TienNuoc) : tieuThuNuoc * giaNuocApDung;
 
-  const maDVRac = (phiRac as any)?.MaDV ?? (phiRac as any)?.MaPDV;
-  const tienRac = phiRac ? layDonGiaDV(phiRac) * laySoLuongDV(phiRac) : 0;
-  const tienDichVuKhac = danhSachPhiDV
-    .filter((p: any) => (p.MaDV ?? p.MaPDV) !== maDVRac)
-    .reduce((sum, p) => sum + layDonGiaDV(p) * laySoLuongDV(p), 0);
+  const tongPhiDichVuDuKien = danhSachPhiDV.reduce(
+    (sum, p) => sum + layDonGiaDV(p) * laySoLuongDV(p),
+    0,
+  );
+  const tienPhuPhiHD = hd ? Number(hd.TienPhuPhi || 0) : tongPhiDichVuDuKien;
+  const tienPhatSinhHD = hd ? Number(hd.TienPhatSinh || 0) : 0;
 
   const tongCongHoaDon = hd
     ? Number(hd.TongTien)
-    : Number(hopDong.GiaPhong || 0) +
-      Number(thanhTienDien) +
-      Number(thanhTienNuoc) +
-      tienRac +
-      tienDichVuKhac;
+    : tienPhongHD +
+      thanhTienDien +
+      thanhTienNuoc +
+      tienPhuPhiHD +
+      tienPhatSinhHD;
+
+  const soDongPhuLucII = Math.max(4, tatCaThanhVien.length);
 
   return (
     <div ref={contractRef} className="a4-contract-root">
@@ -322,7 +368,7 @@ export function HopDongA4View({
               (nếu có):{" "}
               <strong>
                 {hopDong.MaHDTCu
-                  ? `${String(hopDong.MaHDTCu).padStart(3, "0")}/${namKyStr}/HĐTT`
+                  ? `${String(hopDong.MaHDTCu).padStart(3, "0")}/${namKyCuStr}/HĐTT`
                   : "Không"}
               </strong>
             </div>
@@ -505,6 +551,9 @@ export function HopDongA4View({
                 );
                 const laDaiDien =
                   tv.MaND === nguoiDaiDien.MaND || tv.VaiTro === "DaiDien";
+                const daDK = laDaDangKyTamTru(tv.TamTru);
+                const daXoa = laDaXoaTamTru(tv.TamTru);
+
                 return (
                   <tr key={idx}>
                     <td style={{ textAlign: "center" }}>
@@ -567,13 +616,13 @@ export function HopDongA4View({
                     </td>
                     <td>
                       <div>
-                        [{coDuLieu && tv.TamTru !== "DaDangKy" ? "x" : " "}]
-                        Chưa đăng ký
+                        [{coDuLieu && !daDK && !daXoa ? "x" : " "}] Chưa đăng ký
                       </div>
                       <div>
-                        [{coDuLieu && tv.TamTru === "DaDangKy" ? "x" : " "}] Đã
-                        đăng ký
+                        [{coDuLieu && daDK ? "x" : " "}] Đã đăng ký
+                        {coDuLieu && tv.TamTru === "DaGiaHan" ? " (Gia hạn)" : ""}
                       </div>
+                      {coDuLieu && daXoa && <div>[x] Đã xóa tạm trú</div>}
                     </td>
                   </tr>
                 );
@@ -605,7 +654,10 @@ export function HopDongA4View({
             sẵn các tiện ích gồm: [{coTienIch("gác") ? "x" : " "}] Gác lửng; [
             {coTienIch("máy lạnh") || coTienIch("điều hòa") ? "x" : " "}] Máy
             lạnh; [{coTienIch("tủ lạnh") ? "x" : " "}] Tủ lạnh; [
-            {coTienIch("vệ sinh") ? "x" : "x"}] Nhà vệ sinh khép kín; [
+            {coTienIch("vệ sinh") || coTienIch("wc") || coTienIch("toilet")
+              ? "x"
+              : " "}
+            ] Nhà vệ sinh khép kín; [
             {coTienIch("wifi") || coTienIch("internet") || phiWifi ? "x" : " "}]
             Internet Wifi; [{coTienIch("giặt") || coTienIch("phơi") ? "x" : " "}
             ] Khu giặt phơi chung; [{coTienIch("xe") || phiGiuXe ? "x" : " "}]
@@ -789,6 +841,23 @@ export function HopDongA4View({
                   &nbsp;[{phiVeSinh ? "x" : " "}] Có sử dụng
                 </td>
               </tr>
+              {phiDichVuBoSung.map((dv: any, idx: number) => (
+                <tr key={layMaDV(dv) || idx}>
+                  <td style={{ textAlign: "center" }}>
+                    {String(7 + idx).padStart(2, "0")}
+                  </td>
+                  <td>{layTenDV(dv)}</td>
+                  <td style={{ textAlign: "center" }}>
+                    {nfc(dv?.DonViTinh, "Phòng/Tháng")}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    <strong>{dinhDangTienVN(layDonGiaDV(dv))}</strong> đ
+                  </td>
+                  <td>
+                    Số lượng: {String(laySoLuongDV(dv)).padStart(2, "0")} &nbsp;[x] Có sử dụng
+                  </td>
+                </tr>
+              ))}
             </tbody>
           </table>
 
@@ -872,7 +941,7 @@ export function HopDongA4View({
               4.3. Quy định khi Người đại diện đứng tên Hợp đồng chuyển đi:
             </strong>{" "}
             Trường hợp Người đại diện đứng tên Hợp đồng chuyển đi và các thành
-            vien ở ghép còn lại có nhu cầu tiếp tục thuê phòng, hai bên sẽ tiến
+            viên ở ghép còn lại có nhu cầu tiếp tục thuê phòng, hai bên sẽ tiến
             hành lập biên bản thanh lý Hợp đồng hiện tại và ký kết Hợp đồng mới
             với một thành viên ở lại làm Người đại diện mới (hợp đồng mới được
             ghi nhận nối tiếp hợp đồng kỳ trước để làm căn cứ đối chiếu lịch sử
@@ -1311,11 +1380,13 @@ export function HopDongA4View({
                 </tr>
               </thead>
               <tbody>
-                {[0, 1, 2, 3].map((idx) => {
+                {Array.from({ length: soDongPhuLucII }, (_, idx) => {
                   const tv = tatCaThanhVien[idx];
                   return (
                     <tr key={idx}>
-                      <td style={{ textAlign: "center" }}>0{idx + 1}</td>
+                      <td style={{ textAlign: "center" }}>
+                        {String(idx + 1).padStart(2, "0")}
+                      </td>
                       <td>
                         {tv ? (
                           <strong>{nfc(tv.HoTen)}</strong>
@@ -1355,10 +1426,13 @@ export function HopDongA4View({
                       </td>
                       <td>
                         <div>
-                          [{tv?.TamTru === "DaDangKy" ? "x" : " "}] Đã ĐK tạm
+                          [{laDaDangKyTamTru(tv?.TamTru) ? "x" : " "}] Đã ĐK tạm
                           trú
                         </div>
-                        <div>[ ] Đã xóa tạm trú</div>
+                        <div>
+                          [{laDaXoaTamTru(tv?.TamTru) ? "x" : " "}] Đã xóa tạm
+                          trú
+                        </div>
                         <div>Ký: ...................</div>
                       </td>
                     </tr>
@@ -1429,41 +1503,54 @@ export function HopDongA4View({
             style={{
               fontWeight: "bold",
               fontSize: "14pt",
-              marginBottom: "12px",
+              marginBottom: "4px",
             }}
           >
-            HÓA ĐƠN TIỀN THÁNG {String(thangHoaDon).padStart(2, "0")}/
-            {namHoaDon} - Phòng: {nfc(hopDong.TenPhong)}
+            {hd
+              ? `HÓA ĐƠN TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(hopDong.TenPhong)}`
+              : `BẢNG DỰ TÍNH TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(hopDong.TenPhong)}`}
           </div>
+          {hd && (
+            <div style={{ fontSize: "10.5pt", fontStyle: "italic", marginBottom: "10px" }}>
+              Mã hóa đơn: #{hd.MaHD} • Ngày lập: {safeNgayVN(hd.NgayTinh)}
+            </div>
+          )}
           <div style={{ marginBottom: "6px" }}>
-            1. Tiền phòng: <strong>{dinhDangTienVN(hopDong.GiaPhong)}</strong> đ
+            1. Tiền phòng: <strong>{dinhDangTienVN(tienPhongHD)}</strong> đ
           </div>
           <div style={{ marginBottom: "6px" }}>
             2. Tiền điện (Giá: <strong>{dinhDangTienVN(giaDienApDung)}</strong>{" "}
-            đ/kWh) | Thành Tiền:{" "}
+            đ/kWh) | Thành tiền:{" "}
             <strong>{dinhDangTienVN(thanhTienDien)}</strong> đ
             <br />
             (Số cũ: <strong>{cSoDienCu}</strong> | Số mới:{" "}
             <strong>{cSoDienMoi}</strong> | Tiêu thụ:{" "}
-            <strong>{tieuThuDien}</strong>)
+            <strong>{tieuThuDien}</strong> kWh)
           </div>
           <div style={{ marginBottom: "6px" }}>
             3. Tiền nước (Giá: <strong>{dinhDangTienVN(giaNuocApDung)}</strong>{" "}
-            đ/m³) | Thành Tiền: <strong>{dinhDangTienVN(thanhTienNuoc)}</strong>{" "}
+            đ/m³) | Thành tiền: <strong>{dinhDangTienVN(thanhTienNuoc)}</strong>{" "}
             đ
             <br />
             (Số cũ: <strong>{cSoNuocCu}</strong> | Số mới:{" "}
             <strong>{cSoNuocMoi}</strong> | Tiêu thụ:{" "}
-            <strong>{tieuThuNuoc}</strong>)
+            <strong>{tieuThuNuoc}</strong> m³)
           </div>
           <div style={{ marginBottom: "6px" }}>
-            4. Tiền rác: <strong>{dinhDangTienVN(tienRac)}</strong> đ
+            4. Phí dịch vụ & phụ phí:{" "}
+            <strong>{dinhDangTienVN(tienPhuPhiHD)}</strong> đ
           </div>
-          <div style={{ marginBottom: "12px" }}>
-            5. Dịch vụ khác: <strong>{dinhDangTienVN(tienDichVuKhac)}</strong> đ
-          </div>
-          <div style={{ fontWeight: "bold", fontSize: "13.5pt" }}>
+          {tienPhatSinhHD !== 0 && (
+            <div style={{ marginBottom: "10px" }}>
+              5. Chi phí phát sinh / điều chỉnh:{" "}
+              <strong>{dinhDangTienVN(tienPhatSinhHD)}</strong> đ
+            </div>
+          )}
+          <div style={{ fontWeight: "bold", fontSize: "13.5pt", marginTop: "10px" }}>
             TỔNG CỘNG: {dinhDangTienVN(tongCongHoaDon)} đ
+          </div>
+          <div style={{ fontStyle: "italic", fontSize: "11pt", marginTop: "2px" }}>
+            (Bằng chữ: {docSoTienThanhChu(tongCongHoaDon)})
           </div>
         </div>
       )}
@@ -1476,6 +1563,7 @@ interface HopDongPdfModalProps {
   onClose: () => void;
   tuDongIn?: boolean;
   tuDongTaiPdf?: boolean;
+  onAfterAutoDownload?: () => void;
 }
 
 export default function HopDongPdfModal({
@@ -1483,6 +1571,7 @@ export default function HopDongPdfModal({
   onClose,
   tuDongIn = false,
   tuDongTaiPdf = false,
+  onAfterAutoDownload,
 }: HopDongPdfModalProps) {
   const contractRef = useRef<HTMLDivElement>(null);
   const paperRef = useRef<HTMLDivElement>(null);
@@ -1503,12 +1592,21 @@ export default function HopDongPdfModal({
   const [dangTaiVe, setDangTaiVe] = useState<boolean>(false);
   const [maNDDungTen, setMaNDDungTen] = useState<number | null>(null);
 
+  // Dọn bộ nhớ Blob URL khi đóng modal
+  useEffect(() => {
+    return () => {
+      if (pdfBlobUrl) {
+        URL.revokeObjectURL(pdfBlobUrl);
+      }
+    };
+  }, [pdfBlobUrl]);
+
   useEffect(() => {
     if (hopDong) {
       const ds =
-        hopDong.ThanhVienCungPhong && hopDong.ThanhVienCungPhong.length > 0
-          ? hopDong.ThanhVienCungPhong
-          : hopDong.DanhSachThanhVien || [];
+        hopDong.DanhSachThanhVien && hopDong.DanhSachThanhVien.length > 0
+          ? hopDong.DanhSachThanhVien
+          : hopDong.ThanhVienCungPhong || [];
       if (ds.length > 0) {
         const daiDien = ds.find((tv) => tv.VaiTro === "DaiDien") || ds[0];
         setMaNDDungTen(daiDien.MaND);
@@ -1516,7 +1614,6 @@ export default function HopDongPdfModal({
     }
   }, [hopDong]);
 
-  // Tự động co giãn tờ giấy A4 trên điện thoại
   useEffect(() => {
     const capNhatScale = () => {
       const w = window.innerWidth;
@@ -1614,30 +1711,18 @@ export default function HopDongPdfModal({
     }
   }, [hopDong, maNDDungTen, tabHienThi, cheDoXem, laManHinhNho]);
 
-  useEffect(() => {
-    if ((tuDongTaiPdf || tuDongIn) && hopDong && !daTuDongTaiRef.current) {
-      daTuDongTaiRef.current = true;
-      const timer = setTimeout(() => {
-        xuLyTaiFilePdf();
-      }, 600);
-      return () => clearTimeout(timer);
-    }
-  }, [tuDongTaiPdf, tuDongIn, hopDong]);
-
-  if (!hopDong) return null;
-
   const tatCaThanhVien =
-    hopDong.ThanhVienCungPhong && hopDong.ThanhVienCungPhong.length > 0
-      ? hopDong.ThanhVienCungPhong
-      : hopDong.DanhSachThanhVien || [];
+    hopDong?.DanhSachThanhVien && hopDong.DanhSachThanhVien.length > 0
+      ? hopDong.DanhSachThanhVien
+      : hopDong?.ThanhVienCungPhong || [];
 
   const nguoiDaiDien =
     tatCaThanhVien.find((tv) => tv.MaND === maNDDungTen) ||
     tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien") ||
     tatCaThanhVien[0];
 
-  const xuLyTaiFilePdf = async () => {
-    if (!contractRef.current) return;
+  const xuLyTaiFilePdf = async (isAuto = false) => {
+    if (!contractRef.current || !hopDong) return;
     setDangTaiVe(true);
     try {
       const html2pdfModule = (await import("html2pdf.js")).default;
@@ -1650,6 +1735,10 @@ export default function HopDongPdfModal({
         .set(layCauHinhHtml2Pdf(tenFile) as any)
         .from(contractRef.current)
         .save();
+
+      if (isAuto && onAfterAutoDownload) {
+        onAfterAutoDownload();
+      }
     } catch (err) {
       console.error("Lỗi khi tải file PDF:", err);
       alert("Không thể tải file PDF. Vui lòng thử lại.");
@@ -1657,6 +1746,18 @@ export default function HopDongPdfModal({
       setDangTaiVe(false);
     }
   };
+
+  useEffect(() => {
+    if ((tuDongTaiPdf || tuDongIn) && hopDong && !daTuDongTaiRef.current) {
+      daTuDongTaiRef.current = true;
+      const timer = setTimeout(() => {
+        xuLyTaiFilePdf(true);
+      }, 500);
+      return () => clearTimeout(timer);
+    }
+  }, [tuDongTaiPdf, tuDongIn, hopDong]);
+
+  if (!hopDong) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-[#F8FAFC]">
@@ -1714,9 +1815,9 @@ export default function HopDongPdfModal({
 
           <button
             type="button"
-            onClick={xuLyTaiFilePdf}
+            onClick={() => xuLyTaiFilePdf(false)}
             disabled={dangTaiVe}
-            className="cursor-pointer rounded-xl bg-[#00F5C4] px-3.5 py-2 text-xs font-abold text-[#0F172A] shadow-2xs hover:bg-[#00E0B0] disabled:opacity-60"
+            className="cursor-pointer rounded-xl bg-[#00F5C4] px-3.5 py-2 text-xs font-bold text-[#0F172A] shadow-2xs hover:bg-[#00E0B0] disabled:opacity-60"
           >
             {dangTaiVe ? "Đang tải..." : "Tải PDF A4"}
           </button>

@@ -1,9 +1,16 @@
 // server/src/app/controllers/hoaDon.controller.js
-const db = require('../../database/db');
 const HoaDonModel = require('../models/hoaDon.model');
 const PhatSinhModel = require('../models/phatSinh.model');
+const KhuTroModel = require('../models/khuTro.model');
+const PhongTroModel = require('../models/phongTro.model');
+const HopDongModel = require('../models/hopDong.model');
+const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
+const ChiTietPhiDichVuModel = require('../models/chiTietPhiDichVu.model');
+const PhiDichVuModel = require('../models/phiDichVu.model');
+const GiaDienNuocModel = require('../models/giaDienNuoc.model');
+const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
+const { getTodayVN } = require('../../utils/tamTru.util');
 
-// Kiểm tra hợp đồng có trạng thái đang hiệu lực
 const isActiveStatus = (hd) => {
   if (!hd) return false;
   const status = String(hd.TrangThai || '').trim();
@@ -15,79 +22,139 @@ const isActiveStatus = (hd) => {
   );
 };
 
-// Kiểm tra hợp đồng có hiệu lực trong đúng kỳ tháng (YYYY-MM) đang xét hay không
-// (Khắc phục lỗi: Tháng 12 mới thuê nhưng lại bị bắt/cho phép tạo hóa đơn tháng 10, 11)
-const isContractValidInMonth = (hd, thangNam) => {
-  if (!isActiveStatus(hd)) return false;
+// Kiểm tra hợp đồng có phạm vi thời gian phủ kỳ tháng (YYYY-MM) hay không
+// Hỗ trợ cả hợp đồng vừa chuyển HetHan (vd: hết hạn 30/11, lập hóa đơn tháng 11 vào 02/12)
+const isContractCoveringMonth = (hd, thangNam, { allowEnded = true } = {}) => {
+  if (!hd) return false;
+  const status = String(hd.TrangThai || '').trim();
+  const validStatus = allowEnded
+    ? isActiveStatus(hd) || status === 'HetHan' || status === 'DaHuy'
+    : isActiveStatus(hd);
+
+  if (!validStatus) return false;
   if (!thangNam || !/^\d{4}-\d{2}$/.test(String(thangNam))) return true;
 
   const ky = String(thangNam).trim();
-
-  // Nếu có NgayBD (YYYY-MM-DD), tháng bắt đầu hợp đồng không được lớn hơn kỳ tính hóa đơn
-  if (hd.NgayBD) {
-    const startMonth = String(hd.NgayBD).slice(0, 7);
-    if (startMonth > ky) return false;
-  }
-
-  // Nếu có NgayKT (YYYY-MM-DD), tháng kết thúc hợp đồng không được nhỏ hơn kỳ tính hóa đơn
-  if (hd.NgayKT) {
-    const endMonth = String(hd.NgayKT).slice(0, 7);
-    if (endMonth < ky) return false;
-  }
-
+  if (hd.NgayBD && String(hd.NgayBD).slice(0, 7) > ky) return false;
+  if (hd.NgayKT && String(hd.NgayKT).slice(0, 7) < ky) return false;
   return true;
+};
+
+// Chọn hợp đồng phù hợp nhất của 1 phòng trong kỳ tháng (ưu tiên ConHieuLuc & MaHDT mới nhất nếu gia hạn giữa tháng)
+const pickBestContractForMonth = (dsHopDong, maPhong, thangNam) => {
+  const candidates = dsHopDong
+    .filter(
+      (hd) =>
+        Number(hd.MaPhong) === Number(maPhong) &&
+        isContractCoveringMonth(hd, thangNam, { allowEnded: true })
+    )
+    .sort((a, b) => {
+      const aActive = isActiveStatus(a) ? 0 : 1;
+      const bActive = isActiveStatus(b) ? 0 : 1;
+      if (aActive !== bActive) return aActive - bActive;
+      return Number(b.MaHDT) - Number(a.MaHDT);
+    });
+  return candidates[0] || null;
+};
+
+// Nhận diện bản ghi chỉ số bàn giao đầu kỳ thuần túy (SoDienCu == SoDienMoi, SoNuocCu == SoNuocMoi, NgayGhi == NgayBD hợp đồng)
+const isHandoverOnlyReading = (cs, roomContracts = [], billedMaCSSet = new Set()) => {
+  if (!cs) return false;
+  if (billedMaCSSet.has(Number(cs.MaCS))) return false;
+  const zeroDiff =
+    Number(cs.SoDienCu) === Number(cs.SoDienMoi) &&
+    Number(cs.SoNuocCu) === Number(cs.SoNuocMoi);
+  if (!zeroDiff) return false;
+  const ngayGhi = String(cs.NgayGhi || '').slice(0, 10);
+  return roomContracts.some(
+    (hd) => hd.NgayBD && String(hd.NgayBD).slice(0, 10) === ngayGhi
+  );
+};
+
+// Kiểm tra 1 hóa đơn có thuộc khoảng thời gian cư trú của Khách thuê hay không
+const canTenantAccessInvoice = (hoaDon, chiSo, myStays = []) => {
+  const maPhong = Number(hoaDon.MaPhong);
+  const kyHD =
+    (hoaDon.NgayTinh && String(hoaDon.NgayTinh).slice(0, 7)) ||
+    (chiSo?.NgayGhi && String(chiSo.NgayGhi).slice(0, 7)) ||
+    '';
+
+  return myStays.some((stay) => {
+    if (Number(stay.MaPhong) !== maPhong) return false;
+    if (!kyHD) return true;
+    const startMonth = stay.startDate ? stay.startDate.slice(0, 7) : '';
+    const endMonth = stay.endDate ? stay.endDate.slice(0, 7) : '';
+    if (startMonth && kyHD < startMonth) return false;
+    if (endMonth && kyHD > endMonth) return false;
+    return true;
+  });
+};
+
+// Ghép ngày hợp lệ trong tháng YYYY-MM theo giờ VN (tránh 2026-02-31)
+const buildValidDateInMonth = (thangNam, rawNgayTinh) => {
+  if (
+    rawNgayTinh &&
+    /^\d{4}-\d{2}-\d{2}$/.test(String(rawNgayTinh)) &&
+    String(rawNgayTinh).slice(0, 7) === String(thangNam)
+  ) {
+    return String(rawNgayTinh);
+  }
+  const todayVN = getTodayVN();
+  const [y, m] = String(thangNam).split('-').map(Number);
+  const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const desiredDay = Math.min(Number(todayVN.slice(8, 10)) || 1, lastDayOfMonth);
+  return `${thangNam}-${String(desiredDay).padStart(2, '0')}`;
+};
+
+// Lấy toàn bộ phòng thông qua PhongTroModel (tương thích cả getByMaKhuIds lẫn getAll)
+const loadAllRoomsFromModel = async (dsKhuTro = []) => {
+  if (typeof PhongTroModel.getAll === 'function') {
+    return (await PhongTroModel.getAll()) || [];
+  }
+  const maKhuIds = dsKhuTro.map((k) => Number(k.MaKhu)).filter((id) => id > 0);
+  if (maKhuIds.length > 0 && typeof PhongTroModel.getByMaKhuIds === 'function') {
+    return (await PhongTroModel.getByMaKhuIds(maKhuIds)) || [];
+  }
+  return [];
 };
 
 const HoaDonController = {
   // =========================================================================
-  // HÀM NỘI BỘ: Lấy dữ liệu nền từ các bảng & Phân quyền (ChuTro, QuanLy, KhachThue)
+  // HÀM NỘI BỘ: Gọi các Model độc lập để lấy dữ liệu nền & Phân quyền
   // =========================================================================
   getSystemDataAndPermissions: async (user) => {
     const [
-      [dsKhuTro],
-      [dsPhong],
-      [dsHopDong],
-      [dsCTHDT],
-      [dsCTDichVu],
-      [dsPhiDichVu],
-      [dsGiaDienNuoc],
-      [dsChiSo],
+      dsKhuTro,
+      dsHopDong,
+      dsCTHDT,
+      dsCTDichVu,
+      dsPhiDichVu,
+      dsGiaDienNuoc,
+      dsChiSo,
     ] = await Promise.all([
-      db.execute(`SELECT * FROM KhuTro`),
-      db.execute(`SELECT * FROM Phong`),
-      db.execute(
-        `SELECT *, 
-                DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD, 
-                DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT 
-         FROM HopDongThue`
-      ),
-      db.execute(`SELECT * FROM ChiTietHopDongThue`),
-      db.execute(`SELECT * FROM ChiTietPhiDichVu`),
-      db.execute(`SELECT * FROM PhiDichVu`),
-      db.execute(
-        `SELECT MaGia, GiaDien, GiaNuoc, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung 
-         FROM GiaDienNuoc 
-         ORDER BY NgayApDung DESC, MaGia DESC`
-      ),
-      db.execute(
-        `SELECT MaCS, MaPhong, SoDienCu, SoDienMoi, SoNuocCu, SoNuocMoi, 
-                DATE_FORMAT(NgayGhi, '%Y-%m-%d') AS NgayGhi 
-         FROM ChiSoDienNuoc 
-         ORDER BY NgayGhi DESC, MaCS DESC`
-      ),
+      KhuTroModel.getAll(),
+      HopDongModel.getAll(),
+      ChiTietHopDongModel.getAll(),
+      ChiTietPhiDichVuModel.getAll(),
+      PhiDichVuModel.getAll(),
+      GiaDienNuocModel.getAll(),
+      ChiSoDienNuocModel.getAll(),
     ]);
+
+    const dsPhong = await loadAllRoomsFromModel(dsKhuTro || []);
 
     const role = user?.quyen || user?.Quyen || user?.VaiTro || '';
     const maND = Number(user?.maND || user?.MaND || 0);
 
     let allowedKhuList = [];
     let allowedRoomList = [];
+    let myStays = [];
 
     if (role === 'ChuTro') {
-      allowedKhuList = dsKhuTro;
+      allowedKhuList = dsKhuTro || [];
       allowedRoomList = dsPhong;
     } else if (role === 'QuanLy') {
-      allowedKhuList = dsKhuTro.filter(
+      allowedKhuList = (dsKhuTro || []).filter(
         (k) => Number(k.MaND || k.MaQuanLy) === maND
       );
       const allowedKhuIds = allowedKhuList.map((k) => Number(k.MaKhu));
@@ -95,21 +162,26 @@ const HoaDonController = {
         allowedKhuIds.includes(Number(p.MaKhu))
       );
     } else if (role === 'KhachThue') {
-      const myContractIds = dsCTHDT
-        .filter((ct) => Number(ct.MaND) === maND && !ct.NgayDi)
-        .map((ct) => Number(ct.MaHDT));
+      const myCTRows = (dsCTHDT || []).filter((ct) => Number(ct.MaND) === maND);
+      const roomIdSet = new Set();
 
-      const myRoomIds = dsHopDong
-        .filter((hd) => myContractIds.includes(Number(hd.MaHDT)))
-        .map((hd) => Number(hd.MaPhong));
+      for (const ct of myCTRows) {
+        const hd = (dsHopDong || []).find(
+          (h) => Number(h.MaHDT) === Number(ct.MaHDT)
+        );
+        if (!hd) continue;
+        roomIdSet.add(Number(hd.MaPhong));
+        myStays.push({
+          MaHDT: Number(hd.MaHDT),
+          MaPhong: Number(hd.MaPhong),
+          startDate: ct.NgayVao || hd.NgayBD || '',
+          endDate: ct.NgayDi || hd.NgayKT || '',
+        });
+      }
 
-      allowedRoomList = dsPhong.filter((p) =>
-        myRoomIds.includes(Number(p.MaPhong))
-      );
-      const myKhuIds = [
-        ...new Set(allowedRoomList.map((p) => Number(p.MaKhu))),
-      ];
-      allowedKhuList = dsKhuTro.filter((k) =>
+      allowedRoomList = dsPhong.filter((p) => roomIdSet.has(Number(p.MaPhong)));
+      const myKhuIds = [...new Set(allowedRoomList.map((p) => Number(p.MaKhu)))];
+      allowedKhuList = (dsKhuTro || []).filter((k) =>
         myKhuIds.includes(Number(k.MaKhu))
       );
     }
@@ -119,14 +191,15 @@ const HoaDonController = {
     return {
       role,
       maND,
-      dsKhuTro,
+      dsKhuTro: dsKhuTro || [],
       dsPhong,
-      dsHopDong,
-      dsCTHDT,
-      dsCTDichVu,
-      dsPhiDichVu,
-      dsGiaDienNuoc,
-      dsChiSo,
+      dsHopDong: dsHopDong || [],
+      dsCTHDT: dsCTHDT || [],
+      dsCTDichVu: dsCTDichVu || [],
+      dsPhiDichVu: dsPhiDichVu || [],
+      dsGiaDienNuoc: dsGiaDienNuoc || [],
+      dsChiSo: dsChiSo || [],
+      myStays,
       allowedKhuList,
       allowedRoomList,
       allowedRoomIds,
@@ -135,7 +208,6 @@ const HoaDonController = {
 
   // =========================================================================
   // HÀM NỘI BỘ: Tính toán tự động các khoản của 1 phòng trong kỳ (YYYY-MM)
-  // Chỉ tính cho phòng CÓ HỢP ĐỒNG ĐANG HIỆU LỰC TRONG ĐÚNG KỲ THÁNG ĐÓ
   // =========================================================================
   calculateRoomInvoiceData: (
     maPhong,
@@ -154,19 +226,11 @@ const HoaDonController = {
     const phong = dsPhong.find((p) => Number(p.MaPhong) === Number(maPhong));
     if (!phong) return null;
 
-    // 1. Tìm hợp đồng của phòng có hiệu lực trong đúng tháng `thangNam`
-    const hopDong = dsHopDong.find(
-      (hd) =>
-        Number(hd.MaPhong) === Number(maPhong) &&
-        isContractValidInMonth(hd, thangNam)
-    );
-
-    // Nếu trong kỳ `thangNam` phòng chưa có khách thuê (VD: tháng 10, 11 trống, tháng 12 mới thuê) -> Bỏ qua
+    const hopDong = pickBestContractForMonth(dsHopDong, maPhong, thangNam);
     if (!hopDong) return null;
 
     const khu = dsKhuTro.find((k) => Number(k.MaKhu) === Number(phong.MaKhu));
 
-    // 2. Tiền phòng (Lấy từ Hợp đồng hoặc cột Gia của bảng Phong)
     const tienPhong = Math.round(
       Number(
         hopDong?.GiaThue ??
@@ -179,7 +243,6 @@ const HoaDonController = {
       )
     );
 
-    // 3. Tính Phí dịch vụ (TienPhuPhi) từ bảng ChiTietPhiDichVu & PhiDichVu
     const chiTietDichVuPhong = [];
     let tienPhuPhi = 0;
 
@@ -209,16 +272,23 @@ const HoaDonController = {
       }
     }
 
-    // 4. Tìm chỉ số điện nước của phòng ĐÚNG TRONG THÁNG `thangNam` (YYYY-MM)
-    // Không bắt buộc phải có chỉ số của các tháng trống trước đó (tháng 10, 11)
-    const chiSoThang = dsChiSo.find(
+    // Tìm chỉ số chốt tháng của phòng trong kỳ `thangNam` (bỏ qua dòng bàn giao đầu kỳ thuần túy)
+    const roomContracts = dsHopDong.filter(
+      (hd) => Number(hd.MaPhong) === Number(maPhong)
+    );
+    const billedMaCSSet = new Set(dsHoaDon.map((h) => Number(h.MaCS)));
+
+    const chiSoTrongThang = dsChiSo.filter(
       (cs) =>
         Number(cs.MaPhong) === Number(maPhong) &&
         String(cs.NgayGhi).slice(0, 7) === String(thangNam)
     );
+    const chiSoThang =
+      chiSoTrongThang.find(
+        (cs) => !isHandoverOnlyReading(cs, roomContracts, billedMaCSSet)
+      ) || null;
 
-    // 5. Kiểm tra chặt chẽ xem phòng đã có hóa đơn trong kỳ `thangNam` chưa
-    // (So khớp theo tháng của NgayTinh, hoặc tháng của NgayGhi thuộc MaCS, hoặc trùng MaCS)
+    // Kiểm tra phòng đã có hóa đơn trong kỳ `thangNam` chưa (so khớp cả NgayTinh, MaCS và NgayGhi của MaCS)
     const hoaDonDaTao = dsHoaDon.find((hd) => {
       if (Number(hd.MaPhong) !== Number(maPhong)) return false;
 
@@ -236,12 +306,16 @@ const HoaDonController = {
       return Boolean(matchNgayTinh || matchMaCS || matchNgayGhiCS);
     });
 
-    // 6. Lấy đơn giá điện nước áp dụng
-    const mocGia = dsGiaDienNuoc[0] || {
-      MaGia: 1,
-      GiaDien: 3800,
-      GiaNuoc: 18000,
-    };
+    // Chọn mốc giá điện nước có hiệu lực trong kỳ `thangNam`
+    const mocGia =
+      dsGiaDienNuoc.find(
+        (g) => g.NgayApDung && String(g.NgayApDung).slice(0, 7) <= String(thangNam)
+      ) ||
+      dsGiaDienNuoc[dsGiaDienNuoc.length - 1] || {
+        MaGia: 1,
+        GiaDien: 3800,
+        GiaNuoc: 18000,
+      };
     const giaDien = Math.round(Number(mocGia.GiaDien) || 0);
     const giaNuoc = Math.round(Number(mocGia.GiaNuoc) || 0);
 
@@ -267,16 +341,15 @@ const HoaDonController = {
       tienNuoc = nuocTieuThu * giaNuoc;
     }
 
-    // 7. Kiểm tra điều kiện tạo hóa đơn cho kỳ `thangNam`
     let trangThaiTao = 'DU_DIEU_KIEN';
     let lyDoKhongTheTao = '';
 
     if (hoaDonDaTao) {
       trangThaiTao = 'DA_TAO';
-      lyDoKhongTheTao = `Đã lập hóa đơn trong kỳ ${thangNam}`;
+      lyDoKhongTheTao = `Đã lập hóa đơn #${hoaDonDaTao.MaHD} trong kỳ ${thangNam}`;
     } else if (!chiSoThang) {
       trangThaiTao = 'CHUA_CO_CHI_SO';
-      lyDoKhongTheTao = `Chưa ghi chỉ số điện nước kỳ ${thangNam}`;
+      lyDoKhongTheTao = `Chưa ghi chỉ số chốt điện nước kỳ ${thangNam}`;
     } else if (soDienMoi < soDienCu || soNuocMoi < soNuocCu) {
       trangThaiTao = 'CHI_SO_LOI';
       lyDoKhongTheTao = 'Chỉ số điện/nước mới nhỏ hơn chỉ số cũ';
@@ -286,11 +359,12 @@ const HoaDonController = {
 
     return {
       MaPhong: Number(phong.MaPhong),
-      TenPhong: phong.TenPhong || ``,
+      TenPhong: phong.TenPhong || `Phòng #${phong.MaPhong}`,
       MaKhu: Number(phong.MaKhu),
       TenKhu: khu ? khu.TenKhu : '',
       TrangThaiPhong: phong.TrangThai || '',
       MaHDT: Number(hopDong.MaHDT),
+      TrangThaiHopDong: hopDong.TrangThai || '',
       NgayBDHopDong: hopDong.NgayBD || null,
       NgayKTHopDong: hopDong.NgayKT || null,
       MaCS: chiSoThang ? Number(chiSoThang.MaCS) : null,
@@ -338,7 +412,16 @@ const HoaDonController = {
       ]);
 
       let data = dsHoaDonRaw
-        .filter((hd) => sys.allowedRoomIds.includes(Number(hd.MaPhong)))
+        .filter((hd) => {
+          if (!sys.allowedRoomIds.includes(Number(hd.MaPhong))) return false;
+          if (sys.role === 'KhachThue') {
+            const chiSo = sys.dsChiSo.find(
+              (cs) => Number(cs.MaCS) === Number(hd.MaCS)
+            );
+            return canTenantAccessInvoice(hd, chiSo, sys.myStays);
+          }
+          return true;
+        })
         .map((hd) => {
           const phong = sys.dsPhong.find(
             (p) => Number(p.MaPhong) === Number(hd.MaPhong)
@@ -366,7 +449,7 @@ const HoaDonController = {
 
           return {
             ...hd,
-            TenPhong: phong ? phong.TenPhong : ``,
+            TenPhong: phong ? phong.TenPhong : `Phòng #${hd.MaPhong}`,
             MaKhu: phong ? Number(phong.MaKhu) : 0,
             TenKhu: khu ? khu.TenKhu : '',
             SoDienCu: chiSo ? Number(chiSo.SoDienCu) : 0,
@@ -439,7 +522,7 @@ const HoaDonController = {
       const thangNam =
         req.query.thangNam && /^\d{4}-\d{2}$/.test(String(req.query.thangNam))
           ? String(req.query.thangNam)
-          : new Date().toISOString().slice(0, 7);
+          : getTodayVN().slice(0, 7);
       const maKhu = Number(req.query.maKhu) || 0;
 
       const sys = await HoaDonController.getSystemDataAndPermissions(req.user);
@@ -460,10 +543,11 @@ const HoaDonController = {
 
       const dsHoaDon = await HoaDonModel.getAll();
 
-      // Chỉ lấy các phòng có hợp đồng hiệu lực trong đúng tháng `thangNam`
       const validContractRoomIds = new Set(
         sys.dsHopDong
-          .filter((hd) => isContractValidInMonth(hd, thangNam))
+          .filter((hd) =>
+            isContractCoveringMonth(hd, thangNam, { allowEnded: true })
+          )
           .map((hd) => Number(hd.MaPhong))
       );
 
@@ -486,11 +570,16 @@ const HoaDonController = {
         )
         .filter(Boolean);
 
+      const giaApDung =
+        sys.dsGiaDienNuoc.find(
+          (g) => g.NgayApDung && String(g.NgayApDung).slice(0, 7) <= thangNam
+        ) || sys.dsGiaDienNuoc[sys.dsGiaDienNuoc.length - 1];
+
       return res.status(200).json({
         success: true,
         data: {
           thangNam,
-          giaApDung: sys.dsGiaDienNuoc[0],
+          giaApDung,
           khuTroList: sys.allowedKhuList.map((k) => ({
             MaKhu: Number(k.MaKhu),
             TenKhu: k.TenKhu,
@@ -509,8 +598,6 @@ const HoaDonController = {
 
   // =========================================================================
   // 3. [POST] /api/hoa-don/tao-hoa-don
-  // Tạo trực tiếp hóa đơn cho kỳ `thangNam` (không bắt tạo bù tháng trống trước đó)
-  // và chặn tuyệt đối nếu kỳ `thangNam` đã có hóa đơn.
   // =========================================================================
   taoHoaDonThang: async (req, res) => {
     try {
@@ -546,26 +633,14 @@ const HoaDonController = {
       }
 
       const dsHoaDon = await HoaDonModel.getAll();
-
-      // Đảm bảo NgayTinh luôn nằm trong kỳ `thangNam` để không bị lệch kỳ khi kiểm tra trùng
-      const defaultDay = new Date().toISOString().slice(8, 10);
-      const ngayTinhHopLe =
-        ngayTinh &&
-        /^\d{4}-\d{2}-\d{2}$/.test(String(ngayTinh)) &&
-        String(ngayTinh).slice(0, 7) === String(thangNam)
-          ? String(ngayTinh)
-          : `${thangNam}-${defaultDay}`;
+      const ngayTinhHopLe = buildValidDateInMonth(thangNam, ngayTinh);
 
       const validatedPayloads = [];
       const processedRooms = new Set();
 
       for (const item of danhSachPhongTao) {
         const maPhong = Number(item.MaPhong);
-
-        // Chặn trường hợp payload gửi trùng 1 phòng 2 lần trong cùng 1 request
-        if (processedRooms.has(maPhong)) {
-          continue;
-        }
+        if (processedRooms.has(maPhong)) continue;
         processedRooms.add(maPhong);
 
         if (!sys.allowedRoomIds.includes(maPhong)) {
@@ -576,7 +651,6 @@ const HoaDonController = {
           });
         }
 
-        // Kiểm tra trực tiếp dưới DB xem phòng đã có hóa đơn trong kỳ `thangNam` chưa
         const existingInMonth = await HoaDonModel.getByPhongAndMonth(
           maPhong,
           thangNam
@@ -594,7 +668,7 @@ const HoaDonController = {
         if (!calc || !calc.MaHDT) {
           return res.status(400).json({
             success: false,
-            message: `Phòng không có hợp đồng thuê hiệu lực trong kỳ ${thangNam}, không thể tạo hóa đơn!`,
+            message: `Phòng #${maPhong} không có hợp đồng thuê trong kỳ ${thangNam}, không thể tạo hóa đơn!`,
           });
         }
 
@@ -608,16 +682,15 @@ const HoaDonController = {
         if (calc.TrangThaiTao === 'CHUA_CO_CHI_SO' || !calc.MaCS) {
           return res.status(400).json({
             success: false,
-            message: `${calc.TenPhong} chưa có chỉ số điện nước trong tháng ${thangNam}. Vui lòng ghi điện nước tháng ${thangNam} trước khi tạo hóa đơn!`,
+            message: `${calc.TenPhong} chưa có chỉ số chốt điện nước trong tháng ${thangNam}. Vui lòng ghi điện nước tháng ${thangNam} trước khi tạo hóa đơn!`,
           });
         }
 
-        // Kiểm tra thêm: MaCS này đã từng được gắn cho hóa đơn nào khác chưa
         const existingByMaCS = await HoaDonModel.getByMaCS(calc.MaCS);
         if (existingByMaCS) {
           return res.status(400).json({
             success: false,
-            message: `Chỉ số điện nước kỳ ${thangNam} của ${calc.TenPhong} đã được lập hóa đơn!`,
+            message: `Chỉ số điện nước kỳ ${thangNam} của ${calc.TenPhong} đã được lập hóa đơn (#${existingByMaCS.MaHD})!`,
           });
         }
 
@@ -721,7 +794,15 @@ const HoaDonController = {
 
       const sys = await HoaDonController.getSystemDataAndPermissions(req.user);
 
-      if (!sys.allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
+      const chiSo = sys.dsChiSo.find(
+        (cs) => Number(cs.MaCS) === Number(hoaDon.MaCS)
+      );
+
+      if (
+        !sys.allowedRoomIds.includes(Number(hoaDon.MaPhong)) ||
+        (sys.role === 'KhachThue' &&
+          !canTenantAccessInvoice(hoaDon, chiSo, sys.myStays))
+      ) {
         return res.status(403).json({
           success: false,
           message: 'Bạn không có quyền truy cập hóa đơn của phòng này.',
@@ -734,9 +815,6 @@ const HoaDonController = {
       const khu = sys.dsKhuTro.find(
         (k) => Number(k.MaKhu) === Number(phong?.MaKhu)
       );
-      const chiSo = sys.dsChiSo.find(
-        (cs) => Number(cs.MaCS) === Number(hoaDon.MaCS)
-      );
       const mocGia =
         sys.dsGiaDienNuoc.find(
           (g) => Number(g.MaGia) === Number(hoaDon.MaGia)
@@ -747,15 +825,7 @@ const HoaDonController = {
         : '';
 
       const hopDong =
-        sys.dsHopDong.find(
-          (hd) =>
-            Number(hd.MaPhong) === Number(hoaDon.MaPhong) &&
-            isContractValidInMonth(hd, kyHoaDon)
-        ) ||
-        sys.dsHopDong.find(
-          (hd) =>
-            Number(hd.MaPhong) === Number(hoaDon.MaPhong) && isActiveStatus(hd)
-        ) ||
+        pickBestContractForMonth(sys.dsHopDong, hoaDon.MaPhong, kyHoaDon) ||
         sys.dsHopDong.find(
           (hd) => Number(hd.MaPhong) === Number(hoaDon.MaPhong)
         );
@@ -804,7 +874,7 @@ const HoaDonController = {
         success: true,
         data: {
           ...hoaDon,
-          TenPhong: phong ? phong.TenPhong : ``,
+          TenPhong: phong ? phong.TenPhong : `Phòng #${hoaDon.MaPhong}`,
           MaKhu: phong ? Number(phong.MaKhu) : 0,
           TenKhu: khu ? khu.TenKhu : '',
           DiaChiKhu: khu ? khu.DiaChi : '',
@@ -901,12 +971,11 @@ const HoaDonController = {
         });
       }
 
-      await db.execute(
-        `UPDATE ChiSoDienNuoc 
-         SET SoDienMoi = ?, SoNuocMoi = ? 
-         WHERE MaCS = ?`,
-        [dienMoi, nuocMoi, Number(hoaDon.MaCS)]
-      );
+      // Cập nhật chỉ số qua ChiSoDienNuocModel (không chạy SQL trực tiếp trong Controller)
+      await ChiSoDienNuocModel.updateReadings(hoaDon.MaCS, {
+        SoDienMoi: dienMoi,
+        SoNuocMoi: nuocMoi,
+      });
 
       const mocGia =
         sys.dsGiaDienNuoc.find(

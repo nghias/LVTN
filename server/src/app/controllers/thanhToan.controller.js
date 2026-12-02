@@ -6,16 +6,22 @@ const ThanhToanModel = require('../models/thanhToan.model');
 const ThongTinThanhToanModel = require('../models/thongTinThanhToan.model');
 const DatPhongController = require('./datPhong.controller');
 
+const ENV_PAYOS_CLIENT_ID = (process.env.PAYOS_CLIENT_ID || '').trim();
+const ENV_PAYOS_API_KEY = (process.env.PAYOS_API_KEY || '').trim();
+const ENV_PAYOS_CHECKSUM_KEY = (process.env.PAYOS_CHECKSUM_KEY || '').trim();
+
+const MIN_PAYOS_AMOUNT = 2000;
+
 // Hàm lấy bộ khóa PayOS đang hoạt động: Ưu tiên đọc từ DB (ThongTinThanhToan) -> Fallback về .env
 function resolvePayOSCredentials(thongTinNH) {
-  const clientId = (
-    thongTinNH?.PayosClientId || process.env.PAYOS_CLIENT_ID
+  const clientId = String(
+    thongTinNH?.PayosClientId || ENV_PAYOS_CLIENT_ID || ''
   ).trim();
-  const apiKey = (
-    thongTinNH?.PayosApiKey || process.env.PAYOS_API_KEY
+  const apiKey = String(
+    thongTinNH?.PayosApiKey || ENV_PAYOS_API_KEY || ''
   ).trim();
-  const checksumKey = (
-    thongTinNH?.PayosChecksumKey || process.env.PAYOS_CHECKSUM_KEY
+  const checksumKey = String(
+    thongTinNH?.PayosChecksumKey || ENV_PAYOS_CHECKSUM_KEY || ''
   ).trim();
 
   return { clientId, apiKey, checksumKey };
@@ -147,7 +153,9 @@ function verifyPayOSWebhookSignature(
   webhookBody,
   checksumKey = ENV_PAYOS_CHECKSUM_KEY
 ) {
-  if (!webhookBody || !webhookBody.data || !webhookBody.signature) return false;
+  if (!checksumKey || !webhookBody || !webhookBody.data || !webhookBody.signature) {
+    return false;
+  }
   const dataObj = webhookBody.data;
   const sortedKeys = Object.keys(dataObj).sort();
   const queryString = sortedKeys
@@ -173,6 +181,72 @@ function verifyPayOSWebhookSignature(
     .digest('hex');
 
   return computedSig === webhookBody.signature;
+}
+
+// Nhận diện giao dịch được sinh tự động từ PayOS (không phải yêu cầu duyệt tay)
+function isPayOSAutoTransaction(tt) {
+  if (!tt) return false;
+  if (
+    tt.OrderCode !== null &&
+    tt.OrderCode !== undefined &&
+    String(tt.OrderCode).trim() !== ''
+  ) {
+    return true;
+  }
+  if (tt.GhiChu && /\[PAYOS:\d+\]/.test(String(tt.GhiChu))) {
+    return true;
+  }
+  return false;
+}
+
+// Hàm gọi API hủy đơn PayOS cũ an toàn (Bỏ qua lỗi nếu đơn đã hết hạn/đã hủy/đã thanh toán)
+async function cancelPayOSOrderSafe(orderCode, clientId, apiKey, cancellationReason = 'Cập nhật công nợ hóa đơn') {
+  if (!orderCode || !clientId || !apiKey) return;
+  try {
+    await fetch(
+      `https://api-merchant.payos.vn/v2/payment-requests/${orderCode}/cancel`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-client-id': clientId,
+          'x-api-key': apiKey,
+        },
+        body: JSON.stringify({ cancellationReason }),
+      }
+    );
+  } catch (err) {
+    console.error(`Không thể hủy đơn PayOS #${orderCode}:`, err.message);
+  }
+}
+
+// Hủy tất cả mã QR PayOS đang chờ của 1 hóa đơn (gọi khi chủ trọ thu tiền mặt hoặc duyệt thanh toán thủ công)
+async function cancelAndCleanupPendingPayOSForInvoice(maHD, reason = 'Công nợ hóa đơn đã thay đổi') {
+  const existingList = await ThanhToanModel.getByMaHD(maHD);
+  const pendingPayOSList = existingList.filter(
+    (item) =>
+      item.PhuongThuc === 'ChuyenKhoan' &&
+      item.TrangThai === 'ChoXacNhan' &&
+      isPayOSAutoTransaction(item)
+  );
+
+  if (pendingPayOSList.length === 0) return;
+
+  const rawThongTinNH = await ThongTinThanhToanModel.getPrimary();
+  const { clientId, apiKey } = resolvePayOSCredentials(rawThongTinNH);
+
+  for (const item of pendingPayOSList) {
+    const oc = extractOrderCode(
+      item.OrderCode ?? item.orderCode,
+      item.GhiChu,
+      item.MinhChung
+    );
+    if (oc) {
+      await cancelPayOSOrderSafe(oc, clientId, apiKey, reason);
+    }
+  }
+
+  await ThanhToanModel.cleanupDuplicatePendingPayOS(maHD, null);
 }
 
 // Hàm đồng bộ lại cột TienDaTra trong bảng HoaDon an toàn
@@ -205,6 +279,98 @@ async function syncHoaDonTienDaTra(maHD) {
   }
 
   return totalPaid;
+}
+
+// Đồng bộ toàn bộ các lần chuyển khoản (đủ hoặc thiếu / nhiều đợt) của 1 orderCode từ dữ liệu PayOS
+async function syncPayOSOrderTransactions(maHD, orderCode, payosData) {
+  const status = String(payosData?.status || 'PENDING').toUpperCase();
+  const orderAmount = Math.round(Number(payosData?.amount || 0));
+  const amountPaid = Math.round(Number(payosData?.amountPaid || 0));
+  const amountRemaining = Math.max(
+    0,
+    Math.round(
+      payosData?.amountRemaining !== undefined
+        ? Number(payosData.amountRemaining)
+        : orderAmount - amountPaid
+    )
+  );
+
+  const transactions = Array.isArray(payosData?.transactions)
+    ? payosData.transactions
+    : [];
+
+  let newlyRecordedCount = 0;
+  let newlyRecordedAmount = 0;
+  let lastAtomicResult = null;
+
+  if (transactions.length > 0) {
+    for (let i = 0; i < transactions.length; i++) {
+      const tx = transactions[i];
+      const txAmount = Math.round(Number(tx?.amount || 0));
+      if (txAmount <= 0) continue;
+
+      const txRef =
+        tx?.reference ||
+        `PAYOS-${orderCode}-${txAmount}-${tx?.transactionDateTime || i + 1}`;
+      const isLastTxAndOrderPaid =
+        status === 'PAID' && i === transactions.length - 1;
+
+      const atomicRes = await ThanhToanModel.recordPayOSTransactionAtomic({
+        maHD,
+        orderCode,
+        amount: txAmount,
+        reference: txRef,
+        isOrderFullyPaid: isLastTxAndOrderPaid,
+        orderAmountRemaining: isLastTxAndOrderPaid ? 0 : amountRemaining,
+      });
+
+      lastAtomicResult = atomicRes;
+      if (atomicRes?.inserted) {
+        newlyRecordedCount += 1;
+        newlyRecordedAmount += txAmount;
+      }
+    }
+  } else if (amountPaid > 0) {
+    // Dự phòng nếu PayOS trả amountPaid > 0 nhưng chưa có mảng transactions
+    const fallbackRef = `PAYOS-${orderCode}-PAID-${amountPaid}`;
+    const atomicRes = await ThanhToanModel.recordPayOSTransactionAtomic({
+      maHD,
+      orderCode,
+      amount: amountPaid,
+      reference: fallbackRef,
+      isOrderFullyPaid: status === 'PAID',
+      orderAmountRemaining: amountRemaining,
+    });
+    lastAtomicResult = atomicRes;
+    if (atomicRes?.inserted) {
+      newlyRecordedCount += 1;
+      newlyRecordedAmount += amountPaid;
+    }
+  }
+
+  const hoaDon = await HoaDonModel.getById(maHD);
+  const tongTien = Math.round(Number(hoaDon?.TongTien || 0));
+  const totalPaid =
+    lastAtomicResult?.totalPaid !== undefined
+      ? lastAtomicResult.totalPaid
+      : await syncHoaDonTienDaTra(maHD);
+
+  const conNo = Math.max(0, tongTien - Number(totalPaid || 0));
+  const tienThua = Math.max(0, Number(totalPaid || 0) - tongTien);
+
+  return {
+    status,
+    orderAmount,
+    amountPaid,
+    amountRemaining,
+    newlyRecordedCount,
+    newlyRecordedAmount,
+    totalPaid: Number(totalPaid || 0),
+    tongTien,
+    conNo,
+    tienThua,
+    isInvoiceFullyPaid: tongTien > 0 && Number(totalPaid || 0) >= tongTien,
+  };
 }
 
 // Lấy mã OrderCode từ cột OrderCode hoặc trích xuất từ GhiChu / MinhChung
@@ -281,10 +447,14 @@ const ThanhToanController = {
         });
       }
 
-      // Kiểm tra nếu Chủ trọ có nhập khóa PayOS thì phải nhập đủ cả 3 khóa
-      const cId = PayosClientId !== undefined ? String(PayosClientId).trim() : undefined;
-      const aKey = PayosApiKey !== undefined ? String(PayosApiKey).trim() : undefined;
-      const csKey = PayosChecksumKey !== undefined ? String(PayosChecksumKey).trim() : undefined;
+      const cId =
+        PayosClientId !== undefined ? String(PayosClientId).trim() : undefined;
+      const aKey =
+        PayosApiKey !== undefined ? String(PayosApiKey).trim() : undefined;
+      const csKey =
+        PayosChecksumKey !== undefined
+          ? String(PayosChecksumKey).trim()
+          : undefined;
 
       const hasAnyKey = Boolean(cId || aKey || csKey);
       const hasAllKeys = Boolean(cId && aKey && csKey);
@@ -322,13 +492,16 @@ const ThanhToanController = {
         });
       }
 
-      // Xóa các giao dịch QR ChoXacNhan cũ để lần tạo QR kế tiếp dùng ngay tài khoản/khóa PayOS mới
+      // Chỉ xóa các giao dịch QR PayOS tự động đang chờ (giữ nguyên yêu cầu chuyển khoản thủ công)
       try {
         await db.execute(
-          `DELETE FROM ThanhToan WHERE PhuongThuc = 'ChuyenKhoan' AND TrangThai = 'ChoXacNhan'`
+          `DELETE FROM ThanhToan
+           WHERE PhuongThuc = 'ChuyenKhoan'
+             AND TrangThai = 'ChoXacNhan'
+             AND (OrderCode IS NOT NULL OR GhiChu LIKE '%[PAYOS:%')`
         );
       } catch {
-        // Bỏ qua nếu bảng không có bản ghi ChoXacNhan
+        // Bỏ qua nếu không có bản ghi
       }
 
       const updated = await ThongTinThanhToanModel.getPrimary();
@@ -415,15 +588,18 @@ const ThanhToanController = {
         const tongTien = Number(hd.TongTien) || 0;
         const tienDaTra = Number(hd.TienDaTra) || 0;
         const conNo = Math.max(0, tongTien - tienDaTra);
+        const tienThua = Math.max(0, tienDaTra - tongTien);
 
         const gdCuaHD = thanhToans.filter(
           (tt) => Number(tt.MaHD) === Number(hd.MaHD)
         );
+        // Chỉ tính là "Chờ xác nhận" đối với giao dịch thủ công (không tính mã QR PayOS đang chờ quét)
         const coChoXacNhan = gdCuaHD.some(
           (tt) =>
-            tt.TrangThai === 'ChoXacNhan' ||
-            tt.TrangThai === 0 ||
-            tt.TrangThai === '0'
+            (tt.TrangThai === 'ChoXacNhan' ||
+              tt.TrangThai === 0 ||
+              tt.TrangThai === '0') &&
+            !isPayOSAutoTransaction(tt)
         );
 
         let trangThaiThanhToan = 'ChuaThanhToan';
@@ -438,6 +614,7 @@ const ThanhToanController = {
           TongTien: tongTien,
           TienDaTra: tienDaTra,
           ConNo: conNo,
+          TienThua: tienThua,
           TrangThaiThanhToan: trangThaiThanhToan,
           CoGiaoDichChoXacNhan: coChoXacNhan,
           MaKhu: room ? Number(room.MaKhu) : null,
@@ -469,6 +646,7 @@ const ThanhToanController = {
           TongTienHoaDon: hdInfo?.TongTien || 0,
           OrderCode: resolvedOrderCode,
           orderCode: resolvedOrderCode,
+          isPayOSAuto: isPayOSAutoTransaction(tt),
         };
       });
 
@@ -552,6 +730,7 @@ const ThanhToanController = {
       const tongTien = Number(hoaDon.TongTien) || 0;
       const tienDaTra = Number(hoaDon.TienDaTra) || 0;
       const conNo = Math.max(0, tongTien - tienDaTra);
+      const tienThua = Math.max(0, tienDaTra - tongTien);
 
       return res.status(200).json({
         success: true,
@@ -561,6 +740,7 @@ const ThanhToanController = {
             TongTien: tongTien,
             TienDaTra: tienDaTra,
             ConNo: conNo,
+            TienThua: tienThua,
             TenPhong: room?.TenPhong || ``,
             TenKhu: khu?.TenKhu || '',
             MaHDT: hopDongInfo?.MaHDT || null,
@@ -579,6 +759,7 @@ const ThanhToanController = {
               SoTien: Number(tt.SoTien) || 0,
               OrderCode: resolvedOrderCode,
               orderCode: resolvedOrderCode,
+              isPayOSAuto: isPayOSAutoTransaction(tt),
             };
           }),
         },
@@ -604,7 +785,7 @@ const ThanhToanController = {
       }
 
       const { MaHD, SoTien, forceNew = false } = req.body;
-      const hoaDon = await HoaDonModel.getById(MaHD);
+      let hoaDon = await HoaDonModel.getById(MaHD);
       if (!hoaDon) {
         return res.status(404).json({
           success: false,
@@ -622,21 +803,126 @@ const ThanhToanController = {
         });
       }
 
+      const rawThongTinNH = await ThongTinThanhToanModel.getPrimary();
+      const { clientId, apiKey, checksumKey } =
+        resolvePayOSCredentials(rawThongTinNH);
+      const thongTinNH = sanitizeThongTinNH(rawThongTinNH, false);
+
+      // Bước 1: Kiểm tra và đồng bộ mọi giao dịch PayOS ChoXacNhan hiện có trước khi tạo mã mới
+      const existingList = await ThanhToanModel.getByMaHD(hoaDon.MaHD);
+      const pendingPayOSList = existingList.filter(
+        (item) =>
+          item.PhuongThuc === 'ChuyenKhoan' &&
+          item.TrangThai === 'ChoXacNhan' &&
+          isPayOSAutoTransaction(item)
+      );
+
+      let reusableMaTT = null;
+      let existingOrderToReuse = null;
+
+      if (pendingPayOSList.length > 0) {
+        const latestPending = pendingPayOSList[0];
+        reusableMaTT = latestPending.MaTT;
+
+        if (pendingPayOSList.length > 1) {
+          await ThanhToanModel.cleanupDuplicatePendingPayOS(
+            hoaDon.MaHD,
+            reusableMaTT
+          );
+        }
+
+        const existingOrderCode = extractOrderCode(
+          latestPending.OrderCode ?? latestPending.orderCode,
+          latestPending.GhiChu,
+          latestPending.MinhChung
+        );
+
+        if (existingOrderCode && clientId && apiKey) {
+          try {
+            const checkRes = await fetch(
+              `https://api-merchant.payos.vn/v2/payment-requests/${existingOrderCode}`,
+              {
+                method: 'GET',
+                headers: {
+                  'x-client-id': clientId,
+                  'x-api-key': apiKey,
+                },
+              }
+            );
+            const checkJson = await checkRes.json();
+
+            if (checkJson?.code === '00' && checkJson?.data) {
+              // Đồng bộ mọi khoản tiền đã về (cả PAID lẫn UNDERPAID)
+              if (
+                checkJson.data.status === 'PAID' ||
+                Number(checkJson.data.amountPaid || 0) > 0 ||
+                (Array.isArray(checkJson.data.transactions) &&
+                  checkJson.data.transactions.length > 0)
+              ) {
+                await syncPayOSOrderTransactions(
+                  hoaDon.MaHD,
+                  existingOrderCode,
+                  checkJson.data
+                );
+                // Tải lại hóa đơn sau khi đã đồng bộ công nợ mới nhất
+                hoaDon = await HoaDonModel.getById(MaHD);
+              }
+
+              // Lưu thông tin nếu đơn cũ vẫn còn PENDING và chưa phát sinh trả một phần
+              if (
+                checkJson.data.status === 'PENDING' &&
+                Number(checkJson.data.amountPaid || 0) === 0
+              ) {
+                existingOrderToReuse = {
+                  maTT: reusableMaTT,
+                  orderCode: existingOrderCode,
+                  amount: Number(checkJson.data.amount || latestPending.SoTien),
+                  data: checkJson.data,
+                };
+              }
+            }
+          } catch (err) {
+            console.error('Lỗi kiểm tra đơn PayOS cũ:', err.message);
+          }
+        }
+      }
+
       const conNo = Math.max(
         0,
-        Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra)
+        Math.round(Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra))
       );
       if (conNo <= 0) {
+        await ThanhToanModel.cleanupDuplicatePendingPayOS(hoaDon.MaHD, null);
         return res.status(400).json({
           success: false,
           message: 'Hóa đơn này đã được thanh toán đủ!',
         });
       }
 
-      const soTienThanhToan =
-        SoTien && Number(SoTien) > 0 && Number(SoTien) <= conNo
-          ? Math.round(Number(SoTien))
-          : Math.round(conNo);
+      // Kiểm tra số tiền tạo QR (cho phép tạo mã trả 1 phần từ 2.000đ đến ConNo)
+      let soTienThanhToan = conNo;
+      if (SoTien !== undefined && SoTien !== null && String(SoTien).trim() !== '') {
+        const requested = Math.round(Number(SoTien));
+        if (Number.isNaN(requested) || requested <= 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Số tiền tạo mã QR phải lớn hơn 0!',
+          });
+        }
+        if (requested > conNo) {
+          return res.status(400).json({
+            success: false,
+            message: `Số tiền tạo mã QR không được vượt quá số tiền còn nợ (${conNo.toLocaleString('vi-VN')} đ)!`,
+          });
+        }
+        if (requested < MIN_PAYOS_AMOUNT && conNo >= MIN_PAYOS_AMOUNT) {
+          return res.status(400).json({
+            success: false,
+            message: `Số tiền thanh toán qua PayOS tối thiểu là ${MIN_PAYOS_AMOUNT.toLocaleString('vi-VN')} đ!`,
+          });
+        }
+        soTienThanhToan = requested;
+      }
 
       const room = allRooms.find(
         (r) => Number(r.MaPhong) === Number(hoaDon.MaPhong)
@@ -657,126 +943,52 @@ const ThanhToanController = {
         : `HD${hoaDon.MaHD} ${tenPhong}`;
       const description = rawDesc.replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 25);
 
-      const rawThongTinNH = await ThongTinThanhToanModel.getPrimary();
-      const { clientId, apiKey, checksumKey } =
-        resolvePayOSCredentials(rawThongTinNH);
-      const thongTinNH = sanitizeThongTinNH(rawThongTinNH, false);
+      // Tái sử dụng mã QR PayOS cũ nếu cùng số tiền và vẫn đang PENDING chưa có giao dịch nào
+      if (
+        !forceNew &&
+        existingOrderToReuse &&
+        existingOrderToReuse.amount === soTienThanhToan
+      ) {
+        const d = existingOrderToReuse.data;
+        return res.status(200).json({
+          success: true,
+          message: 'Đã tải mã QR PayOS của hợp đồng & hóa đơn',
+          data: {
+            MaTT: existingOrderToReuse.maTT,
+            MaHD: hoaDon.MaHD,
+            MaHDT: maHDT,
+            OrderCode: existingOrderToReuse.orderCode,
+            orderCode: existingOrderToReuse.orderCode,
+            amount: soTienThanhToan,
+            description: d.description || description,
+            checkoutUrl: `https://pay.payos.vn/web/${d.id}`,
+            qrCode: d.qrCode || null,
+            accountNumber: d.accountNumber || thongTinNH?.STK || '0931493785',
+            accountName:
+              d.accountName || thongTinNH?.ChuTaiKhoan || 'TRAN TUAN NGHIA',
+            bin: d.bin || '970422',
+            thongTinNganHang: thongTinNH,
+            payosCreated: true,
+          },
+        });
+      }
 
-      // Bước 1: Kiểm tra giao dịch ChuyenKhoan ChoXacNhan hiện có của hóa đơn này
-      const existingList = await ThanhToanModel.getByMaHD(hoaDon.MaHD);
-      const pendingPayOSList = existingList.filter(
-        (item) =>
-          item.PhuongThuc === 'ChuyenKhoan' &&
-          item.TrangThai === 'ChoXacNhan'
-      );
-
-      let reusableMaTT = null;
-
-      if (pendingPayOSList.length > 0) {
-        const latestPending = pendingPayOSList[0];
-        reusableMaTT = latestPending.MaTT;
-
-        if (pendingPayOSList.length > 1) {
-          await ThanhToanModel.cleanupDuplicatePendingPayOS(
-            hoaDon.MaHD,
-            reusableMaTT
-          );
-        }
-
-        const existingOrderCode = extractOrderCode(
-          latestPending.OrderCode ?? latestPending.orderCode,
-          latestPending.GhiChu,
-          latestPending.MinhChung
+      // Nếu đang có đơn PayOS cũ chưa thanh toán nhưng khác số tiền -> Hủy đơn cũ trên PayOS trước khi tạo mới
+      if (existingOrderToReuse) {
+        await cancelPayOSOrderSafe(
+          existingOrderToReuse.orderCode,
+          clientId,
+          apiKey,
+          'Tạo mã QR mới với số tiền cập nhật'
         );
+      }
 
-        if (
-          !forceNew &&
-          existingOrderCode &&
-          Number(latestPending.SoTien) === soTienThanhToan
-        ) {
-          try {
-            const checkRes = await fetch(
-              `https://api-merchant.payos.vn/v2/payment-requests/${existingOrderCode}`,
-              {
-                method: 'GET',
-                headers: {
-                  'x-client-id': clientId,
-                  'x-api-key': apiKey,
-                },
-              }
-            );
-            const checkJson = await checkRes.json();
-
-            if (checkJson?.code === '00' && checkJson?.data) {
-              if (checkJson.data.status === 'PAID') {
-                await ThanhToanModel.updateStatus(reusableMaTT, {
-                  TrangThai: 'ThanhCong',
-                  OrderCode: existingOrderCode,
-                  NgayTT: true,
-                });
-                await syncHoaDonTienDaTra(hoaDon.MaHD);
-              } else if (checkJson.data.status === 'PENDING') {
-                return res.status(200).json({
-                  success: true,
-                  message: 'Đã tải mã QR PayOS của hợp đồng & hóa đơn',
-                  data: {
-                    MaTT: reusableMaTT,
-                    MaHD: hoaDon.MaHD,
-                    MaHDT: maHDT,
-                    OrderCode: existingOrderCode,
-                    orderCode: existingOrderCode,
-                    amount: soTienThanhToan,
-                    description: checkJson.data.description || description,
-                    checkoutUrl: `https://pay.payos.vn/web/${checkJson.data.id}`,
-                    qrCode: checkJson.data.qrCode || null,
-                    accountNumber:
-                      checkJson.data.accountNumber ||
-                      thongTinNH?.STK ||
-                      '0931493785',
-                    accountName:
-                      checkJson.data.accountName ||
-                      thongTinNH?.ChuTaiKhoan ||
-                      'TRAN TUAN NGHIA',
-                    bin: checkJson.data.bin || '970422',
-                    thongTinNganHang: thongTinNH,
-                    payosCreated: true,
-                  },
-                });
-              }
-            }
-          } catch (err) {
-            console.error('Lỗi kiểm tra đơn PayOS cũ:', err.message);
-          }
-
-          if (!forceNew) {
-            const createdTime = latestPending.NgayTT
-              ? new Date(latestPending.NgayTT).getTime()
-              : 0;
-            if (createdTime > 0 && Date.now() - createdTime < 60000) {
-              return res.status(200).json({
-                success: true,
-                message: 'Giữ nguyên mã giao dịch đang chờ xác nhận',
-                data: {
-                  MaTT: reusableMaTT,
-                  MaHD: hoaDon.MaHD,
-                  MaHDT: maHDT,
-                  OrderCode: existingOrderCode,
-                  orderCode: existingOrderCode,
-                  amount: soTienThanhToan,
-                  description,
-                  checkoutUrl: null,
-                  qrCode: null,
-                  accountNumber: thongTinNH?.STK || '0931493785',
-                  accountName: thongTinNH?.ChuTaiKhoan || 'TRAN TUAN NGHIA',
-                  bin: '970422',
-                  thongTinNganHang: thongTinNH,
-                  payosCreated: false,
-                  payosNote:
-                    'Đơn hàng chưa tạo được trên PayOS (Kiểm tra lại bộ khóa PayOS trong mục Thiết lập thanh toán).',
-                },
-              });
-            }
-          }
+      // Kiểm tra lại xem dòng reusableMaTT còn ở trạng thái ChoXacNhan không (có thể vừa bị chuyển sang ThanhCong ở bước đồng bộ)
+      let targetPendingMaTT = null;
+      if (reusableMaTT) {
+        const refreshed = await ThanhToanModel.getById(reusableMaTT);
+        if (refreshed && refreshed.TrangThai === 'ChoXacNhan') {
+          targetPendingMaTT = refreshed.MaTT;
         }
       }
 
@@ -786,13 +998,15 @@ const ThanhToanController = {
       );
       const clientUrl =
         process.env.CLIENT_URL || 'https://thexomtro.vercel.app';
-      const returnUrl = `${clientUrl}/chuTro/thanhToan/xacNhan/${hoaDon.MaHD}?payos=success&orderCode=${orderCode}`;
-      const cancelUrl = `${clientUrl}/chuTro/thanhToan/xacNhan/${hoaDon.MaHD}?payos=cancel`;
+      const returnUrl = `${clientUrl}/chuTro/thanhToan/xacNhan/${hoaDon.MaHD}?tab=qr&payos=success&orderCode=${orderCode}`;
+      const cancelUrl = `${clientUrl}/chuTro/thanhToan/xacNhan/${hoaDon.MaHD}?tab=qr&payos=cancel`;
 
-      let maTT = reusableMaTT;
+      let maTT = targetPendingMaTT;
       if (maTT) {
+        // BẮT BUỘC cập nhật luôn SoTien = soTienThanhToan để không giữ số tiền cũ
         await ThanhToanModel.updateStatus(maTT, {
           TrangThai: 'ChoXacNhan',
+          SoTien: soTienThanhToan,
           OrderCode: orderCode,
           MinhChung: String(orderCode),
           GhiChu: `[PAYOS:${orderCode}] Tự động xác thực ${description}`,
@@ -877,7 +1091,7 @@ const ThanhToanController = {
 
       return res.status(200).json({
         success: true,
-        message: 'Đã khởi tạo mã QR chuyển khoản theo hợp đồng',
+        message: 'Đã khởi tạo mã QR chuyển khoản dự phòng (chưa kết nối được PayOS)',
         data: {
           MaTT: maTT,
           MaHD: hoaDon.MaHD,
@@ -907,7 +1121,7 @@ const ThanhToanController = {
     }
   },
 
-  // 6. POST /api/thanh-toan/webhook
+  // 6. POST /api/thanh-toan/webhook (Hỗ trợ tự động gạch nợ cả thanh toán đủ PAID lẫn thanh toán thiếu UNDERPAID)
   handlePayOSWebhook: async (req, res) => {
     try {
       const body = req.body || {};
@@ -925,14 +1139,18 @@ const ThanhToanController = {
         });
       }
 
-      const { orderCode, reference } = body.data;
+      const { orderCode, reference, amount: webhookAmount } = body.data;
       if (!orderCode) {
         return res.status(200).json({ error: 0, success: true });
       }
-      
-      const bookingCheck = await DatPhongController.xacNhanThanhToanCocTuDong(orderCode);
-      if (bookingCheck.found) {
+
+      // Ưu tiên kiểm tra đơn đặt cọc giữ phòng (giữ nguyên nguyên tắc cọc phải đủ 100%)
+      const bookingCheck = await DatPhongController.xacNhanThanhToanCocTuDong(
+        orderCode
+      );
+      if (bookingCheck?.found) {
         return res.status(200).json({
+          error: 0,
           success: true,
           message: 'Đã xử lý Webhook PayOS cho đơn đặt cọc giữ phòng.',
         });
@@ -942,12 +1160,14 @@ const ThanhToanController = {
       const { clientId, apiKey, checksumKey } =
         resolvePayOSCredentials(rawThongTinNH);
 
-      let isVerified =
+      const isSignatureValid =
         (verifyPayOSWebhookSignature(body, checksumKey) ||
           verifyPayOSWebhookSignature(body, ENV_PAYOS_CHECKSUM_KEY)) &&
         body.code === '00';
 
-      if (!isVerified) {
+      // Luôn đối chiếu trạng thái chính xác từ PayOS API (để biết chính xác PAID vs UNDERPAID và danh sách transactions)
+      let payosOrderData = null;
+      if (clientId && apiKey) {
         try {
           const checkRes = await fetch(
             `https://api-merchant.payos.vn/v2/payment-requests/${orderCode}`,
@@ -960,12 +1180,8 @@ const ThanhToanController = {
             }
           );
           const checkJson = await checkRes.json();
-          if (
-            checkJson &&
-            checkJson.code === '00' &&
-            checkJson.data?.status === 'PAID'
-          ) {
-            isVerified = true;
+          if (checkJson?.code === '00' && checkJson?.data) {
+            payosOrderData = checkJson.data;
           }
         } catch (verifyErr) {
           console.error(
@@ -975,19 +1191,38 @@ const ThanhToanController = {
         }
       }
 
-      if (isVerified) {
+      const hasVerifiedPaymentFromAPI = Boolean(
+        payosOrderData &&
+          (payosOrderData.status === 'PAID' ||
+            payosOrderData.status === 'UNDERPAID' ||
+            Number(payosOrderData.amountPaid || 0) > 0)
+      );
+
+      if (isSignatureValid || hasVerifiedPaymentFromAPI) {
         const giaoDich = await ThanhToanModel.findByPayOSOrderCode(orderCode);
+        if (giaoDich) {
+          if (payosOrderData && hasVerifiedPaymentFromAPI) {
+            // Đồng bộ đầy đủ từng lần chuyển tiền từ PayOS API (chính xác nhất cho cả trả thiếu nhiều đợt)
+            await syncPayOSOrderTransactions(
+              giaoDich.MaHD,
+              Number(orderCode),
+              payosOrderData
+            );
+          } else if (isSignatureValid && Number(webhookAmount) > 0) {
+            // Fallback khi chữ ký Webhook hợp lệ nhưng API PayOS tạm thời không phản hồi
+            const receivedAmount = Math.round(Number(webhookAmount));
+            const expectedAmount = Math.round(Number(giaoDich.SoTien || 0));
+            const isFull = expectedAmount > 0 && receivedAmount >= expectedAmount;
 
-        if (giaoDich && giaoDich.TrangThai !== 'ThanhCong') {
-          await ThanhToanModel.updateStatus(giaoDich.MaTT, {
-            TrangThai: 'ThanhCong',
-            OrderCode: Number(orderCode),
-            MinhChung: reference || String(orderCode),
-            GhiChu: `${giaoDich.GhiChu || ''} | Đã xác thực tự động qua PayOS (Mã GD: ${reference || orderCode})`,
-            NgayTT: true,
-          });
-
-          await syncHoaDonTienDaTra(giaoDich.MaHD);
+            await ThanhToanModel.recordPayOSTransactionAtomic({
+              maHD: giaoDich.MaHD,
+              orderCode: Number(orderCode),
+              amount: receivedAmount,
+              reference: reference || `WEBHOOK-${orderCode}-${receivedAmount}`,
+              isOrderFullyPaid: isFull,
+              orderAmountRemaining: Math.max(0, expectedAmount - receivedAmount),
+            });
+          }
         }
       }
 
@@ -1006,7 +1241,7 @@ const ThanhToanController = {
     }
   },
 
-  // 7. GET /api/thanh-toan/kiem-tra-payos/:maTT
+  // 7. GET /api/thanh-toan/kiem-tra-payos/:maTT (Hỗ trợ gạch nợ 1 phần Realtime cho Polling)
   kiemTraTrangThaiPayOS: async (req, res) => {
     try {
       const maTT = Number(req.params.maTT);
@@ -1018,11 +1253,16 @@ const ThanhToanController = {
         });
       }
 
+      const hoaDonHienTai = await HoaDonModel.getById(giaoDich.MaHD);
+      const tongTienHD = Math.round(Number(hoaDonHienTai?.TongTien || 0));
+
       if (giaoDich.TrangThai === 'ThanhCong') {
         const totalPaid = await syncHoaDonTienDaTra(giaoDich.MaHD);
+        const conNo = Math.max(0, tongTienHD - Number(totalPaid || 0));
         return res.status(200).json({
           success: true,
           paid: true,
+          partialPaid: conNo > 0,
           status: 'PAID',
           orderCode: extractOrderCode(
             giaoDich.OrderCode ?? giaoDich.orderCode,
@@ -1030,7 +1270,12 @@ const ThanhToanController = {
             giaoDich.MinhChung
           ),
           tienDaTra: totalPaid,
-          message: 'Giao dịch đã được xác thực thành công!',
+          conNo,
+          tienThua: Math.max(0, Number(totalPaid || 0) - tongTienHD),
+          message:
+            conNo > 0
+              ? `Đã xác thực thanh toán một phần! Hóa đơn còn nợ ${conNo.toLocaleString('vi-VN')} đ.`
+              : 'Giao dịch đã được xác thực thành công!',
         });
       }
 
@@ -1043,7 +1288,13 @@ const ThanhToanController = {
         return res.status(200).json({
           success: true,
           paid: false,
+          partialPaid: false,
           status: 'PENDING',
+          tienDaTra: Number(hoaDonHienTai?.TienDaTra || 0),
+          conNo: Math.max(
+            0,
+            tongTienHD - Number(hoaDonHienTai?.TienDaTra || 0)
+          ),
         });
       }
 
@@ -1062,46 +1313,79 @@ const ThanhToanController = {
       );
 
       const payosInfo = await response.json();
-      if (
-        payosInfo &&
-        payosInfo.code === '00' &&
-        payosInfo.data &&
-        payosInfo.data.status === 'PAID'
-      ) {
-        const ref =
-          payosInfo.data.transactions?.[0]?.reference || String(orderCode);
+      if (payosInfo && payosInfo.code === '00' && payosInfo.data) {
+        const pData = payosInfo.data;
+        const pStatus = String(pData.status || 'PENDING').toUpperCase();
+        const hasAnyMoney =
+          pStatus === 'PAID' ||
+          pStatus === 'UNDERPAID' ||
+          Number(pData.amountPaid || 0) > 0 ||
+          (Array.isArray(pData.transactions) && pData.transactions.length > 0);
 
-        await ThanhToanModel.updateStatus(giaoDich.MaTT, {
-          TrangThai: 'ThanhCong',
-          OrderCode: Number(orderCode),
-          MinhChung: ref,
-          GhiChu: `[PAYOS:${orderCode}] Xác thực chuyển khoản tự động thành công`,
-          NgayTT: true,
-        });
+        if (hasAnyMoney) {
+          const syncRes = await syncPayOSOrderTransactions(
+            giaoDich.MaHD,
+            Number(orderCode),
+            pData
+          );
 
-        const totalPaid = await syncHoaDonTienDaTra(giaoDich.MaHD);
+          const isOrderPaid = pStatus === 'PAID' || syncRes.isInvoiceFullyPaid;
+          const isPartial =
+            !isOrderPaid &&
+            (pStatus === 'UNDERPAID' || syncRes.amountPaid > 0);
+
+          return res.status(200).json({
+            success: true,
+            paid: isOrderPaid,
+            partialPaid: isPartial,
+            status: pStatus,
+            orderCode: Number(orderCode),
+            amountPaid: syncRes.amountPaid,
+            amountRemaining: syncRes.amountRemaining,
+            newlyRecordedAmount: syncRes.newlyRecordedAmount,
+            tienDaTra: syncRes.totalPaid,
+            conNo: syncRes.conNo,
+            tienThua: syncRes.tienThua,
+            message: isOrderPaid
+              ? syncRes.conNo > 0
+                ? `Đã xác thực thanh toán đợt này thành công! Hóa đơn còn nợ ${syncRes.conNo.toLocaleString('vi-VN')} đ.`
+                : 'Xác thực chuyển khoản tự động thành công! Hóa đơn đã trả đủ.'
+              : `Đã nhận thanh toán một phần ${syncRes.amountPaid.toLocaleString('vi-VN')} đ! Hóa đơn còn nợ ${syncRes.conNo.toLocaleString('vi-VN')} đ.`,
+          });
+        }
 
         return res.status(200).json({
           success: true,
-          paid: true,
-          status: 'PAID',
+          paid: false,
+          partialPaid: false,
           orderCode: Number(orderCode),
-          tienDaTra: totalPaid,
-          message: 'Xác thực chuyển khoản tự động thành công!',
+          status: pStatus,
+          tienDaTra: Number(hoaDonHienTai?.TienDaTra || 0),
+          conNo: Math.max(
+            0,
+            tongTienHD - Number(hoaDonHienTai?.TienDaTra || 0)
+          ),
         });
       }
 
       return res.status(200).json({
         success: true,
         paid: false,
+        partialPaid: false,
         orderCode: Number(orderCode),
         status: payosInfo?.data?.status || 'PENDING',
+        tienDaTra: Number(hoaDonHienTai?.TienDaTra || 0),
+        conNo: Math.max(
+          0,
+          tongTienHD - Number(hoaDonHienTai?.TienDaTra || 0)
+        ),
       });
     } catch (error) {
       console.error('Lỗi kiemTraTrangThaiPayOS:', error);
       return res.status(200).json({
         success: true,
         paid: false,
+        partialPaid: false,
         status: 'PENDING',
       });
     }
@@ -1137,7 +1421,7 @@ const ThanhToanController = {
 
       const conNo = Math.max(
         0,
-        Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra)
+        Math.round(Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra))
       );
       if (conNo <= 0) {
         return res.status(400).json({
@@ -1147,7 +1431,14 @@ const ThanhToanController = {
       }
 
       const soTienTra =
-        SoTien && Number(SoTien) > 0 ? Number(SoTien) : conNo;
+        SoTien && Number(SoTien) > 0 ? Math.round(Number(SoTien)) : conNo;
+
+      if (soTienTra > conNo) {
+        return res.status(400).json({
+          success: false,
+          message: `Số tiền báo trả không được vượt quá số tiền còn nợ (${conNo.toLocaleString('vi-VN')} đ)!`,
+        });
+      }
 
       const maTT = await ThanhToanModel.create({
         MaHD: hoaDon.MaHD,
@@ -1217,14 +1508,29 @@ const ThanhToanController = {
 
       const conNo = Math.max(
         0,
-        Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra)
+        Math.round(Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra))
       );
-      const soTienThu = SoTien && Number(SoTien) > 0 ? Number(SoTien) : conNo;
+      if (conNo <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Hóa đơn này đã được thanh toán đủ!',
+        });
+      }
+
+      const soTienThu =
+        SoTien && Number(SoTien) > 0 ? Math.round(Number(SoTien)) : conNo;
 
       if (soTienThu <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Số tiền xác nhận thu phải lớn hơn 0',
+        });
+      }
+
+      if (soTienThu > conNo) {
+        return res.status(400).json({
+          success: false,
+          message: `Số tiền xác nhận thu (${soTienThu.toLocaleString('vi-VN')} đ) không được vượt quá công nợ hiện tại (${conNo.toLocaleString('vi-VN')} đ)!`,
         });
       }
 
@@ -1244,6 +1550,12 @@ const ThanhToanController = {
       });
 
       const totalPaid = await syncHoaDonTienDaTra(hoaDon.MaHD);
+
+      // Tự động hủy và dọn các mã QR PayOS cũ đang chờ để không còn bị lệch số tiền như P.210
+      await cancelAndCleanupPendingPayOSForInvoice(
+        hoaDon.MaHD,
+        'Đã ghi nhận thu tiền mặt trực tiếp'
+      );
 
       return res.status(201).json({
         success: true,
@@ -1298,6 +1610,13 @@ const ThanhToanController = {
         });
       }
 
+      if (giaoDich.TrangThai !== 'ChoXacNhan' && giaoDich.TrangThai !== '0') {
+        return res.status(400).json({
+          success: false,
+          message: 'Giao dịch này đã được xử lý trước đó!',
+        });
+      }
+
       const hoaDon = await HoaDonModel.getById(giaoDich.MaHD);
       if (!hoaDon) {
         return res.status(404).json({
@@ -1312,6 +1631,42 @@ const ThanhToanController = {
           success: false,
           message: 'Bạn không có quyền xác nhận giao dịch của khu trọ khác!',
         });
+      }
+
+      // Chặn duyệt tay cho đơn PayOS tự động và chặn duyệt vượt quá công nợ hiện tại
+      if (TrangThai === 'ThanhCong') {
+        if (isPayOSAutoTransaction(giaoDich)) {
+          return res.status(400).json({
+            success: false,
+            message:
+              'Giao dịch QR PayOS được xác thực tự động khi tiền vào tài khoản. Không duyệt tay giao dịch này (hãy chọn Từ chối nếu muốn hủy mã QR cũ)!',
+          });
+        }
+
+        const conNo = Math.max(
+          0,
+          Math.round(Number(hoaDon.TongTien) - Number(hoaDon.TienDaTra))
+        );
+        if (Math.round(Number(giaoDich.SoTien)) > conNo) {
+          return res.status(400).json({
+            success: false,
+            message: `Không thể duyệt! Số tiền giao dịch (${Number(giaoDich.SoTien).toLocaleString('vi-VN')} đ) lớn hơn công nợ hiện tại (${conNo.toLocaleString('vi-VN')} đ).`,
+          });
+        }
+      }
+
+      // Nếu Từ chối một mã QR PayOS cũ -> gọi API hủy luôn trên PayOS cho sạch
+      if (TrangThai === 'TuChoi' && isPayOSAutoTransaction(giaoDich)) {
+        const oc = extractOrderCode(
+          giaoDich.OrderCode ?? giaoDich.orderCode,
+          giaoDich.GhiChu,
+          giaoDich.MinhChung
+        );
+        if (oc) {
+          const rawThongTinNH = await ThongTinThanhToanModel.getPrimary();
+          const { clientId, apiKey } = resolvePayOSCredentials(rawThongTinNH);
+          await cancelPayOSOrderSafe(oc, clientId, apiKey, 'Quản lý hủy mã QR chờ');
+        }
       }
 
       const nguoiDuyet = isLandlordRole(currentUser) ? 'Chủ trọ' : 'Quản lý';
@@ -1330,6 +1685,14 @@ const ThanhToanController = {
       });
 
       const totalPaid = await syncHoaDonTienDaTra(giaoDich.MaHD);
+
+      // Nếu duyệt thành công khoản thủ công -> hủy các mã QR PayOS cũ để không lệch công nợ
+      if (TrangThai === 'ThanhCong') {
+        await cancelAndCleanupPendingPayOSForInvoice(
+          giaoDich.MaHD,
+          'Đã xác nhận thanh toán thủ công'
+        );
+      }
 
       return res.status(200).json({
         success: true,

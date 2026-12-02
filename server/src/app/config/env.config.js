@@ -32,6 +32,8 @@ module.exports = {
     apiSecret: process.env.CLOUDINARY_API_SECRET,
   },
   aesSecretKey: process.env.AES_SECRET_KEY,
+  aesSecretKey: process.env.AES_SECRET_KEY,
+  piiHmacSecret: process.env.PII_HMAC_SECRET,
   iotDeviceKey: process.env.IOT_DEVICE_KEY,
   gemini: {
     apiKey: process.env.GEMINI_API_KEY || '',

@@ -1,10 +1,10 @@
 // server/src/app/controllers/KhachThueController.js
-const bcrypt = require('bcrypt');
 const db = require('../../database/db');
 const NguoiDungModel = require('../models/nguoiDung.model');
+const { hashPassword, normalizePiiValue } = require('../../utils/crypto.util');
 
 const KhachThueController = {
-  // Lấy danh sách MaKhu mà người dùng hiện tại được phép quản lý (không phụ thuộc KhuTroModel cũ)
+  // Lấy danh sách MaKhu mà người dùng hiện tại được phép quản lý
   getAllowedKhuIds: async (userQuyen, userMaND) => {
     if (userQuyen === 'QuanLy') {
       const [rows] = await db.query(
@@ -17,7 +17,7 @@ const KhachThueController = {
     return rows.map((r) => Number(r.MaKhu));
   },
 
-  // Hàm nội bộ kiểm tra quyền thao tác trên 1 khách thuê
+  // Kiểm tra quyền thao tác trên 1 khách thuê
   verifyKhachThuePermission: async (maND, user) => {
     const allTenants = await NguoiDungModel.getAllKhachThueWithRoom();
     const tenant = allTenants.find((t) => Number(t.MaND) === Number(maND));
@@ -60,7 +60,6 @@ const KhachThueController = {
 
       let tenants = allTenants;
 
-      // Quản lý chỉ xem khách thuộc cơ sở mình phụ trách HOẶC khách chưa xếp phòng
       if (userQuyen === 'QuanLy') {
         tenants = tenants.filter(
           (t) => !t.MaKhu || allowedMaKhuIds.includes(Number(t.MaKhu))
@@ -112,7 +111,7 @@ const KhachThueController = {
       console.error('Lỗi getList KhachThue:', error);
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi tải danh sách khách thuê.',
+        message: 'Lỗi máy chủ khi tải danh sách khách thuê.',
       });
     }
   },
@@ -137,16 +136,15 @@ const KhachThueController = {
       console.error('Lỗi getDetail KhachThue:', error);
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi tải thông tin khách thuê.',
+        message: 'Lỗi máy chủ khi tải thông tin khách thuê.',
       });
     }
   },
 
-  // 3. [POST] /api/khach-thue
+  // 3. [POST] /api/khach-thue (Hệ thống tự sinh TenTK — bỏ qua TenTK nếu FE gửi lên)
   create: async (req, res) => {
     try {
       const {
-        TenTK,
         MatKhau,
         HoTen,
         GioiTinh,
@@ -160,10 +158,10 @@ const KhachThueController = {
         NgheNghiep,
       } = req.body;
 
-      if (!HoTen || !SDT || !TenTK || !MatKhau) {
+      if (!HoTen || !SDT || !MatKhau) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập đầy đủ Họ tên, Số điện thoại, Tên tài khoản và Mật khẩu!',
+          message: 'Vui lòng nhập đầy đủ Họ tên, Số điện thoại và Mật khẩu!',
         });
       }
 
@@ -174,33 +172,30 @@ const KhachThueController = {
         });
       }
 
+      const cleanSDT = normalizePiiValue(SDT, 'sdt');
+      const cleanEmail = normalizePiiValue(Email, 'email');
+      const cleanCCCD = normalizePiiValue(CCCD, 'cccd');
+
       const duplicate = await NguoiDungModel.checkDuplicateUser({
-        TenTK: String(TenTK).trim(),
-        Email: Email ? String(Email).trim() : '',
-        SDT: String(SDT).trim(),
-        CCCD: CCCD ? String(CCCD).trim() : '',
+        Email: cleanEmail,
+        SDT: cleanSDT,
+        CCCD: cleanCCCD,
       });
 
       if (duplicate) {
-        if (TenTK && duplicate.TenTK === String(TenTK).trim()) {
-          return res.status(400).json({
-            success: false,
-            message: 'Tên tài khoản đăng nhập này đã tồn tại!',
-          });
-        }
-        if (SDT && duplicate.SDT === String(SDT).trim()) {
+        if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
           return res.status(400).json({
             success: false,
             message: 'Số điện thoại này đã được đăng ký cho tài khoản khác!',
           });
         }
-        if (CCCD && duplicate.CCCD === String(CCCD).trim()) {
+        if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
           return res.status(400).json({
             success: false,
             message: 'Số CCCD này đã tồn tại trên hệ thống!',
           });
         }
-        if (Email && duplicate.Email === String(Email).trim()) {
+        if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
           return res.status(400).json({
             success: false,
             message: 'Địa chỉ Email này đã được sử dụng!',
@@ -208,42 +203,48 @@ const KhachThueController = {
         }
       }
 
-      const hashedPassword = await bcrypt.hash(String(MatKhau).trim(), 10);
+      const hashedPassword = await hashPassword(String(MatKhau).trim());
 
-      const newMaND = await NguoiDungModel.createKhachThue({
-        TenTK: String(TenTK).trim(),
-        MatKhau: hashedPassword,
-        HoTen: String(HoTen).trim(),
-        GioiTinh: GioiTinh || 'Nam',
-        NamSinh: NamSinh ? Number(NamSinh) : null,
-        CCCD: CCCD ? String(CCCD).trim() : null,
-        NgayCap: NgayCap || null,
-        NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
-        SDT: String(SDT).trim(),
-        Email: Email ? String(Email).trim() : null,
-        DiaChi: DiaChi ? String(DiaChi).trim() : null,
-        NgheNghiep: NgheNghiep ? String(NgheNghiep).trim() : null,
-      });
+      const { MaND: newMaND, TenTK: generatedTenTK } =
+        await NguoiDungModel.createKhachThue({
+          MatKhau: hashedPassword,
+          HoTen: String(HoTen).trim(),
+          GioiTinh: GioiTinh || 'Nam',
+          NamSinh: NamSinh ? Number(NamSinh) : null,
+          CCCD: cleanCCCD || null,
+          NgayCap: NgayCap || null,
+          NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
+          SDT: cleanSDT,
+          Email: cleanEmail || null,
+          DiaChi: DiaChi ? String(DiaChi).trim() : null,
+          NgheNghiep: NgheNghiep ? String(NgheNghiep).trim() : null,
+        });
 
       return res.status(201).json({
         success: true,
-        message: 'Tạo tài khoản và hồ sơ khách thuê thành công!',
-        data: { MaND: newMaND },
+        message: `Tạo tài khoản khách thuê thành công! Tên đăng nhập: ${generatedTenTK}`,
+        data: { MaND: newMaND, TenTK: generatedTenTK },
       });
     } catch (error) {
       console.error('Lỗi create KhachThue:', error);
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin Số điện thoại, CCCD hoặc Email đã tồn tại trên hệ thống!',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi tạo tài khoản khách thuê.',
+        message: 'Lỗi máy chủ khi tạo tài khoản khách thuê.',
       });
     }
   },
 
-  // 4. [PUT] /api/khach-thue/:maND
+  // 4. [PUT] /api/khach-thue/:maND (KHÓA BẤT BIẾN TenTK — không cho phép chỉnh sửa)
   update: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
-      const { error, status, tenant } =
+      const { error, status } =
         await KhachThueController.verifyKhachThuePermission(maND, req.user);
 
       if (error) {
@@ -251,7 +252,6 @@ const KhachThueController = {
       }
 
       const {
-        TenTK,
         HoTen,
         GioiTinh,
         NamSinh,
@@ -264,8 +264,6 @@ const KhachThueController = {
         NgheNghiep,
       } = req.body;
 
-      const finalTenTK = TenTK ? String(TenTK).trim() : tenant.TenTK;
-
       if (!HoTen || !SDT) {
         return res.status(400).json({
           success: false,
@@ -273,36 +271,33 @@ const KhachThueController = {
         });
       }
 
+      const cleanSDT = normalizePiiValue(SDT, 'sdt');
+      const cleanEmail = normalizePiiValue(Email, 'email');
+      const cleanCCCD = normalizePiiValue(CCCD, 'cccd');
+
       const duplicate = await NguoiDungModel.checkDuplicateUser(
         {
-          TenTK: finalTenTK,
-          Email: Email ? String(Email).trim() : '',
-          SDT: String(SDT).trim(),
-          CCCD: CCCD ? String(CCCD).trim() : '',
+          Email: cleanEmail,
+          SDT: cleanSDT,
+          CCCD: cleanCCCD,
         },
         maND
       );
 
       if (duplicate) {
-        if (finalTenTK && duplicate.TenTK === finalTenTK) {
-          return res.status(400).json({
-            success: false,
-            message: 'Tên tài khoản đăng nhập này đã được sử dụng!',
-          });
-        }
-        if (SDT && duplicate.SDT === String(SDT).trim()) {
+        if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
           return res.status(400).json({
             success: false,
             message: 'Số điện thoại này đã thuộc về người dùng khác!',
           });
         }
-        if (CCCD && duplicate.CCCD === String(CCCD).trim()) {
+        if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
           return res.status(400).json({
             success: false,
             message: 'Số CCCD này đã thuộc về người dùng khác!',
           });
         }
-        if (Email && duplicate.Email === String(Email).trim()) {
+        if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
           return res.status(400).json({
             success: false,
             message: 'Địa chỉ Email này đã thuộc về người dùng khác!',
@@ -311,15 +306,14 @@ const KhachThueController = {
       }
 
       await NguoiDungModel.updateKhachThue(maND, {
-        TenTK: finalTenTK,
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || 'Nam',
         NamSinh: NamSinh ? Number(NamSinh) : null,
-        CCCD: CCCD ? String(CCCD).trim() : null,
+        CCCD: cleanCCCD || null,
         NgayCap: NgayCap || null,
         NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
-        SDT: String(SDT).trim(),
-        Email: Email ? String(Email).trim() : null,
+        SDT: cleanSDT,
+        Email: cleanEmail || null,
         DiaChi: DiaChi ? String(DiaChi).trim() : null,
         NgheNghiep: NgheNghiep ? String(NgheNghiep).trim() : null,
       });
@@ -330,9 +324,15 @@ const KhachThueController = {
       });
     } catch (error) {
       console.error('Lỗi update KhachThue:', error);
+      if (error.code === 'ER_DUP_ENTRY') {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin Số điện thoại, CCCD hoặc Email đã thuộc về người dùng khác!',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi cập nhật thông tin khách thuê.',
+        message: 'Lỗi máy chủ khi cập nhật thông tin khách thuê.',
       });
     }
   },
@@ -356,7 +356,7 @@ const KhachThueController = {
         });
       }
 
-      const hashedPassword = await bcrypt.hash(String(rawNewPass).trim(), 10);
+      const hashedPassword = await hashPassword(String(rawNewPass).trim());
       await NguoiDungModel.updatePassword(maND, hashedPassword);
 
       return res.status(200).json({
@@ -367,7 +367,7 @@ const KhachThueController = {
       console.error('Lỗi resetPassword KhachThue:', error);
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi cấp lại mật khẩu.',
+        message: 'Lỗi máy chủ khi cấp lại mật khẩu.',
       });
     }
   },
@@ -409,7 +409,7 @@ const KhachThueController = {
       console.error('Lỗi delete KhachThue:', error);
       return res.status(500).json({
         success: false,
-        message: error.message || 'Lỗi máy chủ khi xóa khách thuê.',
+        message: 'Lỗi máy chủ khi xóa khách thuê.',
       });
     }
   },

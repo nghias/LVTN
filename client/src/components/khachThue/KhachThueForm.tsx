@@ -60,6 +60,8 @@ export default function KhachThueForm({
   const [ngheNghiep, setNgheNghiep] = useState(initialData?.ngheNghiep || '');
   const [diaChi, setDiaChi] = useState(initialData?.diaChi || '');
 
+  const currentYear2Digits = String(new Date().getFullYear()).slice(-2);
+
   useEffect(() => {
     if (!initialData) return;
     if (initialData.tenTK !== undefined) setTenTK(initialData.tenTK);
@@ -75,14 +77,9 @@ export default function KhachThueForm({
     if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
   }, [initialData]);
 
-  // Khai báo bộ luật validation cho cả 2 chế độ Thêm & Sửa
+  // Bộ luật validation (không validate tenTK vì hệ thống tự cấp phát và khóa bất biến)
   const validationRules = useMemo(
     () => ({
-      tenTK: [
-        Validators.required('tên tài khoản đăng nhập'),
-        Validators.minLength('Tên tài khoản', 3),
-        Validators.maxLength('Tên tài khoản', 100),
-      ],
       matKhau:
         mode === 'create'
           ? [
@@ -144,8 +141,8 @@ export default function KhachThueForm({
 
     if (!isValid) return;
 
+    // Không gửi TenTK lên Backend — Backend tự sinh khi tạo và bỏ qua khi sửa
     await onSubmit({
-      TenTK: tenTK.trim(),
       ...(mode === 'create' ? { MatKhau: matKhau.trim() } : {}),
       HoTen: hoTen.trim(),
       GioiTinh: gioiTinh,
@@ -177,26 +174,34 @@ export default function KhachThueForm({
             mode === 'create' ? 'sm:grid-cols-2' : ''
           } gap-4`}
         >
-          <FormField
-            label="Tên tài khoản đăng nhập"
-            required
-            error={errors.tenTK}
-          >
-            <input
-              type="text"
-              value={tenTK}
-              onChange={(e) => {
-                const val = e.target.value;
-                setTenTK(val);
-                if (errors.tenTK) validateField('tenTK', val);
-              }}
-              onBlur={() => validateField('tenTK', tenTK)}
-              placeholder="VD: example@gmail.com hoặc SĐT"
-              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
-                errors.tenTK
-              )}`}
-            />
-          </FormField>
+          {mode === 'create' ? (
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700">
+                Tên tài khoản đăng nhập
+              </label>
+              <div className="px-3.5 py-2.5 rounded-xl border border-dashed border-teal-300 bg-teal-50/60 text-xs text-slate-700 leading-relaxed">
+                <span className="font-bold text-teal-800">
+                  Tự động cấp phát ({`xt${currentYear2Digits}xxxx@thexomtro.com.vn`})
+                </span>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Hệ thống tự khởi tạo mã định danh duy nhất ngay khi lưu và cố định vĩnh viễn.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <FormField label="Tên tài khoản đăng nhập (Cố định)">
+              <input
+                type="text"
+                value={tenTK}
+                disabled
+                readOnly
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-sm font-bold text-slate-700 cursor-not-allowed"
+              />
+              <p className="text-[11px] text-slate-500 mt-1">
+                Tên đăng nhập do hệ thống tự cấp phát và không thể chỉnh sửa.
+              </p>
+            </FormField>
+          )}
 
           {mode === 'create' && (
             <FormField
@@ -303,9 +308,6 @@ export default function KhachThueForm({
               onChange={(e) => {
                 const val = e.target.value.replace(/\D/g, '');
                 setSdt(val);
-                if (mode === 'create' && (!tenTK || tenTK === sdt)) {
-                  setTenTK(val);
-                }
                 if (errors.sdt) validateField('sdt', val);
               }}
               onBlur={() => validateField('sdt', sdt)}
@@ -363,7 +365,10 @@ export default function KhachThueForm({
           </div>
 
           <div className="sm:col-span-2 lg:col-span-2">
-            <FormField label="Địa chỉ Email" error={errors.email}>
+            <FormField
+              label="Địa chỉ Email cá nhân (Nhận OTP & thông báo)"
+              error={errors.email}
+            >
               <input
                 type="email"
                 value={email}

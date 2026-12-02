@@ -1,10 +1,12 @@
-// C:\Users\nhat nguyen\Desktop\LVTN\client\src\services\hopDong.service.ts
-
+// client/src/services/hopDong.service.ts
 import { ChiTietHopDongFull, HopDongItem } from '../types/hopDong.type';
 
-const API_URL = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+const RAW_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
+const API_BASE = RAW_API.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
+const HOP_DONG_API = API_BASE.endsWith('/api')
+  ? `${API_BASE}/hop-dong`
+  : `${API_BASE}/api/hop-dong`;
 
-// Hàm phụ tạo headers (kèm Bearer token nếu có lưu trong localStorage)
 function getHeaders(isJson = false): HeadersInit {
   const headers: Record<string, string> = {};
   if (isJson) {
@@ -22,23 +24,8 @@ function getHeaders(isJson = false): HeadersInit {
   return headers;
 }
 
-// Hàm phụ lấy MaND dự phòng từ localStorage nếu có
-function getFallbackMaND(): string | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = localStorage.getItem('user') || localStorage.getItem('userProfile');
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    const id = parsed?.MaND || parsed?.maND;
-    return id ? String(id) : null;
-  } catch {
-    return null;
-  }
-}
-
-// Hàm phụ kiểm tra phản hồi từ cả HopDongController (thanhCong/thongBao) và auth.middleware (success/message)
 async function handleResponse(res: Response, defaultErrorMsg: string) {
-  const data = await res.json();
+  const data = await res.json().catch(() => ({}));
   if (!res.ok || data.thanhCong === false || data.success === false) {
     throw new Error(data.thongBao || data.message || defaultErrorMsg);
   }
@@ -58,14 +45,12 @@ export const hopDongService = {
     if (params?.maKhu) query.set('maKhu', params.maKhu);
     if (params?.maPhong) query.set('maPhong', params.maPhong);
 
-    const maND = getFallbackMaND();
-    if (maND) query.set('MaND', maND);
-
+    const qs = query.toString() ? `?${query.toString()}` : '';
     const endpoint = params?.tuKhoa ? 'tim-kiem' : 'danh-sach';
-    const res = await fetch(`${API_URL}/hop-dong/${endpoint}?${query.toString()}`, {
+    const res = await fetch(`${HOP_DONG_API}/${endpoint}${qs}`, {
       method: 'GET',
       headers: getHeaders(),
-      credentials: 'include', // Gửi kèm JWT Cookie sang Backend
+      credentials: 'include',
       cache: 'no-store',
     });
 
@@ -74,11 +59,7 @@ export const hopDongService = {
   },
 
   layDuLieuTaoMoi: async () => {
-    const query = new URLSearchParams();
-    const maND = getFallbackMaND();
-    if (maND) query.set('MaND', maND);
-
-    const res = await fetch(`${API_URL}/hop-dong/du-lieu-tao-moi?${query.toString()}`, {
+    const res = await fetch(`${HOP_DONG_API}/du-lieu-tao-moi`, {
       method: 'GET',
       headers: getHeaders(),
       credentials: 'include',
@@ -90,11 +71,7 @@ export const hopDongService = {
   },
 
   xemChiTiet: async (maHDT: number): Promise<ChiTietHopDongFull> => {
-    const query = new URLSearchParams();
-    const maND = getFallbackMaND();
-    if (maND) query.set('MaND', maND);
-
-    const res = await fetch(`${API_URL}/hop-dong/chi-tiet/${maHDT}?${query.toString()}`, {
+    const res = await fetch(`${HOP_DONG_API}/chi-tiet/${maHDT}`, {
       method: 'GET',
       headers: getHeaders(),
       credentials: 'include',
@@ -106,41 +83,29 @@ export const hopDongService = {
   },
 
   taoHopDong: async (payload: any) => {
-    const maND = getFallbackMaND();
-    const res = await fetch(`${API_URL}/hop-dong/tao-moi`, {
+    const res = await fetch(`${HOP_DONG_API}/tao-moi`, {
       method: 'POST',
       headers: getHeaders(true),
       credentials: 'include',
-      body: JSON.stringify({
-        ...payload,
-        ...(maND && !payload?.MaND ? { MaND: Number(maND) } : {}),
-      }),
+      body: JSON.stringify(payload),
     });
 
     return handleResponse(res, 'Lỗi khi tạo hợp đồng mới');
   },
 
   suaHopDong: async (maHDT: number, payload: any) => {
-    const maND = getFallbackMaND();
-    const res = await fetch(`${API_URL}/hop-dong/cap-nhat/${maHDT}`, {
+    const res = await fetch(`${HOP_DONG_API}/cap-nhat/${maHDT}`, {
       method: 'PUT',
       headers: getHeaders(true),
       credentials: 'include',
-      body: JSON.stringify({
-        ...payload,
-        ...(maND && !payload?.MaND ? { MaND: Number(maND) } : {}),
-      }),
+      body: JSON.stringify(payload),
     });
 
     return handleResponse(res, 'Lỗi khi cập nhật hợp đồng');
   },
 
   xoaHopDong: async (maHDT: number) => {
-    const query = new URLSearchParams();
-    const maND = getFallbackMaND();
-    if (maND) query.set('MaND', maND);
-
-    const res = await fetch(`${API_URL}/hop-dong/xoa/${maHDT}?${query.toString()}`, {
+    const res = await fetch(`${HOP_DONG_API}/xoa/${maHDT}`, {
       method: 'DELETE',
       headers: getHeaders(),
       credentials: 'include',

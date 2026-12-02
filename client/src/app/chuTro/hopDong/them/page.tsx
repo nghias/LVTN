@@ -12,12 +12,27 @@ import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
 import { PhiDichVuItem } from "@/types/hopDong.type";
 
-const dinhDangNgayHomNay = (): string => {
-  const now = new Date();
-  const nam = now.getFullYear();
-  const thang = String(now.getMonth() + 1).padStart(2, "0");
-  const ngay = String(now.getDate()).padStart(2, "0");
+const dinhDangNgayLocal = (date: Date = new Date()): string => {
+  const nam = date.getFullYear();
+  const thang = String(date.getMonth() + 1).padStart(2, "0");
+  const ngay = String(date.getDate()).padStart(2, "0");
   return `${nam}-${thang}-${ngay}`;
+};
+
+const congThemNgay = (ymd: string, soNgay: number): string => {
+  const [y, m, d] = ymd.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return dinhDangNgayLocal();
+  const dt = new Date(y, m - 1, d + soNgay);
+  return dinhDangNgayLocal(dt);
+};
+
+const congThemThang = (ymd: string, soThang: number): string => {
+  const [y, m, d] = ymd.slice(0, 10).split("-").map(Number);
+  if (!y || !m || !d) return "";
+  const dt = new Date(y, m - 1 + soThang, 1);
+  const maxDay = new Date(dt.getFullYear(), dt.getMonth() + 1, 0).getDate();
+  dt.setDate(Math.min(d, maxDay));
+  return dinhDangNgayLocal(dt);
 };
 
 interface InitialHopDongData {
@@ -73,9 +88,9 @@ function NoiDungThemHopDong() {
         setDanhSachPhiDichVu(dsDichVu);
         setDanhSachHopDongCu(dsHDCu);
 
-        const today = dinhDangNgayHomNay();
+        const today = dinhDangNgayLocal();
 
-        // Trường hợp 1: Tạo nối tiếp / gia hạn từ hợp đồng kỳ trước (?maHDTCu=...)
+        // Trường hợp 1: Gia hạn / nối tiếp từ hợp đồng kỳ trước (?maHDTCu=...)
         if (maHDTCuParam > 0) {
           try {
             const hdCu = await hopDongService.xemChiTiet(maHDTCuParam);
@@ -84,20 +99,31 @@ function NoiDungThemHopDong() {
             const phongCu = dsPhong.find(
               (p: any) => Number(p.MaPhong) === Number(hdCu?.MaPhong)
             );
-            const tvConO = (hdCu?.DanhSachThanhVien || [])
-              .filter((tv: any) => !tv.NgayDi)
-              .map(
-                (tv: any, idx: number): ThanhVienForm => ({
-                  MaND: Number(tv.MaND),
-                  VaiTro:
-                    tv.VaiTro === "DaiDien" || idx === 0
-                      ? "DaiDien"
-                      : "ThanhVien",
-                  TamTru: (tv.TamTru || "ChuaDangKy") as TrangThaiTamTru,
-                  NgayVao: today,
-                  NgayDi: "",
-                })
-              );
+
+            // Gợi ý ngày bắt đầu nối tiếp: nếu HĐ cũ còn hạn >= hôm nay thì bắt đầu từ NgayKT_Cu + 1 ngày
+            const ngayKTCu = hdCu?.NgayKT ? String(hdCu.NgayKT).slice(0, 10) : "";
+            const ngayBDGoiY =
+              ngayKTCu && ngayKTCu >= today ? congThemNgay(ngayKTCu, 1) : today;
+            const ngayKTGoiY = congThemThang(ngayBDGoiY, 12);
+
+            const dsConO = (hdCu?.DanhSachThanhVien || []).filter(
+              (tv: any) => !tv.NgayDi || String(tv.NgayDi).slice(0, 10) > today
+            );
+            const coDaiDienGoc = dsConO.some((tv: any) => tv.VaiTro === "DaiDien");
+
+            const tvConO: ThanhVienForm[] = dsConO.map((tv: any, idx: number) => ({
+              MaND: Number(tv.MaND),
+              VaiTro: coDaiDienGoc
+                ? tv.VaiTro === "DaiDien"
+                  ? "DaiDien"
+                  : "ThanhVien"
+                : idx === 0
+                  ? "DaiDien"
+                  : "ThanhVien",
+              TamTru: (tv.TamTru || "ChuaDangKy") as TrangThaiTamTru,
+              NgayVao: ngayBDGoiY,
+              NgayDi: "",
+            }));
 
             const dvKeThua = (hdCu?.DanhSachPhiDichVu || []).map((dv: any) => ({
               MaDV: Number(dv.MaDV ?? dv.MaPDV),
@@ -109,7 +135,8 @@ function NoiDungThemHopDong() {
               maPhong: Number(hdCu?.MaPhong) || "",
               maHDTCu: maHDTCuParam,
               ngayKy: today,
-              ngayBD: today,
+              ngayBD: ngayBDGoiY,
+              ngayKT: ngayKTGoiY,
               tienCoc:
                 tienCocParam > 0
                   ? tienCocParam
@@ -129,7 +156,6 @@ function NoiDungThemHopDong() {
             });
             return;
           } catch {
-            // Nếu không tải được chi tiết HĐ cũ thì fallback về form trống có gắn maHDTCu
             setInitialData({ maHDTCu: maHDTCuParam });
             return;
           }
@@ -145,6 +171,7 @@ function NoiDungThemHopDong() {
               maPhong: Number(phongChon.MaPhong),
               ngayKy: today,
               ngayBD: today,
+              ngayKT: congThemThang(today, 12),
               tienCoc:
                 tienCocParam > 0 ? tienCocParam : Number(phongChon.Gia || 0),
               chiSoDienBanGiao: Number(phongChon.ChiSoDienGanNhat || 0),

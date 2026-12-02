@@ -1,3 +1,4 @@
+// client/src/components/features/hopDongNguoiThue/DanhSachHopDongSidebar.tsx
 'use client';
 
 import React from 'react';
@@ -17,7 +18,7 @@ interface DanhSachHopDongSidebarProps {
 }
 
 export default function DanhSachHopDongSidebar({
-  danhSach = [], // Thêm = [] để bảo vệ lỗi prerender
+  danhSach = [],
   selectedMaHDT,
   onSelect,
   onOpenPdf,
@@ -63,6 +64,8 @@ export default function DanhSachHopDongSidebar({
       <div className="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
         {danhSach.map((hd) => {
           const isSelected = hd.MaHDT === selectedMaHDT;
+          const laDaiDien = hd.VaiTroCuaToi === 'DaiDien';
+
           return (
             <div
               key={hd.MaHDT}
@@ -75,11 +78,18 @@ export default function DanhSachHopDongSidebar({
             >
               {/* Hàng badge phía trên */}
               <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                
+                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white">
+                  HĐ #{hd.MaHDT}
+                </span>
                 {renderTrangThaiPill(hd.TrangThai)}
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                  {hd.VaiTroCuaToi === 'DaiDien' ? 'Đại diện HĐ' : 'Thành viên'}
+                  {laDaiDien ? 'Đại diện HĐ' : 'Thành viên'}
                 </span>
+                {hd.MaHDTCu && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
+                    Nối HĐ #{hd.MaHDTCu}
+                  </span>
+                )}
               </div>
 
               {/* Tiêu đề phòng & khu trọ */}
@@ -143,7 +153,11 @@ export default function DanhSachHopDongSidebar({
 
               {hd.DaGuiYeuCauHuy && (
                 <div className="mt-2.5 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
-                  <span>Đã gửi yêu cầu xin chấm dứt HĐ</span>
+                  <span>
+                    {laDaiDien
+                      ? 'Đã gửi yêu cầu chấm dứt HĐ'
+                      : 'Đã gửi yêu cầu rời phòng'}
+                  </span>
                   <Link
                     href="/nguoiThue/thongBao"
                     onClick={(e) => e.stopPropagation()}

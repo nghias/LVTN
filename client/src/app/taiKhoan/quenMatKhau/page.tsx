@@ -13,6 +13,9 @@ import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
 
+const GENERIC_OTP_MESSAGE =
+  'Nếu địa chỉ Email này có trong hệ thống, mã xác thực gồm 6 chữ số đã được gửi đến hộp thư của bạn. Vui lòng kiểm tra!';
+
 function EyeIcon({ visible }: { visible: boolean }) {
   if (visible) {
     return (
@@ -33,10 +36,8 @@ export default function QuenMatKhauPage() {
   const router = useRouter();
   const { showSuccess, showError } = useAlertModal();
 
-  // Lưu thông tin user nếu đang đăng nhập (null nếu đi từ trang Login)
   const [user, setUser] = useState<UserProfile | null>(null);
 
-  // 3 bước: 1 = Nhập Email, 2 = Nhập mã OTP, 3 = Đặt mật khẩu mới
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [email, setEmail] = useState('');
   const [otp, setOtp] = useState('');
@@ -47,7 +48,6 @@ export default function QuenMatKhauPage() {
   const [showConfirmPass, setShowConfirmPass] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Kiểm tra nhẹ xem người dùng có đang đăng nhập không (không bắt buộc, lỗi thì bỏ qua)
   useEffect(() => {
     if (typeof document !== 'undefined' && document.cookie.includes('accessToken')) {
       AuthService.getMe()
@@ -62,7 +62,6 @@ export default function QuenMatKhauPage() {
     }
   }, []);
 
-  // Kiểm tra điều kiện mật khẩu mới theo thời gian thực
   const hasMinLength = /^.{8,}$/.test(newPass);
   const hasUppercase = /[A-Z]/.test(newPass);
   const hasNumber = /\d/.test(newPass);
@@ -79,28 +78,39 @@ export default function QuenMatKhauPage() {
   const passedCount = passwordRules.filter((r) => r.passed).length;
   const isAllValid = STRONG_PASSWORD_REGEX.test(newPass) && isConfirmMatched;
 
-  // Xử lý Bước 1: Gửi mã OTP về Email
+  // Bước 1: Gửi mã OTP về Email cá nhân (thông báo trung lập chống dò tài khoản)
   const handleSendOtp = async (e: FormEvent) => {
     e.preventDefault();
-    const cleanEmail = email.trim();
-    if (!cleanEmail) {
-      showError('Vui lòng nhập địa chỉ Email đã đăng ký!');
+    const cleanEmail = email.trim().toLowerCase();
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      showError('Vui lòng nhập địa chỉ Email cá nhân hợp lệ!');
+      return;
+    }
+
+    if (cleanEmail.endsWith('@thexomtro.com.vn')) {
+      showError(
+        'Vui lòng nhập Email cá nhân (VD: Gmail) đã lưu trong hồ sơ, không nhập tên tài khoản @thexomtro.com.vn!'
+      );
       return;
     }
 
     try {
       setSubmitting(true);
-      await AuthService.sendForgotPasswordOtp(cleanEmail);
+      const res = (await AuthService.sendForgotPasswordOtp(cleanEmail)) as {
+        message?: string;
+      };
+      setEmail(cleanEmail);
+      setOtp('');
       showSuccess(
-        `Đã gửi mã xác thực 6 số tới hộp thư "${cleanEmail}". Vui lòng kiểm tra Email!`,
-        'Đã gửi mã OTP',
-        2
+        res?.message || GENERIC_OTP_MESSAGE,
+        'Yêu cầu đã được tiếp nhận',
+        2.5
       );
       setStep(2);
     } catch (err: unknown) {
       showError(
-        err instanceof Error ? err.message : 'Không thể gửi mã xác thực lúc này!',
-        'Gửi mã thất bại',
+        err instanceof Error ? err.message : 'Không thể xử lý yêu cầu lúc này!',
+        'Thông báo',
         3
       );
     } finally {
@@ -108,7 +118,7 @@ export default function QuenMatKhauPage() {
     }
   };
 
-  // Xử lý Bước 2: Xác thực mã OTP
+  // Bước 2: Xác thực mã OTP
   const handleVerifyOtp = async (e: FormEvent) => {
     e.preventDefault();
     const cleanOtp = otp.trim();
@@ -120,11 +130,15 @@ export default function QuenMatKhauPage() {
     try {
       setSubmitting(true);
       await AuthService.verifyForgotPasswordOtp(email.trim(), cleanOtp);
-      showSuccess('Mã xác thực chính xác! Hãy thiết lập mật khẩu mới.', 'Xác thực thành công', 1.5);
+      showSuccess(
+        'Mã xác thực chính xác! Hãy thiết lập mật khẩu mới.',
+        'Xác thực thành công',
+        1.5
+      );
       setStep(3);
     } catch (err: unknown) {
       showError(
-        err instanceof Error ? err.message : 'Mã xác thực không chính xác!',
+        err instanceof Error ? err.message : 'Mã xác thực không chính xác hoặc đã hết hạn!',
         'Xác thực thất bại',
         3
       );
@@ -133,7 +147,7 @@ export default function QuenMatKhauPage() {
     }
   };
 
-  // Xử lý Bước 3: Lưu mật khẩu mới
+  // Bước 3: Lưu mật khẩu mới
   const handleResetPassword = async (e: FormEvent) => {
     e.preventDefault();
     if (!STRONG_PASSWORD_REGEX.test(newPass)) {
@@ -164,7 +178,6 @@ export default function QuenMatKhauPage() {
         'Hoàn tất',
         2,
         () => {
-          // Nếu chưa đăng nhập thì chuyển thẳng về trang đăng nhập sau khi đổi xong
           if (!user) {
             router.replace('/auth');
           }
@@ -183,14 +196,12 @@ export default function QuenMatKhauPage() {
 
   return (
     <div className="flex-1 flex flex-col bg-white text-slate-900">
-      {/* Chỉ hiển thị Header nội bộ nếu người dùng đã đăng nhập */}
-      {user && (
-        user.Quyen === 'KhachThue' ? (
+      {user &&
+        (user.Quyen === 'KhachThue' ? (
           <NguoiThueHeader user={user} />
         ) : (
           <QuanLyHeader user={user} />
-        )
-      )}
+        ))}
 
       <main className="flex-1 max-w-xl w-full mx-auto px-4 py-6 sm:py-10">
         <div className="mb-6 space-y-3">
@@ -202,7 +213,6 @@ export default function QuenMatKhauPage() {
             ← {user ? 'Quay lại trang trước' : 'Quay lại Đăng nhập'}
           </button>
 
-          {/* Chỉ hiển thị thanh Tab tài khoản nếu đã đăng nhập */}
           {user && (
             <div className="flex items-center gap-2 overflow-x-auto pb-1">
               <Link
@@ -233,11 +243,10 @@ export default function QuenMatKhauPage() {
               Khôi Phục Mật Khẩu Qua Email
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Nhận mã xác thực OTP qua Email thật để đặt lại mật khẩu mới
+              Nhận mã xác thực OTP qua Email cá nhân trong hồ sơ để đặt lại mật khẩu mới
             </p>
           </div>
 
-          {/* Thanh tiến trình 3 bước */}
           <div className="grid grid-cols-3 gap-2 text-center text-xs font-bold">
             <div
               className={`py-2 px-2 rounded-xl border ${
@@ -268,21 +277,24 @@ export default function QuenMatKhauPage() {
             </div>
           </div>
 
-          {/* BƯỚC 1: NHẬP EMAIL THẬT ĐỂ LẤY MÃ */}
+          {/* BƯỚC 1 */}
           {step === 1 && (
             <form onSubmit={handleSendOtp} className="space-y-5">
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Địa chỉ Email đã đăng ký *
+                  Email cá nhân đã khai báo trong hồ sơ *
                 </label>
                 <input
                   type="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={submitting}
-                  placeholder="Nhập địa chỉ Email của bạn (VD: tenban@gmail.com)..."
+                  placeholder="Nhập Email cá nhân (VD: tenban@gmail.com)..."
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Nhập địa chỉ email cá nhân nhận thông báo (không nhập tên đăng nhập đuôi @thexomtro.com.vn).
+                </p>
               </div>
 
               <div className="pt-3 border-t border-slate-100 flex flex-col-reverse sm:flex-row items-center justify-end gap-3">
@@ -299,18 +311,17 @@ export default function QuenMatKhauPage() {
                   disabled={submitting}
                   className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
                 >
-                  {submitting ? 'Đang gửi mã...' : 'Gửi Mã Xác Thực'}
+                  {submitting ? 'Đang xử lý...' : 'Gửi Mã Xác Thực'}
                 </button>
               </div>
             </form>
           )}
 
-          {/* BƯỚC 2: NHẬP MÃ OTP 6 SỐ TỪ EMAIL */}
+          {/* BƯỚC 2 */}
           {step === 2 && (
             <form onSubmit={handleVerifyOtp} className="space-y-5">
-              <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-xs text-slate-700">
-                Mã xác thực gồm 6 chữ số đã được gửi tới{' '}
-                <strong className="text-slate-900">{email}</strong>. Mã có hiệu lực trong 5 phút.
+              <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200 text-xs text-slate-700 leading-relaxed">
+                Nếu địa chỉ <strong className="text-slate-900">{email}</strong> có trong hệ thống, mã xác thực gồm 6 chữ số đã được gửi tới hộp thư của bạn (hiệu lực trong 5 phút). Vui lòng kiểm tra cả mục Thư rác/Spam.
               </div>
 
               <div>
@@ -335,7 +346,6 @@ export default function QuenMatKhauPage() {
                         const newOtp = otpArray.join('').slice(0, 6);
                         setOtp(newOtp);
 
-                        // Tự động nhảy sang ô kế tiếp
                         if (index < 5) {
                           document.getElementById(`otp-input-${index + 1}`)?.focus();
                         }
@@ -356,7 +366,10 @@ export default function QuenMatKhauPage() {
                       }}
                       onPaste={(e) => {
                         e.preventDefault();
-                        const pasted = e.clipboardData.getData('text').replace(/\D/g, '').slice(0, 6);
+                        const pasted = e.clipboardData
+                          .getData('text')
+                          .replace(/\D/g, '')
+                          .slice(0, 6);
                         if (pasted) {
                           setOtp(pasted);
                           const focusIndex = Math.min(pasted.length, 5);
@@ -389,7 +402,7 @@ export default function QuenMatKhauPage() {
             </form>
           )}
 
-          {/* BƯỚC 3: CẬP NHẬT MẬT KHẨU MỚI */}
+          {/* BƯỚC 3 */}
           {step === 3 && (
             <form onSubmit={handleResetPassword} className="space-y-5">
               <div>
@@ -419,7 +432,6 @@ export default function QuenMatKhauPage() {
                   </button>
                 </div>
 
-                {/* Khung kiểm tra điều kiện xanh trực quan */}
                 <div className="mt-3 p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-slate-700">
