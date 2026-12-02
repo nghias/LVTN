@@ -5,7 +5,7 @@ const HoaDonModel = require('../models/hoaDon.model');
 const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
 const GiaDienNuocModel = require('../models/giaDienNuoc.model');
 const HopDongThueModel = require('../models/hopDong.model');
-const ChiTietHopDongThueModel = require('../models/chiTietHopDongThue.model');
+const ChiTietHopDongThueModel = require('../models/chiTietHopDong.model');
 const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
 const ThanhToanModel = require('../models/thanhToan.model');
 
