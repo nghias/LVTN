@@ -120,7 +120,7 @@ export default function HeroSection({
           {/* Khung ảnh giới thiệu */}
           <div className="relative h-44 sm:h-52 w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs group">
             <img
-              src="/img/phongTro.png"
+              src="/img/phongTro.jpg"
               alt="Không gian phòng trọ tiện nghi tại hệ thống Xóm Trọ"
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             />

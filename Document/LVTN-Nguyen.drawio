@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/28.2.7 Chrome/138.0.7204.251 Electron/37.7.1 Safari/537.36">
   <diagram name="Page-1" id="ByRctcycfzTK-zgR0mIs">
-    <mxGraphModel dx="5695" dy="1910" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0" adaptiveColors="none">
+    <mxGraphModel dx="3921" dy="764" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0" adaptiveColors="none">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -4805,8 +4805,13 @@
         <mxCell id="CRn54OupaX3XKuEGqhXH-2" parent="1" style="shape=rect;html=1;verticalAlign=top;fontStyle=1;whiteSpace=wrap;align=center;" value="&lt;span style=&quot;font-weight: 400;&quot;&gt;Quản lý đặt cọc phòng&lt;/span&gt;" vertex="1">
           <mxGeometry height="416" width="502" x="-2374" y="4652.5" as="geometry" />
         </mxCell>
+        <mxCell id="ua9Z5gmmD9ECFKrC-wr1-1" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-3" style="shape=connector;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;strokeColor=default;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=default;labelBackgroundColor=default;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="-1845" y="4861.67" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-3" parent="1" style="ellipse;whiteSpace=wrap;html=1;" value="Xem chi tiết hóa đơn cọc" vertex="1">
-          <mxGeometry height="51" width="107" x="-2317" y="4855.5" as="geometry" />
+          <mxGeometry height="51" width="107" x="-2275" y="4868" as="geometry" />
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-4" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-5" style="edgeStyle=none;shape=connector;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;strokeColor=default;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=default;labelBackgroundColor=default;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;">
           <mxGeometry relative="1" as="geometry">
@@ -4825,7 +4830,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-8" parent="1" style="ellipse;whiteSpace=wrap;html=1;" value="Tìm kiếm hóa đơn đặt cọc" vertex="1">
-          <mxGeometry height="51" width="107" x="-2179" y="4980" as="geometry" />
+          <mxGeometry height="51" width="107" x="-2064" y="4952" as="geometry" />
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-27" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-9" style="rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;">
           <mxGeometry relative="1" as="geometry">
@@ -4833,7 +4838,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-9" parent="1" style="ellipse;whiteSpace=wrap;html=1;" value="Xóa hóa đơn đặt cọc" vertex="1">
-          <mxGeometry height="51" width="107" x="-2245" y="4920" as="geometry" />
+          <mxGeometry height="51" width="107" x="-2190" y="4939" as="geometry" />
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-10" parent="1" style="shape=umlActor;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;" value="Chủ trọ" vertex="1">
           <mxGeometry height="60" width="30" x="-1828" y="4981.5" as="geometry" />
@@ -4863,7 +4868,7 @@
           </mxGeometry>
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-20" parent="1" style="ellipse;whiteSpace=wrap;html=1;" value="Tạo yêu cầu đặt cọc" vertex="1">
-          <mxGeometry height="51" width="107" x="-2346" y="4711" as="geometry" />
+          <mxGeometry height="51" width="107" x="-2305" y="4757" as="geometry" />
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-21" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-20" style="edgeStyle=none;shape=connector;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;strokeColor=default;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=default;labelBackgroundColor=default;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;" target="CRn54OupaX3XKuEGqhXH-12">
           <mxGeometry relative="1" as="geometry">
@@ -4891,14 +4896,6 @@
             <mxPoint x="-2009" y="5032.5" as="sourcePoint" />
             <mxPoint x="-1953" y="4912.5" as="targetPoint" />
           </mxGeometry>
-        </mxCell>
-        <mxCell id="CRn54OupaX3XKuEGqhXH-29" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-28" style="rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=0;exitY=0.5;exitDx=0;exitDy=0;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;">
-          <mxGeometry relative="1" as="geometry">
-            <mxPoint x="-2469.77" y="4864.38" as="targetPoint" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="CRn54OupaX3XKuEGqhXH-28" parent="1" style="ellipse;whiteSpace=wrap;html=1;" value="Thanh toán cọ" vertex="1">
-          <mxGeometry height="51" width="107" x="-2310" y="4777.5" as="geometry" />
         </mxCell>
         <mxCell id="dk0MG-rQwIEZ8W3zflKu-1" parent="1" style="swimlane;fontStyle=1;align=left;verticalAlign=middle;childLayout=stackLayout;horizontal=1;startSize=32;horizontalStack=0;resizeParent=1;resizeParentMax=0;resizeLast=0;collapsible=0;marginBottom=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=12;fontColor=#000000;spacingLeft=8;" value="B_QuanLyPhongTro" vertex="1">
           <mxGeometry height="430" width="275" x="4777" y="5379" as="geometry" />
