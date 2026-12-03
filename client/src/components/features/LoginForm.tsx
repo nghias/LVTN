@@ -24,6 +24,15 @@ interface SupportContactData {
   }>;
 }
 
+const ACCOUNT_DOMAIN = '@thexomtro.com.vn';
+
+// Chỉ giữ lại chữ cái không dấu và chữ số (loại bỏ khoảng trắng & ký tự đặc biệt)
+const sanitizeAccountPrefix = (value: string) =>
+  value
+    .trim()
+    .replace(/@thexomtro\.com\.vn$/i, '')
+    .replace(/[^a-zA-Z0-9]/g, '');
+
 const getApiBaseUrl = () => {
   const raw = (
     process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
@@ -100,7 +109,7 @@ export default function LoginForm() {
   useEffect(() => {
     getRememberedCredentials().then((saved) => {
       if (saved) {
-        setTenTK(saved.tenTK);
+        setTenTK(sanitizeAccountPrefix(saved.tenTK || ''));
         setMatKhau(saved.matKhau);
         setRememberMe(true);
       }
@@ -230,16 +239,18 @@ export default function LoginForm() {
     e.preventDefault();
     setInfoPanel(null);
 
-    const cleanTenTK = tenTK.trim().toLowerCase();
-    if (!cleanTenTK || !matKhau) {
+    const cleanPrefix = sanitizeAccountPrefix(tenTK).toLowerCase();
+    if (!cleanPrefix || !matKhau) {
       showError('Vui lòng nhập đầy đủ tên tài khoản và mật khẩu!');
       return;
     }
 
+    const fullTenTK = `${cleanPrefix}${ACCOUNT_DOMAIN}`;
+
     try {
       setIsSubmitting(true);
       const response = await AuthService.login({
-        TenTK: cleanTenTK,
+        TenTK: fullTenTK,
         MatKhau: matKhau,
       });
 
@@ -250,7 +261,7 @@ export default function LoginForm() {
       }
 
       if (rememberMe) {
-        await saveRememberedCredentials(user.TenTK || cleanTenTK, matKhau);
+        await saveRememberedCredentials(user.TenTK || fullTenTK, matKhau);
       } else {
         clearRememberedCredentials();
       }
@@ -366,17 +377,38 @@ export default function LoginForm() {
               >
                 Tên tài khoản đăng nhập
               </label>
-              <input
-                id="tenTK"
-                type="text"
-                value={tenTK}
-                onChange={(e) => setTenTK(e.target.value)}
-                placeholder="VD: xt260000 hoặc xt260000@thexomtro.com.vn"
-                disabled={isSubmitting}
-                className="w-full px-4 py-3.5 bg-white border border-slate-300 rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC] transition"
-              />
+
+              {/* Ô nhập tài khoản 2 phần: [nhập tên tài khoản | @thexomtro.com.vn] */}
+              <div
+                className={`flex items-stretch w-full bg-white border border-slate-300 rounded-xl overflow-hidden transition focus-within:border-teal-500 focus-within:ring-2 focus-within:ring-[#00FFCC] ${
+                  isSubmitting ? 'opacity-60 cursor-not-allowed' : ''
+                }`}
+              >
+                <input
+                  id="tenTK"
+                  type="text"
+                  value={tenTK}
+                  onChange={(e) =>
+                    setTenTK(sanitizeAccountPrefix(e.target.value))
+                  }
+                  placeholder="Nhập tên tài khoản"
+                  disabled={isSubmitting}
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  className="flex-1 min-w-0 px-4 py-3.5 bg-white text-base text-slate-900 placeholder:text-slate-400 focus:outline-none disabled:cursor-not-allowed"
+                />
+                <span
+                  aria-hidden="true"
+                  className="shrink-0 flex items-center px-3.5 bg-slate-100 border-l border-slate-300 text-xs sm:text-sm font-semibold text-slate-500 whitespace-nowrap select-none cursor-not-allowed"
+                >
+                  {ACCOUNT_DOMAIN}
+                </span>
+              </div>
+
               <p className="mt-1.5 ml-1 text-[11px] text-slate-500">
-                Có thể nhập ngắn gọn phần mã (VD: <span className="font-semibold text-slate-700">xt264829</span>), hệ thống tự động nối đuôi <span className="font-semibold text-slate-700">@thexomtro.com.vn</span>.
+                Chỉ nhập chữ cái không dấu và số (VD:{' '}
+                <span className="font-semibold text-slate-700">xt264829</span>),
+                không chứa ký tự đặc biệt.
               </p>
             </div>
 

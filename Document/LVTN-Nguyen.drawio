@@ -1,6 +1,6 @@
 <mxfile host="app.diagrams.net" agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) draw.io/28.2.7 Chrome/138.0.7204.251 Electron/37.7.1 Safari/537.36">
   <diagram name="Page-1" id="ByRctcycfzTK-zgR0mIs">
-    <mxGraphModel dx="3921" dy="764" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0" adaptiveColors="none">
+    <mxGraphModel dx="4425" dy="1107" grid="0" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="0" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0" adaptiveColors="none">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
@@ -4799,10 +4799,7 @@
             <mxPoint x="9369" y="4793" as="targetPoint" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="CRn54OupaX3XKuEGqhXH-1" parent="1" style="text;html=1;whiteSpace=wrap;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;rounded=0;" value="Quản lý đặt cọc phòng" vertex="1">
-          <mxGeometry height="30" width="128" x="-2207" y="4593.5" as="geometry" />
-        </mxCell>
-        <mxCell id="CRn54OupaX3XKuEGqhXH-2" parent="1" style="shape=rect;html=1;verticalAlign=top;fontStyle=1;whiteSpace=wrap;align=center;" value="&lt;span style=&quot;font-weight: 400;&quot;&gt;Quản lý đặt cọc phòng&lt;/span&gt;" vertex="1">
+        <mxCell id="CRn54OupaX3XKuEGqhXH-2" parent="1" style="shape=rect;html=1;verticalAlign=top;fontStyle=1;whiteSpace=wrap;align=center;" value="&lt;span style=&quot;font-weight: 400;&quot;&gt;Quản lý đặt phòng&lt;/span&gt;" vertex="1">
           <mxGeometry height="416" width="502" x="-2374" y="4652.5" as="geometry" />
         </mxCell>
         <mxCell id="ua9Z5gmmD9ECFKrC-wr1-1" edge="1" parent="1" source="CRn54OupaX3XKuEGqhXH-3" style="shape=connector;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;exitX=1;exitY=0.5;exitDx=0;exitDy=0;strokeColor=default;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=default;labelBackgroundColor=default;defaultLabelBackgroundColor=page;labelPadding=0 4;endArrow=none;endFill=0;">
@@ -4846,7 +4843,7 @@
         <mxCell id="CRn54OupaX3XKuEGqhXH-11" parent="1" style="shape=umlActor;html=1;verticalLabelPosition=bottom;verticalAlign=top;align=center;" value="Quản lý" vertex="1">
           <mxGeometry height="60" width="30" x="-1828" y="4826" as="geometry" />
         </mxCell>
-        <mxCell id="CRn54OupaX3XKuEGqhXH-12" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;labelPerimeter=1;" value="Người dùng" vertex="1">
+        <mxCell id="CRn54OupaX3XKuEGqhXH-12" parent="1" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;labelPerimeter=1;" value="Người tìm phòng" vertex="1">
           <mxGeometry height="60" width="30" x="-2514" y="4841" as="geometry" />
         </mxCell>
         <mxCell id="CRn54OupaX3XKuEGqhXH-13" edge="1" parent="1" style="endArrow=block;html=1;rounded=0;strokeColor=default;align=center;verticalAlign=middle;fontFamily=Helvetica;fontSize=11;fontColor=default;labelBackgroundColor=default;defaultLabelBackgroundColor=page;labelPadding=0 4;endFill=0;" value="">

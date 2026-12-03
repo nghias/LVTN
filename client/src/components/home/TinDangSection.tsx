@@ -89,6 +89,20 @@ export interface RoomStatusDisplay {
   sortOrder: number;
 }
 
+// Ánh xạ mức giá thuê sang khoảng diện tích phòng tương ứng
+const PRICE_TO_AREA_MAP: Record<string, string> = {
+  DUOI_25: "DUOI_20",
+  TU_25_DEN_40: "TU_20_DEN_30",
+  TREN_40: "TREN_30",
+};
+
+const ALL_AREA_OPTIONS = [
+  { value: "ALL", label: "Tất cả diện tích" },
+  { value: "DUOI_20", label: "Dưới 20 m²" },
+  { value: "TU_20_DEN_30", label: "Từ 20 m² - 30 m²" },
+  { value: "TREN_30", label: "Trên 30 m²" },
+];
+
 // Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho TinDangSection & ChiTietTinDangClient)
 export function renderTienIchIcon(
   tenTI?: string,
@@ -177,11 +191,7 @@ export function renderTienIchIcon(
   if (name.includes("tivi") || name.includes("tv")) {
     return <Tv className={`${sizeClass} text-slate-700 shrink-0`} />;
   }
-  if (
-    name.includes("giờ") ||
-    name.includes("tự do") ||
-    name.includes("24/7")
-  ) {
+  if (name.includes("giờ") || name.includes("tự do") || name.includes("24/7")) {
     return <Clock className={`${sizeClass} text-teal-600 shrink-0`} />;
   }
 
@@ -353,6 +363,20 @@ export default function TinDangSection({
     }
   };
 
+  // Danh sách tùy chọn diện tích hiển thị tương ứng theo mức giá đang chọn
+  const visibleAreaOptions = useMemo(() => {
+    const matchedArea = PRICE_TO_AREA_MAP[selectedMucGia];
+    if (!matchedArea) return ALL_AREA_OPTIONS;
+    return ALL_AREA_OPTIONS.filter((opt) => opt.value === matchedArea);
+  }, [selectedMucGia]);
+
+  // Đổi mức giá -> tự động đồng bộ diện tích tương ứng
+  const handleMucGiaChange = (newMucGia: string) => {
+    onChangeMucGia(newMucGia);
+    const matchedArea = PRICE_TO_AREA_MAP[newMucGia];
+    onChangeDienTich(matchedArea ?? "ALL");
+  };
+
   // Thống kê chỉ tính phòng Còn trống và Đang được cọc (ẩn hoàn toàn Đang thuê & Bảo trì)
   const roomCounts = useMemo(() => {
     const counts = {
@@ -428,18 +452,18 @@ export default function TinDangSection({
 
         {/* Các nút lọc nhanh (Tất cả / Còn trống / Đang được cọc) */}
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedTrangThai("ALL")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-              selectedTrangThai === "ALL"
-                ? "bg-slate-900 text-[#00FFCC] border-slate-900"
-                : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
-            }`}
-          >
-            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-            <span>Tất cả ({roomCounts.total})</span>
-          </button>
+<button
+  type="button"
+  onClick={() => setSelectedTrangThai("ALL")}
+  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+    selectedTrangThai === "ALL"
+      ? "bg-[#00FFCC] text-slate-900 border-teal-300"
+      : "bg-white text-slate-700 border-slate-200 hover:bg-[#00FFCC]/20"
+  }`}
+>
+  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+  <span>Tất cả ({roomCounts.total})</span>
+</button>
 
           <button
             type="button"
@@ -497,7 +521,7 @@ export default function TinDangSection({
           </label>
           <select
             value={selectedMucGia}
-            onChange={(e) => onChangeMucGia(e.target.value)}
+            onChange={(e) => handleMucGiaChange(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
             <option value="ALL">Tất cả mức giá</option>
@@ -513,14 +537,15 @@ export default function TinDangSection({
             <span>Diện tích phòng</span>
           </label>
           <select
-            value={selectedDienTich}
+            value={PRICE_TO_AREA_MAP[selectedMucGia] || selectedDienTich}
             onChange={(e) => onChangeDienTich(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
-            <option value="ALL">Tất cả diện tích</option>
-            <option value="DUOI_20">Dưới 20 m²</option>
-            <option value="TU_20_DEN_30">Từ 20 m² - 30 m²</option>
-            <option value="TREN_30">Trên 30 m²</option>
+            {visibleAreaOptions.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
           </select>
         </div>
 
@@ -529,10 +554,10 @@ export default function TinDangSection({
             type="button"
             onClick={handleResetAll}
             disabled={!hasActiveFilter}
-            className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border transition ${
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-300 bg-[#00FFCC] text-black transition ${
               hasActiveFilter
-                ? "bg-slate-900 hover:bg-slate-800 text-[#00FFCC] border-slate-900 cursor-pointer"
-                : "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                ? "hover:bg-[#00e6b8] cursor-pointer"
+                : "opacity-50 cursor-not-allowed"
             }`}
           >
             <RotateCcw className="w-3.5 h-3.5 shrink-0" />
