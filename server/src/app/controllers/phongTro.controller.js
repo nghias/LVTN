@@ -576,12 +576,7 @@ class PhongTroController {
           400
         );
       }
-
-      const roomImages = await AnhPhongModel.getByMaPhong(maPhong);
-
-      await ChiTietTienIchModel.deleteByMaPhong(maPhong);
-      await AnhPhongModel.deleteByMaPhong(maPhong);
-
+      
       try {
         await PhongTroModel.delete(maPhong);
       } catch (dbErr) {
@@ -591,7 +586,12 @@ class PhongTroController {
           400
         );
       }
+      
+      const roomImages = await AnhPhongModel.getByMaPhong(maPhong);
 
+      await ChiTietTienIchModel.deleteByMaPhong(maPhong);
+      await AnhPhongModel.deleteByMaPhong(maPhong);
+      
       if (roomImages.length > 0) {
         await Promise.all(
           roomImages.map((img) => deleteImageFromCloudinary(img.DuongDan))
