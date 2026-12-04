@@ -88,7 +88,7 @@ export default function NguoiThueHeader({ user }: NguoiThueHeaderProps) {
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-3">
         {/* Logo */}
         <Link
-          href="/nguoiThue/thongKe"
+          href="/"
           className="flex items-center gap-2.5 no-underline text-slate-900 shrink-0 whitespace-nowrap"
         >
           <div className="w-10 h-10 rounded-xl bg-[#00FFCC]/20 border border-[#00FFCC] p-1 flex items-center justify-center overflow-hidden shrink-0">
