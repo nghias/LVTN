@@ -1,5 +1,28 @@
 // server/src/app/models/tamTru.model.js
 const db = require('../../database/db');
+const { decryptAES } = require('../../utils/crypto.util');
+
+const safeDecrypt = (value) => {
+  if (value === null || value === undefined || value === '') return value;
+  const str = String(value).trim();
+  if (!str) return value;
+  try {
+    return decryptAES(str);
+  } catch {
+    return str;
+  }
+};
+
+const decryptTamTruRow = (row) => {
+  if (!row || typeof row !== 'object') return row;
+  const out = { ...row };
+  for (const field of ['CCCD', 'NoiCap', 'SDT', 'DiaChiThuongTru', 'SDTQuanLy']) {
+    if (field in out && out[field]) {
+      out[field] = safeDecrypt(out[field]);
+    }
+  }
+  return out;
+};
 
 const SUBQUERY_KE_TIEP_VA_GIA_HAN = `
   (
@@ -97,7 +120,7 @@ const TamTruModel = {
     `;
 
     const [rows] = await db.execute(sql, params);
-    return rows;
+    return rows.map(decryptTamTruRow);
   },
 
   // 2. Lấy danh sách tạm trú của bản thân Người thuê
@@ -139,7 +162,7 @@ const TamTruModel = {
         hd.MaHDT DESC
     `;
     const [rows] = await db.execute(sql, [Number(maND)]);
-    return rows;
+    return rows.map(decryptTamTruRow);
   },
 
   // 3. Lấy thông tin 1 bản ghi tạm trú theo (MaHDT, MaND) kèm hồ sơ nhân khẩu
@@ -182,7 +205,7 @@ const TamTruModel = {
       LIMIT 1
     `;
     const [rows] = await db.execute(sql, [Number(maHDT), Number(maND)]);
-    return rows[0] || null;
+    return rows[0] ? decryptTamTruRow(rows[0]) : null;
   },
 
   // 4. Lấy thông tin Chủ trọ (hỗ trợ người thuê tự khai báo VNeID)
@@ -200,7 +223,7 @@ const TamTruModel = {
       LIMIT 1
     `;
     const [rows] = await db.execute(sql);
-    return rows[0] || null;
+    return rows[0] ? decryptTamTruRow(rows[0]) : null;
   },
 
   // 5. Lấy danh sách Khu trọ theo quyền (Fail-closed: chỉ ChuTro mới xem toàn bộ)

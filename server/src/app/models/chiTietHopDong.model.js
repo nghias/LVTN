@@ -1,6 +1,29 @@
 // server/src/app/models/chiTietHopDong.model.js
 const db = require('../../database/db');
 const { getTodayVN, isTamTruConHieuLuc } = require('../../utils/tamTru.util');
+const { decryptAES } = require('../../utils/crypto.util');
+
+const safeDecrypt = (value) => {
+  if (value === null || value === undefined || value === '') return value;
+  const str = String(value).trim();
+  if (!str) return value;
+  try {
+    return decryptAES(str);
+  } catch {
+    return str;
+  }
+};
+
+const decryptMemberRow = (row) => {
+  if (!row || typeof row !== 'object') return row;
+  const out = { ...row };
+  for (const field of ['CCCD', 'NoiCap', 'SDT', 'Email', 'DiaChi']) {
+    if (field in out && out[field]) {
+      out[field] = safeDecrypt(out[field]);
+    }
+  }
+  return out;
+};
 
 const ChiTietHopDongModel = {
   // 1. Lấy toàn bộ bản ghi trong bảng ChiTietHopDongThue
@@ -49,7 +72,7 @@ const ChiTietHopDongModel = {
        WHERE ct.MaHDT IN (${placeholders})`,
       maHDTIds.map(Number)
     );
-    return rows;
+    return rows.map(decryptMemberRow);
   },
 
   // 2. Lấy các dòng chi tiết hợp đồng cơ bản theo MaHDT
@@ -121,7 +144,7 @@ const ChiTietHopDongModel = {
       ORDER BY CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END, ct.NgayVao ASC
     `;
     const [rows] = await db.execute(sqlThanhVien, [Number(maHDT)]);
-    return rows;
+    return rows.map(decryptMemberRow);
   },
 
   // 5. Lấy danh sách thành viên đang cư trú cùng phòng (Thuộc các HĐ còn hiệu lực & chưa rời đi tính đến hôm nay)
@@ -157,7 +180,7 @@ const ChiTietHopDongModel = {
       Number(maPhong),
       todayVN,
     ]);
-    return rows;
+    return rows.map(decryptMemberRow);
   },
 
   // 6. Chuẩn hóa & lọc trùng danh sách thành viên theo MaND trước khi lưu

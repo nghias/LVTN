@@ -1,5 +1,17 @@
-// src/models/tinDang.model.js
+// server/src/app/models/tinDang.model.js
 const db = require('../../database/db');
+const { decryptAES } = require('../../utils/crypto.util');
+
+const safeDecrypt = (value) => {
+  if (value === null || value === undefined || value === '') return value;
+  const str = String(value).trim();
+  if (!str) return value;
+  try {
+    return decryptAES(str);
+  } catch {
+    return str;
+  }
+};
 
 // Subquery lấy thông tin cá nhân theo từng MaND
 const SUBQUERY_THONG_TIN_CA_NHAN = `
@@ -133,10 +145,15 @@ async function attachRoomDetails(rows = []) {
       row.DangCoDonCoc
     );
 
+    const sdtQuanLy = safeDecrypt(row.SDTQuanLy) || null;
+    const sdtChuTro = safeDecrypt(row.SDTChuTro) || sdtQuanLy;
+
     return {
       ...row,
       MaPhong: maPhong,
       MaTin: maPhong, // Giữ tương thích nếu FE vẫn dùng key MaTin
+      SDTQuanLy: sdtQuanLy,
+      SDTChuTro: sdtChuTro,
       TieuDe: `Phòng ${row.TenPhong} - ${row.TenKhu}`,
       MoTa: row.MoTaKhu || null,
       DienTich: Number(row.DienTich),

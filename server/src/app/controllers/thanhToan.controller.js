@@ -1,16 +1,28 @@
-// server/src/app/controllers/ThanhToanController.js
+// server/src/app/controllers/thanhToan.controller.js
 const crypto = require('crypto');
 const db = require('../../database/db');
 const HoaDonModel = require('../models/hoaDon.model');
 const ThanhToanModel = require('../models/thanhToan.model');
 const ThongTinThanhToanModel = require('../models/thongTinThanhToan.model');
 const DatPhongController = require('./datPhong.controller');
+const { decryptAES } = require('../../utils/crypto.util');
 
 const ENV_PAYOS_CLIENT_ID = (process.env.PAYOS_CLIENT_ID || '').trim();
 const ENV_PAYOS_API_KEY = (process.env.PAYOS_API_KEY || '').trim();
 const ENV_PAYOS_CHECKSUM_KEY = (process.env.PAYOS_CHECKSUM_KEY || '').trim();
 
 const MIN_PAYOS_AMOUNT = 2000;
+
+function safeDecrypt(value) {
+  if (value === null || value === undefined || value === '') return '';
+  const str = String(value).trim();
+  if (!str) return '';
+  try {
+    return decryptAES(str) || '';
+  } catch {
+    return str;
+  }
+}
 
 // Hàm lấy bộ khóa PayOS đang hoạt động: Ưu tiên đọc từ DB (ThongTinThanhToan) -> Fallback về .env
 function resolvePayOSCredentials(thongTinNH) {
@@ -571,7 +583,7 @@ const ThanhToanController = {
           roomTenantMap.set(maP, {
             MaND: row.MaND,
             HoTen: row.HoTen || `Khách`,
-            SDT: row.SDT || '',
+            SDT: safeDecrypt(row.SDT),
           });
         }
       });
@@ -745,7 +757,7 @@ const ThanhToanController = {
             TenKhu: khu?.TenKhu || '',
             MaHDT: hopDongInfo?.MaHDT || null,
             TenKhachThue: hopDongInfo?.TenKhachThue || 'Khách thuê phòng',
-            SDTKhachThue: hopDongInfo?.SDT || '',
+            SDTKhachThue: safeDecrypt(hopDongInfo?.SDT),
           },
           thongTinThanhToan: thongTinNH,
           lichSuThanhToan: lichSu.map((tt) => {
