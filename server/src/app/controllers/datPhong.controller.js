@@ -3,7 +3,29 @@ const crypto = require("crypto");
 const db = require("../../database/db");
 const DatPhongModel = require("../models/datPhong.model");
 const { emitThongBaoMoi } = require("../../services/socket.service");
+const { decryptAES } = require("../../utils/crypto.util");
 
+function safeDecryptText(val) {
+  if (!val) return "";
+  const str = String(val).trim();
+  if (!str.includes(":")) return str;
+  try {
+    return decryptAES(str) || str;
+  } catch {
+    return str;
+  }
+}
+
+function sanitizeBookingForOutput(booking) {
+  if (!booking) return booking;
+  return {
+    ...booking,
+    SDT: booking.SDT ? safeDecryptText(booking.SDT) : booking.SDT,
+    Email: booking.Email ? safeDecryptText(booking.Email) : booking.Email,
+    SDTQuanLy: booking.SDTQuanLy ? safeDecryptText(booking.SDTQuanLy) : booking.SDTQuanLy,
+    EmailQuanLy: booking.EmailQuanLy ? safeDecryptText(booking.EmailQuanLy) : booking.EmailQuanLy,
+  };
+}
 // Tải mail.util.js (kèm log rõ ràng nếu lỗi đường dẫn/cú pháp)
 let MailUtil = null;
 try {

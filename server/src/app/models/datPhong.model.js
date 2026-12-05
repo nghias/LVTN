@@ -1,5 +1,26 @@
 // server/src/app/models/datPhong.model.js
 const db = require("../../database/db");
+const { decryptAES } = require("../../utils/crypto.util");
+
+const safeDecrypt = (value) => {
+  if (value === null || value === undefined || value === "") return value;
+  const str = String(value).trim();
+  return decryptAES(str);
+};
+
+const decryptBookingContacts = (row) => {
+  if (!row || typeof row !== "object") return row;
+
+  return {
+    ...row,
+    SDT: row.SDT ? safeDecrypt(row.SDT) : row.SDT,
+    Email: row.Email ? safeDecrypt(row.Email) : row.Email,
+    SDTQuanLy: row.SDTQuanLy ? safeDecrypt(row.SDTQuanLy) : row.SDTQuanLy,
+    EmailQuanLy: row.EmailQuanLy ? safeDecrypt(row.EmailQuanLy) : row.EmailQuanLy,
+    SDTChuTro: row.SDTChuTro ? safeDecrypt(row.SDTChuTro) : row.SDTChuTro,
+    EmailChuTro: row.EmailChuTro ? safeDecrypt(row.EmailChuTro) : row.EmailChuTro,
+  };
+};
 
 const SELECT_BOOKING_DETAIL_SQL = `
   SELECT
@@ -35,7 +56,7 @@ const SELECT_BOOKING_DETAIL_SQL = `
     k.MaND AS MaQuanLyKhu,
     COALESCE(ql_tt.HoTen, ql_nd.TenTK) AS TenQuanLy,
     ql_tt.SDT AS SDTQuanLy,
-    COALESCE(ql_tt.Email, ql_nd.TenTK) AS EmailQuanLy,
+    COALESCE(NULLIF(ql_tt.Email, ''), ql_nd.TenTK) AS EmailQuanLy,
     COALESCE(xl_tt.HoTen, xl_nd.TenTK) AS TenNguoiXuLy,
     (
       SELECT ap.DuongDan
@@ -61,7 +82,8 @@ const DatPhongModel = {
         p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.TrangThai,
         k.TenKhu, k.DiaChi, k.MaND AS MaQuanLyKhu,
         COALESCE(tt.HoTen, nd.TenTK) AS TenQuanLy,
-        tt.SDT AS SDTQuanLy
+        tt.SDT AS SDTQuanLy,
+        COALESCE(NULLIF(tt.Email, ''), nd.TenTK) AS EmailQuanLy
       FROM phong p
       INNER JOIN khutro k ON p.MaKhu = k.MaKhu
       LEFT JOIN nguoidung nd ON k.MaND = nd.MaND
@@ -70,7 +92,7 @@ const DatPhongModel = {
       LIMIT 1
     `;
     const [rows] = await db.execute(sql, [Number(maPhong)]);
-    return rows[0] || null;
+    return rows[0] ? decryptBookingContacts(rows[0]) : null;
   },
 
   // 2. Lấy cấu hình tài khoản ngân hàng & PayOS của Chủ trọ (ưu tiên MaND = 1)
@@ -133,21 +155,21 @@ const DatPhongModel = {
   getById: async (maDP) => {
     const sql = `${SELECT_BOOKING_DETAIL_SQL} WHERE dp.MaDP = ? LIMIT 1`;
     const [rows] = await db.execute(sql, [Number(maDP)]);
-    return rows[0] || null;
+    return rows[0] ? decryptBookingContacts(rows[0]) : null;
   },
 
   // 5. Lấy chi tiết đơn đặt phòng theo OrderCode
   getByOrderCode: async (orderCode) => {
     const sql = `${SELECT_BOOKING_DETAIL_SQL} WHERE dp.OrderCode = ? LIMIT 1`;
     const [rows] = await db.execute(sql, [Number(orderCode)]);
-    return rows[0] || null;
+    return rows[0] ? decryptBookingContacts(rows[0]) : null;
   },
 
   // 6. Lấy chi tiết đơn đặt phòng theo MaTraCuu
   getByMaTraCuu: async (maTraCuu) => {
     const sql = `${SELECT_BOOKING_DETAIL_SQL} WHERE dp.MaTraCuu = ? LIMIT 1`;
     const [rows] = await db.execute(sql, [String(maTraCuu).trim()]);
-    return rows[0] || null;
+    return rows[0] ? decryptBookingContacts(rows[0]) : null;
   },
 
   // 7. Hủy đơn ChoThanhToan (khi gọi PayOS lỗi hoặc quá hạn QR)
@@ -440,7 +462,7 @@ const DatPhongModel = {
     `;
 
     const [rows] = await db.execute(sql, params);
-    return rows;
+    return rows.map(decryptBookingContacts);
   },
 
   // 11. Tạo thông báo nội bộ (MaLTB = 6) gửi cho Chủ trọ và Quản lý khu trọ
@@ -619,10 +641,11 @@ const DatPhongModel = {
       }
 
       await conn.commit();
+      const decryptedExpiredHoldRows = expiredHoldRows.map(decryptBookingContacts);
       return {
         cancelledQrCount,
-        expiredHoldRows,
-        expiredHoldList: expiredHoldRows,
+        expiredHoldRows: decryptedExpiredHoldRows,
+        expiredHoldList: decryptedExpiredHoldRows,
       };
     } catch (err) {
       await conn.rollback();

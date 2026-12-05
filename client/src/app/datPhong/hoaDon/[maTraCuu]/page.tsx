@@ -7,6 +7,10 @@ import Link from 'next/link';
 import { datPhongService } from '@/services/datPhong.service';
 import { DatPhongItem, TrangThaiDatPhong } from '@/types/datPhong.type';
 
+type DatPhongReceiptItem = DatPhongItem & {
+  EmailQuanLy?: string | null;
+};
+
 const getApiBaseUrl = () => {
   const raw = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
   const trimmed = raw.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
@@ -51,6 +55,34 @@ const escapeHtml = (val: unknown) =>
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+
+// Nhận diện chuỗi AES-256-CBC (ivHex:encryptedHex) nếu Backend chưa giải mã kịp
+const isEncryptedCipherText = (val?: string | null): boolean => {
+  if (!val) return false;
+  return /^[0-9a-f]{32}:[0-9a-f]{16,}$/i.test(String(val).trim());
+};
+
+const getSafePhone = (raw?: string | null): string => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (isEncryptedCipherText(str)) return '';
+  return str;
+};
+
+const getCleanDialPhone = (raw?: string | null): string => {
+  const safe = getSafePhone(raw);
+  if (!safe) return '';
+  const digits = safe.replace(/[^\d]/g, '');
+  // Chỉ chấp nhận số điện thoại hợp lệ (8 - 15 chữ số)
+  return digits.length >= 8 && digits.length <= 15 ? digits : '';
+};
+
+const getSafeEmail = (raw?: string | null): string => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (isEncryptedCipherText(str)) return '';
+  return str;
+};
 
 const STATUS_META: Record<
   TrangThaiDatPhong,
@@ -101,7 +133,7 @@ function HoaDonDatCocContent() {
   const tokenParam = (searchParams.get('token') || '').trim();
   const sdtParam = (searchParams.get('sdt') || '').trim();
 
-  const [booking, setBooking] = useState<DatPhongItem | null>(null);
+  const [booking, setBooking] = useState<DatPhongReceiptItem | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isManager, setIsManager] = useState<boolean>(false);
@@ -144,7 +176,7 @@ function HoaDonDatCocContent() {
         setLoading(true);
         setErrorMsg(null);
         const res = await datPhongService.layHoaDon(code, auth);
-        setBooking(res.data);
+        setBooking(res.data as DatPhongReceiptItem);
       } catch (err: any) {
         setBooking(null);
         setErrorMsg(err?.message || 'Không tìm thấy biên lai đặt cọc phù hợp.');
@@ -169,7 +201,6 @@ function HoaDonDatCocContent() {
     });
   }, [maTraCuuParam, tokenParam, sdtParam, fetchReceipt]);
 
-  // Nếu muốn quay về trang Tổng quan thống kê thay vì Quản lý đặt phòng, đổi '/chuTro/datPhong' thành '/chuTro/thongKe'
   const backHref = isManager ? '/chuTro/datPhong' : '/';
   const backLabel = isManager
     ? '← Quay về Trang Quản lý'
@@ -177,6 +208,12 @@ function HoaDonDatCocContent() {
   const errorBackLabel = isManager
     ? 'Về Trang Quản lý đặt phòng'
     : 'Về trang chủ Xóm Trọ';
+
+  const guestPhone = getSafePhone(booking?.SDT);
+  const guestEmail = getSafeEmail(booking?.Email);
+  const managerPhone = getSafePhone(booking?.SDTQuanLy);
+  const managerEmail = getSafeEmail(booking?.EmailQuanLy);
+  const cleanManagerPhone = getCleanDialPhone(booking?.SDTQuanLy);
 
   // Tải trực tiếp file hóa đơn về máy (.html chuẩn in A4, mở offline được trên mọi thiết bị)
   const handleDownloadInvoice = () => {
@@ -225,8 +262,8 @@ function HoaDonDatCocContent() {
         <div class="card">
           <h2>Thông tin khách đặt phòng</h2>
           <div class="row"><span>Họ và tên:</span><b>${escapeHtml(booking.HoTenKhach)}</b></div>
-          <div class="row"><span>Số điện thoại:</span><b>${escapeHtml(booking.SDT)}</b></div>
-          <div class="row"><span>Email:</span><b>${escapeHtml(booking.Email)}</b></div>
+          <div class="row"><span>Số điện thoại:</span><b>${escapeHtml(guestPhone || '—')}</b></div>
+          <div class="row"><span>Email:</span><b>${escapeHtml(guestEmail || '—')}</b></div>
           <div class="row"><span>Hẹn xem phòng:</span><b>${escapeHtml(formatDateTimeVN(booking.NgayHenXem))}</b></div>
         </div>
         <div class="card">
@@ -235,7 +272,12 @@ function HoaDonDatCocContent() {
           <div class="row"><span>Giá niêm yết:</span><b>${escapeHtml(formatVND(booking.GiaPhong))}/tháng</b></div>
           <div class="row"><span>Cơ sở:</span><b>${escapeHtml(booking.TenKhu)}</b></div>
           <div class="row"><span>Địa chỉ:</span><span>${escapeHtml(booking.DiaChiKhu)}</span></div>
-          <div class="row"><span>Quản lý khu:</span><b>${escapeHtml(booking.TenQuanLy || 'Ban quản lý')} — ${escapeHtml(booking.SDTQuanLy || '—')}</b></div>
+          <div class="row"><span>Quản lý khu:</span><b>${escapeHtml(booking.TenQuanLy || 'Ban quản lý')} — ${escapeHtml(managerPhone || '—')}</b></div>
+          ${
+            managerEmail
+              ? `<div class="row"><span>Email quản lý:</span><b>${escapeHtml(managerEmail)}</b></div>`
+              : ''
+          }
         </div>
       </div>
       <table>
@@ -269,7 +311,6 @@ function HoaDonDatCocContent() {
   };
 
   const statusMeta = booking ? STATUS_META[booking.TrangThai] : null;
-  const cleanManagerPhone = (booking?.SDTQuanLy || '').replace(/[^\d]/g, '');
 
   return (
     <div className="min-h-screen bg-slate-50 py-8 px-4 sm:px-6 lg:px-8 text-slate-900">
@@ -319,15 +360,13 @@ function HoaDonDatCocContent() {
               </Link>
             )}
             {booking && (
-              <>
-                <button
-                  type="button"
-                  onClick={handleDownloadInvoice}
-                  className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xs transition cursor-pointer"
-                >
-                  ⬇ Tải hóa đơn về máy
-                </button>
-              </>
+              <button
+                type="button"
+                onClick={handleDownloadInvoice}
+                className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xs transition cursor-pointer"
+              >
+                ⬇ Tải hóa đơn về máy
+              </button>
             )}
           </div>
         </div>
@@ -392,11 +431,11 @@ function HoaDonDatCocContent() {
                   </p>
                   <p className="flex justify-between gap-3">
                     <span className="text-slate-500">Số điện thoại:</span>
-                    <b className="text-slate-900">{booking.SDT}</b>
+                    <b className="text-slate-900">{guestPhone || '—'}</b>
                   </p>
                   <p className="flex justify-between gap-3">
                     <span className="text-slate-500">Email:</span>
-                    <b className="text-slate-900 text-right break-all">{booking.Email}</b>
+                    <b className="text-slate-900 text-right break-all">{guestEmail || '—'}</b>
                   </p>
                   <p className="flex justify-between gap-3">
                     <span className="text-slate-500">Hẹn xem phòng:</span>
@@ -442,9 +481,12 @@ function HoaDonDatCocContent() {
                   </p>
                   <p className="text-slate-900">
                     Quản lý: <b>{booking.TenQuanLy || 'Ban quản lý'}</b> • SĐT:{' '}
-                    <b>{booking.SDTQuanLy || '—'}</b>
-                    {(booking as any).EmailQuanLy ? (
-                      <> • Email: <b>{(booking as any).EmailQuanLy}</b></>
+                    <b>{managerPhone || 'Chưa cập nhật'}</b>
+                    {managerEmail ? (
+                      <>
+                        {' '}
+                        • Email: <b className="break-all">{managerEmail}</b>
+                      </>
                     ) : null}
                   </p>
                 </div>
