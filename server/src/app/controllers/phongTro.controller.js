@@ -576,24 +576,29 @@ class PhongTroController {
           400
         );
       }
-      
-      try {
-        await PhongTroModel.delete(maPhong);
-      } catch (dbErr) {
-        return errorResponse(
-          res,
-          'Phòng này đã có lịch sử Hợp đồng hoặc Điện nước nên không thể xóa! Vui lòng chuyển trạng thái sang Bảo trì.',
-          400
-        );
-      }
-      
-      const roomImages = await AnhPhongModel.getByMaPhong(maPhong);
 
-      await ChiTietTienIchModel.deleteByMaPhong(maPhong);
-      await AnhPhongModel.deleteByMaPhong(maPhong);
-      
+      let deleteResult;
+      try {
+        deleteResult = await PhongTroModel.delete(maPhong);
+      } catch (dbErr) {
+        // Chỉ trả lỗi ràng buộc nghiệp vụ khi đúng lỗi khóa ngoại MySQL
+        if (
+          dbErr.errno === 1451 ||
+          dbErr.code === 'ER_ROW_IS_REFERENCED_2'
+        ) {
+          return errorResponse(
+            res,
+            'Phòng này đã có lịch sử Hợp đồng, Điện nước, Hóa đơn hoặc Đặt phòng nên không thể xóa! Vui lòng chuyển trạng thái sang Bảo trì.',
+            400
+          );
+        }
+        throw dbErr;
+      }
+
+      // Chỉ xóa ảnh trên Cloudinary khi DB đã commit xóa phòng thành công
+      const roomImages = deleteResult?.roomImages || [];
       if (roomImages.length > 0) {
-        await Promise.all(
+        await Promise.allSettled(
           roomImages.map((img) => deleteImageFromCloudinary(img.DuongDan))
         );
       }

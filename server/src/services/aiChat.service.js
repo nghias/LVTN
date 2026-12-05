@@ -234,10 +234,10 @@ const AiChatService = {
     const dichVuContextText = [
       `- Tiền điện: ${formatVND(
         giaDienNuoc?.GiaDien || 3500
-      )} / kWh (Đo tự động bằng đồng hồ điện tử IoT riêng từng phòng)`,
+      )} / kWh (Ghi nhận chỉ số định kỳ hàng tháng minh bạch theo đồng hồ riêng từng phòng)`,
       `- Tiền nước: ${formatVND(
         giaDienNuoc?.GiaNuoc || 15000
-      )} / m³ (Đo tự động bằng đồng hồ điện tử IoT riêng từng phòng)`,
+      )} / m³ (Ghi nhận chỉ số định kỳ hàng tháng minh bạch theo đồng hồ riêng từng phòng)`,
       ...phiDichVuList.map(
         (dv) =>
           `- Phí dịch vụ "${dv.TenDV}": ${formatVND(dv.DonGia)} / ${

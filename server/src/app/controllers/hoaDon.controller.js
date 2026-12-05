@@ -9,6 +9,7 @@ const ChiTietPhiDichVuModel = require('../models/chiTietPhiDichVu.model');
 const PhiDichVuModel = require('../models/phiDichVu.model');
 const GiaDienNuocModel = require('../models/giaDienNuoc.model');
 const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
+const ThanhToanModel = require('../models/thanhToan.model');
 const { getTodayVN } = require('../../utils/tamTru.util');
 
 const isActiveStatus = (hd) => {
@@ -939,6 +940,31 @@ const HoaDonController = {
         });
       }
 
+      // [BỔ SUNG] Chặn sửa hóa đơn khi đã phát sinh giao dịch thanh toán
+      if (Number(hoaDon.TienDaTra) > 0) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể chỉnh sửa hóa đơn đã phát sinh thanh toán để đảm bảo đối soát công nợ!',
+        });
+      }
+
+      const dsGiaoDich = await ThanhToanModel.getByMaHD(maHD);
+      const coGiaoDichHieuLucHoacChoDuyet = dsGiaoDich.some((gd) => {
+        const tt = String(gd.TrangThai ?? '').trim();
+        return ['ThanhCong', 'DaThanhToan', 'ChoXacNhan', '1', '0'].includes(
+          tt
+        );
+      });
+
+      if (coGiaoDichHieuLucHoacChoDuyet) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Hóa đơn này đã có giao dịch thanh toán hoặc đang chờ xác nhận (PayOS / Tiền mặt), không thể chỉnh sửa!',
+        });
+      }
+
       const chiSo = sys.dsChiSo.find(
         (cs) => Number(cs.MaCS) === Number(hoaDon.MaCS)
       );
@@ -957,6 +983,13 @@ const HoaDonController = {
       const nuocMoi =
         SoNuocMoi !== undefined ? Number(SoNuocMoi) : Number(chiSo.SoNuocMoi);
 
+      if (Number.isNaN(dienMoi) || Number.isNaN(nuocMoi)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Chỉ số điện nước mới phải là số hợp lệ!',
+        });
+      }
+
       if (dienMoi < soDienCu) {
         return res.status(400).json({
           success: false,
@@ -971,7 +1004,22 @@ const HoaDonController = {
         });
       }
 
-      // Cập nhật chỉ số qua ChiSoDienNuocModel (không chạy SQL trực tiếp trong Controller)
+      const validPhatSinh = Array.isArray(PhatSinhList)
+        ? PhatSinhList.filter(
+            (ps) => ps && ps.TenPS && String(ps.TenPS).trim() !== ''
+          )
+        : [];
+
+      const coPhatSinhAm = validPhatSinh.some(
+        (ps) => Number.isNaN(Number(ps.Gia)) || Number(ps.Gia) < 0
+      );
+      if (coPhatSinhAm) {
+        return res.status(400).json({
+          success: false,
+          message: 'Số tiền phí phát sinh không hợp lệ hoặc nhỏ hơn 0!',
+        });
+      }
+
       await ChiSoDienNuocModel.updateReadings(hoaDon.MaCS, {
         SoDienMoi: dienMoi,
         SoNuocMoi: nuocMoi,
@@ -987,12 +1035,6 @@ const HoaDonController = {
 
       const tienDienMoi = (dienMoi - soDienCu) * giaDien;
       const tienNuocMoi = (nuocMoi - soNuocCu) * giaNuoc;
-
-      const validPhatSinh = Array.isArray(PhatSinhList)
-        ? PhatSinhList.filter(
-            (ps) => ps && ps.TenPS && String(ps.TenPS).trim() !== ''
-          )
-        : [];
 
       await PhatSinhModel.deleteByMaHD(maHD);
 

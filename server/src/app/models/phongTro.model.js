@@ -274,10 +274,43 @@ const PhongTroModel = {
   },
 
   // 13. Xóa phòng
+  // Xóa phòng an toàn bằng Transaction (bảo toàn ảnh & tiện ích nếu còn ràng buộc lịch sử)
   delete: async (maPhong) => {
-    const sql = `DELETE FROM phong WHERE MaPhong = ?`;
-    const [result] = await db.execute(sql, [Number(maPhong)]);
-    return result.affectedRows > 0;
+    const idPhong = Number(maPhong);
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      // 1. Lưu danh sách ảnh trước khi xóa để dọn trên Cloudinary sau khi commit
+      const [roomImages] = await conn.execute(
+        `SELECT DuongDan FROM AnhPhong WHERE MaPhong = ?`,
+        [idPhong]
+      );
+
+      // 2. Xóa các bảng cấu hình phụ thuộc của phòng trong cùng Transaction
+      await conn.execute(`DELETE FROM ChiTietTienIch WHERE MaPhong = ?`, [
+        idPhong,
+      ]);
+      await conn.execute(`DELETE FROM AnhPhong WHERE MaPhong = ?`, [idPhong]);
+
+      // 3. Thử xóa bản ghi Phòng; nếu còn lịch sử Hợp đồng / Điện nước / Hóa đơn / Đặt phòng
+      // MySQL sẽ báo lỗi khóa ngoại (ER_ROW_IS_REFERENCED_2) và tự động rollback bước 2
+      const [result] = await conn.execute(
+        `DELETE FROM Phong WHERE MaPhong = ?`,
+        [idPhong]
+      );
+
+      await conn.commit();
+      return {
+        deleted: result.affectedRows > 0,
+        roomImages,
+      };
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
   },
 
   // ỦY QUYỀN SANG AnhPhongModel ĐÃ TÁCH
