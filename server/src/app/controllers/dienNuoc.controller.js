@@ -21,11 +21,40 @@ const isHandoverOnlyReading = (cs, hdStartSet, billedCSSet) => {
 };
 
 // Kiểm tra trong tháng của `ngayGhi` phòng đã có bản ghi CHỐT THÁNG hay chưa (thông qua các Model độc lập)
+// Helper gọi HoaDonModel an toàn (ưu tiên hàm lọc theo phòng, tự fallback sang getAll)
+const getInvoicesByRoomId = async (maPhong) => {
+  const roomId = Number(maPhong);
+  if (typeof HoaDonModel.getByRoomIds === 'function') {
+    return (await HoaDonModel.getByRoomIds([roomId])) || [];
+  }
+  if (typeof HoaDonModel.getByMaPhongList === 'function') {
+    return (await HoaDonModel.getByMaPhongList([roomId])) || [];
+  }
+  if (typeof HoaDonModel.getAll === 'function') {
+    const allInvoices = (await HoaDonModel.getAll()) || [];
+    return allInvoices.filter((hd) => Number(hd.MaPhong) === roomId);
+  }
+  return [];
+};
+
+const getInvoiceByMaCS = async (maCS) => {
+  const id = Number(maCS);
+  if (typeof HoaDonModel.getByMaCS === 'function') {
+    return (await HoaDonModel.getByMaCS(id)) || null;
+  }
+  if (typeof HoaDonModel.getAll === 'function') {
+    const allInvoices = (await HoaDonModel.getAll()) || [];
+    return allInvoices.find((hd) => Number(hd.MaCS) === id) || null;
+  }
+  return null;
+};
+
+// Kiểm tra trong tháng của `ngayGhi` phòng đã có bản ghi CHỐT THÁNG hay chưa (thông qua các Model độc lập)
 const findExistingMonthlyReading = async (maPhong, ngayGhi, excludeMaCS = null) => {
   const [csInMonth, roomContracts, roomInvoices] = await Promise.all([
     ChiSoDienNuocModel.getByPhongAndMonth(maPhong, ngayGhi, excludeMaCS),
     HopDongModel.getByMaPhongList([Number(maPhong)]),
-    HoaDonModel.getByRoomIds([Number(maPhong)]),
+    getInvoicesByRoomId(maPhong),
   ]);
 
   if (!csInMonth || csInMonth.length === 0) return null;
@@ -672,8 +701,8 @@ const DienNuocController = {
         });
       }
 
-      // Kiểm tra qua HoaDonModel thay vì truy vấn SQL trực tiếp
-      const linkedInvoice = await HoaDonModel.getByMaCS(maCS);
+      // Kiểm tra qua helper an toàn
+      const linkedInvoice = await getInvoiceByMaCS(maCS);
       if (linkedInvoice) {
         return res.status(400).json({
           success: false,

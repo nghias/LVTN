@@ -1351,6 +1351,54 @@ const HopDongModel = {
     );
     return rows[0] || null;
   },
+
+  getByRoomIds: async (roomIds = []) => {
+    const ids = (Array.isArray(roomIds) ? roomIds : [roomIds])
+      .map(Number)
+      .filter((id) => Number.isInteger(id) && id > 0);
+
+    if (ids.length === 0) return [];
+
+    const placeholders = ids.map(() => '?').join(',');
+    const [rows] = await db.execute(
+      `SELECT MaHD, MaCS, MaPhong, MaGia, TienPhong, TienDien, TienNuoc,
+              TienPhuPhi, TienPhatSinh, TongTien, TienDaTra,
+              DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
+       FROM HoaDon
+       WHERE MaPhong IN (${placeholders})
+       ORDER BY NgayTinh DESC, MaHD DESC`,
+      ids
+    );
+    return rows;
+  },
+
+  getByRoomIds: async (roomIds = []) => {
+    const ids = (Array.isArray(roomIds) ? roomIds : [roomIds])
+      .map(Number)
+      .filter((id) => Number.isInteger(id) && id > 0);
+    if (ids.length === 0) return [];
+
+    const placeholders = ids.map(() => '?').join(',');
+    const [rows] = await db.execute(
+      `SELECT *, DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
+       FROM HoaDon
+       WHERE MaPhong IN (${placeholders})
+       ORDER BY NgayTinh DESC, MaHD DESC`,
+      ids
+    );
+    return rows;
+  },
+
+  getByMaCS: async (maCS) => {
+    const [rows] = await db.execute(
+      `SELECT *, DATE_FORMAT(NgayTinh, '%Y-%m-%d') AS NgayTinh
+       FROM HoaDon
+       WHERE MaCS = ?
+       LIMIT 1`,
+      [Number(maCS)]
+    );
+    return rows[0] || null;
+  },
 };
 
 module.exports = HopDongModel;
