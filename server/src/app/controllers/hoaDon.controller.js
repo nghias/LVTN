@@ -12,6 +12,78 @@ const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
 const ThanhToanModel = require('../models/thanhToan.model');
 const { getTodayVN } = require('../../utils/tamTru.util');
 
+// Chuẩn hóa giá trị ngày (Date hoặc string) về YYYY-MM-DD theo giờ Việt Nam
+const toYmd = (val) => {
+  if (!val) return '';
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(val);
+  }
+  const str = String(val).trim();
+  const isoMatch = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (isoMatch) return isoMatch[1];
+  const parsed = new Date(str);
+  if (!Number.isNaN(parsed.getTime())) {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Ho_Chi_Minh',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(parsed);
+  }
+  return str.slice(0, 10);
+};
+
+// Chuẩn hóa giá trị ngày/tháng về YYYY-MM
+const toYm = (val) => {
+  if (!val) return '';
+  const str = String(val).trim();
+  if (/^\d{4}-\d{2}$/.test(str)) return str;
+  const ymd = toYmd(val);
+  return ymd ? ymd.slice(0, 7) : '';
+};
+
+// Helper gọi HoaDonModel an toàn (tránh crash nếu Model thiếu hàm lọc chuyên biệt)
+const fetchHoaDonByRoomIds = async (roomIds = []) => {
+  const ids = (Array.isArray(roomIds) ? roomIds : [roomIds])
+    .map(Number)
+    .filter((id) => Number.isInteger(id) && id > 0);
+  if (ids.length === 0) return [];
+
+  if (typeof HoaDonModel.getByRoomIds === 'function') {
+    return (await HoaDonModel.getByRoomIds(ids)) || [];
+  }
+  if (typeof HoaDonModel.getByMaPhongList === 'function') {
+    return (await HoaDonModel.getByMaPhongList(ids)) || [];
+  }
+  const all = (await HoaDonModel.getAll()) || [];
+  const idSet = new Set(ids);
+  return all.filter((hd) => idSet.has(Number(hd.MaPhong)));
+};
+
+const fetchHoaDonByMaCS = async (maCS) => {
+  const id = Number(maCS);
+  if (!id) return null;
+  if (typeof HoaDonModel.getByMaCS === 'function') {
+    return (await HoaDonModel.getByMaCS(id)) || null;
+  }
+  const all = (await HoaDonModel.getAll()) || [];
+  return all.find((hd) => Number(hd.MaCS) === id) || null;
+};
+
+const fetchHoaDonByPhongAndMonth = async (maPhong, thangNam) => {
+  if (typeof HoaDonModel.getByPhongAndMonth === 'function') {
+    return (await HoaDonModel.getByPhongAndMonth(maPhong, thangNam)) || null;
+  }
+  const byRoom = await fetchHoaDonByRoomIds([Number(maPhong)]);
+  const ky = toYm(thangNam);
+  return byRoom.find((hd) => toYm(hd.NgayTinh) === ky) || null;
+};
+
 const isActiveStatus = (hd) => {
   if (!hd) return false;
   const status = String(hd.TrangThai || '').trim();
@@ -36,8 +108,10 @@ const isContractCoveringMonth = (hd, thangNam, { allowEnded = true } = {}) => {
   if (!thangNam || !/^\d{4}-\d{2}$/.test(String(thangNam))) return true;
 
   const ky = String(thangNam).trim();
-  if (hd.NgayBD && String(hd.NgayBD).slice(0, 7) > ky) return false;
-  if (hd.NgayKT && String(hd.NgayKT).slice(0, 7) < ky) return false;
+  const startYm = toYm(hd.NgayBD);
+  const endYm = toYm(hd.NgayKT);
+  if (startYm && startYm > ky) return false;
+  if (endYm && endYm < ky) return false;
   return true;
 };
 
@@ -66,25 +140,20 @@ const isHandoverOnlyReading = (cs, roomContracts = [], billedMaCSSet = new Set()
     Number(cs.SoDienCu) === Number(cs.SoDienMoi) &&
     Number(cs.SoNuocCu) === Number(cs.SoNuocMoi);
   if (!zeroDiff) return false;
-  const ngayGhi = String(cs.NgayGhi || '').slice(0, 10);
-  return roomContracts.some(
-    (hd) => hd.NgayBD && String(hd.NgayBD).slice(0, 10) === ngayGhi
-  );
+  const ngayGhi = toYmd(cs.NgayGhi);
+  return roomContracts.some((hd) => hd.NgayBD && toYmd(hd.NgayBD) === ngayGhi);
 };
 
 // Kiểm tra 1 hóa đơn có thuộc khoảng thời gian cư trú của Khách thuê hay không
 const canTenantAccessInvoice = (hoaDon, chiSo, myStays = []) => {
   const maPhong = Number(hoaDon.MaPhong);
-  const kyHD =
-    (hoaDon.NgayTinh && String(hoaDon.NgayTinh).slice(0, 7)) ||
-    (chiSo?.NgayGhi && String(chiSo.NgayGhi).slice(0, 7)) ||
-    '';
+  const kyHD = toYm(hoaDon.NgayTinh) || toYm(chiSo?.NgayGhi) || '';
 
   return myStays.some((stay) => {
     if (Number(stay.MaPhong) !== maPhong) return false;
     if (!kyHD) return true;
-    const startMonth = stay.startDate ? stay.startDate.slice(0, 7) : '';
-    const endMonth = stay.endDate ? stay.endDate.slice(0, 7) : '';
+    const startMonth = toYm(stay.startDate);
+    const endMonth = toYm(stay.endDate);
     if (startMonth && kyHD < startMonth) return false;
     if (endMonth && kyHD > endMonth) return false;
     return true;
@@ -93,12 +162,13 @@ const canTenantAccessInvoice = (hoaDon, chiSo, myStays = []) => {
 
 // Ghép ngày hợp lệ trong tháng YYYY-MM theo giờ VN (tránh 2026-02-31)
 const buildValidDateInMonth = (thangNam, rawNgayTinh) => {
+  const normalizedRaw = toYmd(rawNgayTinh);
   if (
-    rawNgayTinh &&
-    /^\d{4}-\d{2}-\d{2}$/.test(String(rawNgayTinh)) &&
-    String(rawNgayTinh).slice(0, 7) === String(thangNam)
+    normalizedRaw &&
+    /^\d{4}-\d{2}-\d{2}$/.test(normalizedRaw) &&
+    normalizedRaw.slice(0, 7) === String(thangNam)
   ) {
-    return String(rawNgayTinh);
+    return normalizedRaw;
   }
   const todayVN = getTodayVN();
   const [y, m] = String(thangNam).split('-').map(Number);
@@ -107,14 +177,16 @@ const buildValidDateInMonth = (thangNam, rawNgayTinh) => {
   return `${thangNam}-${String(desiredDay).padStart(2, '0')}`;
 };
 
-// Lấy toàn bộ phòng thông qua PhongTroModel (tương thích cả getByMaKhuIds lẫn getAll)
+// Lấy toàn bộ phòng thông qua PhongTroModel (ưu tiên getByMaKhuIds, dự phòng getAll)
 const loadAllRoomsFromModel = async (dsKhuTro = []) => {
-  if (typeof PhongTroModel.getAll === 'function') {
-    return (await PhongTroModel.getAll()) || [];
-  }
   const maKhuIds = dsKhuTro.map((k) => Number(k.MaKhu)).filter((id) => id > 0);
   if (maKhuIds.length > 0 && typeof PhongTroModel.getByMaKhuIds === 'function') {
-    return (await PhongTroModel.getByMaKhuIds(maKhuIds)) || [];
+    const byKhu = await PhongTroModel.getByMaKhuIds(maKhuIds);
+    if (Array.isArray(byKhu) && byKhu.length > 0) return byKhu;
+  }
+  if (typeof PhongTroModel.getAll === 'function') {
+    const all = await PhongTroModel.getAll();
+    if (Array.isArray(all)) return all;
   }
   return [];
 };
@@ -278,11 +350,12 @@ const HoaDonController = {
       (hd) => Number(hd.MaPhong) === Number(maPhong)
     );
     const billedMaCSSet = new Set(dsHoaDon.map((h) => Number(h.MaCS)));
+    const targetYm = toYm(thangNam);
 
     const chiSoTrongThang = dsChiSo.filter(
       (cs) =>
         Number(cs.MaPhong) === Number(maPhong) &&
-        String(cs.NgayGhi).slice(0, 7) === String(thangNam)
+        toYm(cs.NgayGhi) === targetYm
     );
     const chiSoThang =
       chiSoTrongThang.find(
@@ -293,16 +366,12 @@ const HoaDonController = {
     const hoaDonDaTao = dsHoaDon.find((hd) => {
       if (Number(hd.MaPhong) !== Number(maPhong)) return false;
 
-      const matchNgayTinh =
-        hd.NgayTinh && String(hd.NgayTinh).slice(0, 7) === String(thangNam);
+      const matchNgayTinh = toYm(hd.NgayTinh) === targetYm;
       const matchMaCS =
         chiSoThang && Number(hd.MaCS) === Number(chiSoThang.MaCS);
 
       const csCuaHD = dsChiSo.find((c) => Number(c.MaCS) === Number(hd.MaCS));
-      const matchNgayGhiCS =
-        csCuaHD &&
-        csCuaHD.NgayGhi &&
-        String(csCuaHD.NgayGhi).slice(0, 7) === String(thangNam);
+      const matchNgayGhiCS = csCuaHD && toYm(csCuaHD.NgayGhi) === targetYm;
 
       return Boolean(matchNgayTinh || matchMaCS || matchNgayGhiCS);
     });
@@ -310,7 +379,7 @@ const HoaDonController = {
     // Chọn mốc giá điện nước có hiệu lực trong kỳ `thangNam`
     const mocGia =
       dsGiaDienNuoc.find(
-        (g) => g.NgayApDung && String(g.NgayApDung).slice(0, 7) <= String(thangNam)
+        (g) => g.NgayApDung && toYm(g.NgayApDung) <= targetYm
       ) ||
       dsGiaDienNuoc[dsGiaDienNuoc.length - 1] || {
         MaGia: 1,
@@ -366,10 +435,10 @@ const HoaDonController = {
       TrangThaiPhong: phong.TrangThai || '',
       MaHDT: Number(hopDong.MaHDT),
       TrangThaiHopDong: hopDong.TrangThai || '',
-      NgayBDHopDong: hopDong.NgayBD || null,
-      NgayKTHopDong: hopDong.NgayKT || null,
+      NgayBDHopDong: toYmd(hopDong.NgayBD) || null,
+      NgayKTHopDong: toYmd(hopDong.NgayKT) || null,
       MaCS: chiSoThang ? Number(chiSoThang.MaCS) : null,
-      NgayGhiChiSo: chiSoThang ? chiSoThang.NgayGhi : null,
+      NgayGhiChiSo: chiSoThang ? toYmd(chiSoThang.NgayGhi) : null,
       SoDienCu: soDienCu,
       SoDienMoi: soDienMoi,
       DienTieuThu: dienTieuThu,
@@ -408,11 +477,11 @@ const HoaDonController = {
       const [dsHoaDonRaw, dsPhatSinh] = await Promise.all([
         sys.role === 'ChuTro'
           ? HoaDonModel.getAll()
-          : HoaDonModel.getByRoomIds(sys.allowedRoomIds),
+          : fetchHoaDonByRoomIds(sys.allowedRoomIds),
         PhatSinhModel.getAll(),
       ]);
 
-      let data = dsHoaDonRaw
+      let data = (dsHoaDonRaw || [])
         .filter((hd) => {
           if (!sys.allowedRoomIds.includes(Number(hd.MaPhong))) return false;
           if (sys.role === 'KhachThue') {
@@ -433,7 +502,7 @@ const HoaDonController = {
           const chiSo = sys.dsChiSo.find(
             (cs) => Number(cs.MaCS) === Number(hd.MaCS)
           );
-          const phatSinhList = dsPhatSinh.filter(
+          const phatSinhList = (dsPhatSinh || []).filter(
             (ps) => Number(ps.MaHD) === Number(hd.MaHD)
           );
 
@@ -450,6 +519,7 @@ const HoaDonController = {
 
           return {
             ...hd,
+            NgayTinh: toYmd(hd.NgayTinh),
             TenPhong: phong ? phong.TenPhong : `Phòng #${hd.MaPhong}`,
             MaKhu: phong ? Number(phong.MaKhu) : 0,
             TenKhu: khu ? khu.TenKhu : '',
@@ -457,7 +527,7 @@ const HoaDonController = {
             SoDienMoi: chiSo ? Number(chiSo.SoDienMoi) : 0,
             SoNuocCu: chiSo ? Number(chiSo.SoNuocCu) : 0,
             SoNuocMoi: chiSo ? Number(chiSo.SoNuocMoi) : 0,
-            NgayGhi: chiSo ? chiSo.NgayGhi : null,
+            NgayGhi: chiSo ? toYmd(chiSo.NgayGhi) : null,
             ConNo: conNo,
             TrangThaiThanhToan: trangThaiThanhToan,
             SoKhoanPhatSinh: phatSinhList.length,
@@ -471,11 +541,11 @@ const HoaDonController = {
         data = data.filter((item) => Number(item.MaPhong) === Number(maPhong));
       }
       if (thangNam && String(thangNam).trim()) {
-        const ky = String(thangNam).trim();
+        const ky = toYm(thangNam);
         data = data.filter(
           (item) =>
-            String(item.NgayTinh).slice(0, 7) === ky ||
-            (item.NgayGhi && String(item.NgayGhi).slice(0, 7) === ky)
+            toYm(item.NgayTinh) === ky ||
+            (item.NgayGhi && toYm(item.NgayGhi) === ky)
         );
       }
       if (trangThaiTT && String(trangThaiTT).trim()) {
@@ -542,7 +612,7 @@ const HoaDonController = {
         });
       }
 
-      const dsHoaDon = await HoaDonModel.getAll();
+      const dsHoaDon = (await HoaDonModel.getAll()) || [];
 
       const validContractRoomIds = new Set(
         sys.dsHopDong
@@ -573,7 +643,7 @@ const HoaDonController = {
 
       const giaApDung =
         sys.dsGiaDienNuoc.find(
-          (g) => g.NgayApDung && String(g.NgayApDung).slice(0, 7) <= thangNam
+          (g) => g.NgayApDung && toYm(g.NgayApDung) <= thangNam
         ) || sys.dsGiaDienNuoc[sys.dsGiaDienNuoc.length - 1];
 
       return res.status(200).json({
@@ -633,7 +703,7 @@ const HoaDonController = {
         });
       }
 
-      const dsHoaDon = await HoaDonModel.getAll();
+      const dsHoaDon = (await HoaDonModel.getAll()) || [];
       const ngayTinhHopLe = buildValidDateInMonth(thangNam, ngayTinh);
 
       const validatedPayloads = [];
@@ -652,7 +722,7 @@ const HoaDonController = {
           });
         }
 
-        const existingInMonth = await HoaDonModel.getByPhongAndMonth(
+        const existingInMonth = await fetchHoaDonByPhongAndMonth(
           maPhong,
           thangNam
         );
@@ -687,7 +757,7 @@ const HoaDonController = {
           });
         }
 
-        const existingByMaCS = await HoaDonModel.getByMaCS(calc.MaCS);
+        const existingByMaCS = await fetchHoaDonByMaCS(calc.MaCS);
         if (existingByMaCS) {
           return res.status(400).json({
             success: false,
@@ -821,9 +891,7 @@ const HoaDonController = {
           (g) => Number(g.MaGia) === Number(hoaDon.MaGia)
         ) || sys.dsGiaDienNuoc[0];
 
-      const kyHoaDon = hoaDon.NgayTinh
-        ? String(hoaDon.NgayTinh).slice(0, 7)
-        : '';
+      const kyHoaDon = toYm(hoaDon.NgayTinh);
 
       const hopDong =
         pickBestContractForMonth(sys.dsHopDong, hoaDon.MaPhong, kyHoaDon) ||
@@ -875,6 +943,7 @@ const HoaDonController = {
         success: true,
         data: {
           ...hoaDon,
+          NgayTinh: toYmd(hoaDon.NgayTinh),
           TenPhong: phong ? phong.TenPhong : `Phòng #${hoaDon.MaPhong}`,
           MaKhu: phong ? Number(phong.MaKhu) : 0,
           TenKhu: khu ? khu.TenKhu : '',
@@ -885,7 +954,7 @@ const HoaDonController = {
           SoNuocCu: soNuocCu,
           SoNuocMoi: soNuocMoi,
           NuocTieuThu: Math.max(0, soNuocMoi - soNuocCu),
-          NgayGhiChiSo: chiSo ? chiSo.NgayGhi : null,
+          NgayGhiChiSo: chiSo ? toYmd(chiSo.NgayGhi) : null,
           GiaDien: mocGia ? Math.round(Number(mocGia.GiaDien)) : 0,
           GiaNuoc: mocGia ? Math.round(Number(mocGia.GiaNuoc)) : 0,
           DanhSachDichVu: danhSachDichVu,
@@ -940,7 +1009,7 @@ const HoaDonController = {
         });
       }
 
-      // [BỔ SUNG] Chặn sửa hóa đơn khi đã phát sinh giao dịch thanh toán
+      // Chặn sửa hóa đơn khi đã phát sinh giao dịch thanh toán
       if (Number(hoaDon.TienDaTra) > 0) {
         return res.status(400).json({
           success: false,
@@ -1062,7 +1131,7 @@ const HoaDonController = {
         TienPhuPhi: tienPhuPhi,
         TienPhatSinh: tienPhatSinhMoi,
         TongTien: tongTienMoi,
-        NgayTinh: NgayTinh || hoaDon.NgayTinh,
+        NgayTinh: toYmd(NgayTinh) || toYmd(hoaDon.NgayTinh),
       });
 
       return res.status(200).json({

@@ -7,6 +7,18 @@ const HopDongModel = require('../models/hopDong.model');
 const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
 const HoaDonModel = require('../models/hoaDon.model');
 
+// Chuẩn hóa giá trị ngày về định dạng YYYY-MM-DD
+const toYmd = (val) => {
+  if (!val) return '';
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  return String(val).slice(0, 10);
+};
+
 // Helper thuần JS: Nhận diện bản ghi chỉ số bàn giao hợp đồng đầu kỳ thuần túy
 // (Tiêu thụ = 0, trùng ngày NgayBD hợp đồng của phòng và chưa lập hóa đơn)
 const isHandoverOnlyReading = (cs, hdStartSet, billedCSSet) => {
@@ -16,11 +28,10 @@ const isHandoverOnlyReading = (cs, hdStartSet, billedCSSet) => {
     Number(cs.SoDienCu) === Number(cs.SoDienMoi) &&
     Number(cs.SoNuocCu) === Number(cs.SoNuocMoi);
   if (!zeroDiff) return false;
-  const ngayGhi = String(cs.NgayGhi || '').slice(0, 10);
+  const ngayGhi = toYmd(cs.NgayGhi);
   return hdStartSet.has(`${Number(cs.MaPhong)}_${ngayGhi}`);
 };
 
-// Kiểm tra trong tháng của `ngayGhi` phòng đã có bản ghi CHỐT THÁNG hay chưa (thông qua các Model độc lập)
 // Helper gọi HoaDonModel an toàn (ưu tiên hàm lọc theo phòng, tự fallback sang getAll)
 const getInvoicesByRoomId = async (maPhong) => {
   const roomId = Number(maPhong);
@@ -49,27 +60,42 @@ const getInvoiceByMaCS = async (maCS) => {
   return null;
 };
 
-// Kiểm tra trong tháng của `ngayGhi` phòng đã có bản ghi CHỐT THÁNG hay chưa (thông qua các Model độc lập)
-const findExistingMonthlyReading = async (maPhong, ngayGhi, excludeMaCS = null) => {
+// Kiểm tra các bản ghi chỉ số trong cùng tháng của 1 phòng (thông qua các Model độc lập):
+// - existingMonthly: bản ghi chốt tháng thật sự (không phải bàn giao thuần túy) -> chặn ghi trùng kỳ
+// - sameDayHandover: bản ghi bàn giao đầu kỳ thuần túy trùng ĐÚNG ngày NgayGhi -> update thay vì insert
+// - sameDayAny: bất kỳ bản ghi nào trùng ĐÚNG ngày NgayGhi -> tránh lỗi uk_csdn_maphong_ngayghi
+const inspectMonthlyReadings = async (maPhong, ngayGhi, excludeMaCS = null) => {
   const [csInMonth, roomContracts, roomInvoices] = await Promise.all([
     ChiSoDienNuocModel.getByPhongAndMonth(maPhong, ngayGhi, excludeMaCS),
     HopDongModel.getByMaPhongList([Number(maPhong)]),
     getInvoicesByRoomId(maPhong),
   ]);
 
-  if (!csInMonth || csInMonth.length === 0) return null;
+  if (!csInMonth || csInMonth.length === 0) {
+    return { existingMonthly: null, sameDayHandover: null, sameDayAny: null };
+  }
 
   const hdStartSet = new Set(
     (roomContracts || [])
       .filter((h) => h.NgayBD)
-      .map((h) => `${Number(h.MaPhong)}_${String(h.NgayBD).slice(0, 10)}`)
+      .map((h) => `${Number(h.MaPhong)}_${toYmd(h.NgayBD)}`)
   );
   const billedCSSet = new Set((roomInvoices || []).map((hd) => Number(hd.MaCS)));
+  const targetDate = toYmd(ngayGhi);
 
-  return (
+  const existingMonthly =
     csInMonth.find((cs) => !isHandoverOnlyReading(cs, hdStartSet, billedCSSet)) ||
-    null
-  );
+    null;
+
+  const sameDayAny =
+    csInMonth.find((cs) => toYmd(cs.NgayGhi) === targetDate) || null;
+
+  const sameDayHandover =
+    sameDayAny && isHandoverOnlyReading(sameDayAny, hdStartSet, billedCSSet)
+      ? sameDayAny
+      : null;
+
+  return { existingMonthly, sameDayHandover, sameDayAny };
 };
 
 // Lấy danh sách phòng và khung thời gian cư trú của Khách thuê thông qua các Model độc lập
@@ -97,8 +123,8 @@ const getTenantRentalWindows = async (maND) => {
     roomIdSet.add(maPhong);
     windows.push({
       MaPhong: maPhong,
-      startDate: String(ct.NgayVao || hd.NgayBD || '').slice(0, 10),
-      endDate: String(ct.NgayDi || hd.NgayKT || '').slice(0, 10),
+      startDate: toYmd(ct.NgayVao || hd.NgayBD),
+      endDate: toYmd(ct.NgayDi || hd.NgayKT),
     });
   }
 
@@ -166,7 +192,7 @@ const DienNuocController = {
       // Cô lập chỉ số điện nước trong đúng khoảng thời gian cư trú của khách thuê
       const dsChiSoHopLe = (dsChiSoAll || []).filter((cs) => {
         const roomId = Number(cs.MaPhong);
-        const ngayGhi = String(cs.NgayGhi || '').slice(0, 10);
+        const ngayGhi = toYmd(cs.NgayGhi);
         return myWindows.some(
           (w) =>
             w.MaPhong === roomId &&
@@ -206,7 +232,7 @@ const DienNuocController = {
 
       if (thangNam && thangNam.trim() !== '') {
         data = data.filter(
-          (item) => item.NgayGhi && String(item.NgayGhi).startsWith(thangNam.trim())
+          (item) => item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
         );
       }
 
@@ -282,7 +308,7 @@ const DienNuocController = {
       const hdStartSet = new Set(
         (dsHopDong || [])
           .filter((h) => h.NgayBD)
-          .map((h) => `${Number(h.MaPhong)}_${String(h.NgayBD).slice(0, 10)}`)
+          .map((h) => `${Number(h.MaPhong)}_${toYmd(h.NgayBD)}`)
       );
       const billedCSSet = new Set((dsHoaDon || []).map((hd) => Number(hd.MaCS)));
 
@@ -301,7 +327,7 @@ const DienNuocController = {
           };
         }
 
-        const ngayGhiStr = String(cs.NgayGhi || '').slice(0, 10);
+        const ngayGhiStr = toYmd(cs.NgayGhi);
         const laBanGiaoThuan = isHandoverOnlyReading(cs, hdStartSet, billedCSSet);
 
         if (
@@ -413,7 +439,7 @@ const DienNuocController = {
       }
       if (thangNam && thangNam.trim() !== '') {
         data = data.filter(
-          (item) => item.NgayGhi && String(item.NgayGhi).startsWith(thangNam.trim())
+          (item) => item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
         );
       }
       if (search && search.trim() !== '') {
@@ -517,17 +543,28 @@ const DienNuocController = {
         });
       }
 
-      const existedMonth = await findExistingMonthlyReading(MaPhong, NgayGhi);
-      if (existedMonth) {
+      const { existingMonthly, sameDayHandover } = await inspectMonthlyReadings(
+        MaPhong,
+        NgayGhi
+      );
+      if (existingMonthly) {
         return res.status(400).json({
           success: false,
-          message: `Phòng này đã có bản ghi chỉ số chốt trong tháng này (ngày ${existedMonth.NgayGhi}).`,
+          message: `Phòng này đã có bản ghi chỉ số chốt trong tháng này (ngày ${existingMonthly.NgayGhi}).`,
         });
       }
 
       const latestRecord = await ChiSoDienNuocModel.getLatestByMaPhong(Number(MaPhong));
-      const dienCu = latestRecord ? Number(latestRecord.SoDienMoi) || 0 : 0;
-      const nuocCu = latestRecord ? Number(latestRecord.SoNuocMoi) || 0 : 0;
+      const dienCu = sameDayHandover
+        ? Number(sameDayHandover.SoDienCu) || 0
+        : latestRecord
+          ? Number(latestRecord.SoDienMoi) || 0
+          : 0;
+      const nuocCu = sameDayHandover
+        ? Number(sameDayHandover.SoNuocCu) || 0
+        : latestRecord
+          ? Number(latestRecord.SoNuocMoi) || 0
+          : 0;
 
       const dienMoi = Number(SoDienMoi);
       const nuocMoi = Number(SoNuocMoi);
@@ -553,14 +590,23 @@ const DienNuocController = {
         });
       }
 
-      const maCSMoi = await ChiSoDienNuocModel.create({
+      const payload = {
         MaPhong: Number(MaPhong),
         SoDienCu: dienCu,
         SoDienMoi: dienMoi,
         SoNuocCu: nuocCu,
         SoNuocMoi: nuocMoi,
         NgayGhi,
-      });
+      };
+
+      let maCSMoi;
+      if (sameDayHandover) {
+        // Cập nhật đè vào dòng bàn giao cùng ngày để không vi phạm uk_csdn_maphong_ngayghi
+        await ChiSoDienNuocModel.update(Number(sameDayHandover.MaCS), payload);
+        maCSMoi = Number(sameDayHandover.MaCS);
+      } else {
+        maCSMoi = await ChiSoDienNuocModel.create(payload);
+      }
 
       return res.status(201).json({
         success: true,
@@ -568,6 +614,13 @@ const DienNuocController = {
         data: { MaCS: maCSMoi },
       });
     } catch (error) {
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Phòng này đã có bản ghi chỉ số trong cùng ngày ghi. Vui lòng chọn ngày ghi khác hoặc chỉnh sửa bản ghi hiện có!',
+        });
+      }
       console.error('Lỗi themChiSo:', error);
       return res.status(500).json({
         success: false,
@@ -592,11 +645,20 @@ const DienNuocController = {
         await DienNuocController.getAccessibleKhusAndRooms(req.user);
 
       const validatedRecords = [];
+      const seenRoomIds = new Set();
 
       for (const item of DanhSachChiSo) {
         const maPhong = Number(item.MaPhong);
         const roomObj = allowedRooms.find((r) => Number(r.MaPhong) === maPhong);
         const tenPhong = roomObj ? roomObj.TenPhong : `Phòng #${maPhong}`;
+
+        if (seenRoomIds.has(maPhong)) {
+          return res.status(400).json({
+            success: false,
+            message: `${tenPhong} bị trùng lặp trong danh sách gửi lên!`,
+          });
+        }
+        seenRoomIds.add(maPhong);
 
         if (!allowedRoomIds.includes(maPhong)) {
           return res.status(403).json({
@@ -605,17 +667,28 @@ const DienNuocController = {
           });
         }
 
-        const existedMonth = await findExistingMonthlyReading(maPhong, NgayGhi);
-        if (existedMonth) {
+        const { existingMonthly, sameDayHandover } = await inspectMonthlyReadings(
+          maPhong,
+          NgayGhi
+        );
+        if (existingMonthly) {
           return res.status(400).json({
             success: false,
-            message: `${tenPhong} đã được ghi chỉ số chốt trong tháng này (ngày ${existedMonth.NgayGhi}).`,
+            message: `${tenPhong} đã được ghi chỉ số chốt trong tháng này (ngày ${existingMonthly.NgayGhi}).`,
           });
         }
 
         const latest = await ChiSoDienNuocModel.getLatestByMaPhong(maPhong);
-        const dienCu = latest ? Number(latest.SoDienMoi) || 0 : 0;
-        const nuocCu = latest ? Number(latest.SoNuocMoi) || 0 : 0;
+        const dienCu = sameDayHandover
+          ? Number(sameDayHandover.SoDienCu) || 0
+          : latest
+            ? Number(latest.SoDienMoi) || 0
+            : 0;
+        const nuocCu = sameDayHandover
+          ? Number(sameDayHandover.SoNuocCu) || 0
+          : latest
+            ? Number(latest.SoNuocMoi) || 0
+            : 0;
 
         const dienMoi = Number(item.SoDienMoi);
         const nuocMoi = Number(item.SoNuocMoi);
@@ -642,6 +715,7 @@ const DienNuocController = {
         }
 
         validatedRecords.push({
+          updateMaCS: sameDayHandover ? Number(sameDayHandover.MaCS) : null,
           MaPhong: maPhong,
           SoDienCu: dienCu,
           SoDienMoi: dienMoi,
@@ -652,7 +726,12 @@ const DienNuocController = {
       }
 
       for (const rec of validatedRecords) {
-        await ChiSoDienNuocModel.create(rec);
+        const { updateMaCS, ...payload } = rec;
+        if (updateMaCS) {
+          await ChiSoDienNuocModel.update(updateMaCS, payload);
+        } else {
+          await ChiSoDienNuocModel.create(payload);
+        }
       }
 
       return res.status(201).json({
@@ -661,6 +740,13 @@ const DienNuocController = {
         data: { SoPhongDaLuu: validatedRecords.length },
       });
     } catch (error) {
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Có phòng đã tồn tại bản ghi chỉ số trong cùng ngày ghi này. Vui lòng chọn ngày ghi khác hoặc chỉnh sửa bản ghi hiện có!',
+        });
+      }
       console.error('Lỗi themNhieuChiSo:', error);
       return res.status(500).json({
         success: false,
@@ -739,15 +825,21 @@ const DienNuocController = {
       }
 
       const ngayGhiCapNhat = NgayGhi || currentCS.NgayGhi;
-      const existedMonth = await findExistingMonthlyReading(
+      const { existingMonthly, sameDayAny } = await inspectMonthlyReadings(
         maPhongGoc,
         ngayGhiCapNhat,
         maCS
       );
-      if (existedMonth) {
+      if (existingMonthly) {
         return res.status(400).json({
           success: false,
           message: `Phòng này đã có bản ghi chỉ số chốt khác trong cùng tháng!`,
+        });
+      }
+      if (sameDayAny) {
+        return res.status(400).json({
+          success: false,
+          message: `Phòng này đã có bản ghi chỉ số bàn giao vào ngày ${ngayGhiCapNhat}. Vui lòng chọn ngày ghi khác!`,
         });
       }
 
@@ -765,6 +857,13 @@ const DienNuocController = {
         message: 'Cập nhật chỉ số điện nước thành công!',
       });
     } catch (error) {
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Phòng này đã tồn tại bản ghi chỉ số vào đúng ngày ghi này. Vui lòng chọn ngày khác!',
+        });
+      }
       console.error('Lỗi suaChiSo:', error);
       return res.status(500).json({
         success: false,
