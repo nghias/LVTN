@@ -6,12 +6,51 @@ const {
   safeDecrypt,
   getTodayVN,
   isValidDateStr,
-  isMemberMovedOut,
   vuotQua24Thang,
   isTamTruConHieuLuc,
   isTamTruDaHuy,
   computeTamTruDerived,
 } = require('../../utils/tamTru.util');
+
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+const GENERIC_TAMTRU_ACCESS_ERROR =
+  'Không tìm thấy bản ghi tạm trú hoặc bạn không có quyền thao tác.';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
 
 const extractAuthUser = (req) => ({
   maND: Number(req.user?.maND ?? req.user?.MaND ?? 0),
@@ -37,7 +76,7 @@ const TamTruController = {
   getCuaToi: async (req, res) => {
     try {
       const { maND } = extractAuthUser(req);
-      if (!maND) {
+      if (!Number.isInteger(maND) || maND <= 0) {
         return res.status(401).json({
           success: false,
           message: 'Vui lòng đăng nhập để xem thông tin tạm trú.',
@@ -89,10 +128,10 @@ const TamTruController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getCuaToi tạm trú:', error);
+      logServerError('TamTruController.getCuaToi', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải thông tin tạm trú.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -101,10 +140,21 @@ const TamTruController = {
   chonHinhThuc: async (req, res) => {
     try {
       const { maND } = extractAuthUser(req);
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(401).json({
+          success: false,
+          message: 'Vui lòng đăng nhập để thực hiện thao tác này.',
+        });
+      }
+
       const maHDT = Number(req.body?.maHDT);
       const { hinhThuc } = req.body || {};
 
-      if (!Number.isInteger(maHDT) || maHDT <= 0 || !['TuLam', 'ChuTroLamGiup'].includes(hinhThuc)) {
+      if (
+        !Number.isInteger(maHDT) ||
+        maHDT <= 0 ||
+        !['TuLam', 'ChuTroLamGiup'].includes(hinhThuc)
+      ) {
         return res.status(400).json({
           success: false,
           message: 'Vui lòng chọn hợp đồng và hình thức khai báo hợp lệ.',
@@ -113,6 +163,9 @@ const TamTruController = {
 
       const record = await TamTruModel.getOne(maHDT, maND);
       if (!record) {
+        logServerWarn('TamTruController.chonHinhThuc', req, 'RECORD_NOT_FOUND', {
+          maHDT,
+        });
         return res.status(404).json({
           success: false,
           message: 'Không tìm thấy thông tin cư trú của bạn trong hợp đồng này.',
@@ -136,23 +189,22 @@ const TamTruController = {
         });
       }
 
-      // Chặn nếu đã có tạm trú và vẫn còn hạn > 30 ngày
       if (isTamTruConHieuLuc(record.TamTru) && !derived.CanGiaHanTamTru) {
         return res.status(400).json({
           success: false,
-          message: 'Tạm trú của bạn vẫn đang còn hiệu lực (chỉ hỗ trợ yêu cầu gia hạn khi còn từ 30 ngày trở xuống).',
+          message:
+            'Tạm trú của bạn vẫn đang còn hiệu lực (chỉ hỗ trợ yêu cầu gia hạn khi còn từ 30 ngày trở xuống).',
         });
       }
 
-      // Chống spam bấm lặp lại đúng hình thức đang chờ duyệt
       if (record.TamTru === 'DangCho' && record.HinhThucTamTru === hinhThuc) {
         return res.status(409).json({
           success: false,
-          message: 'Bạn đã gửi yêu cầu theo hình thức này rồi, vui lòng chờ Chủ trọ / Quản lý xử lý.',
+          message:
+            'Bạn đã gửi yêu cầu theo hình thức này rồi, vui lòng chờ Chủ trọ / Quản lý xử lý.',
         });
       }
 
-      // Kiểm tra hồ sơ nhân khẩu trước khi nhờ Chủ trọ khai báo hộ trên VNeID
       if (hinhThuc === 'ChuTroLamGiup') {
         const cccd = safeDecrypt(record.CCCD).trim();
         const diaChi = safeDecrypt(record.DiaChiThuongTru).trim();
@@ -197,7 +249,9 @@ const TamTruController = {
           emitThongBaoMoi(notiRes.dsNguoiNhan, notiRes.thongBao);
         }
       } catch (notiErr) {
-        console.error('Lỗi gửi thông báo chọn hình thức tạm trú:', notiErr.message);
+        logServerError('TamTruController.chonHinhThuc.notify', req, notiErr, {
+          maHDT,
+        });
       }
 
       return res.status(200).json({
@@ -208,10 +262,10 @@ const TamTruController = {
             : 'Đã chuyển sang trạng thái Chờ tạm trú. Bạn có thể dùng thông tin bên dưới để khai báo trên VNeID!',
       });
     } catch (error) {
-      console.error('Lỗi chonHinhThuc:', error);
+      logServerError('TamTruController.chonHinhThuc', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật hình thức tạm trú.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -229,14 +283,13 @@ const TamTruController = {
 
       await HopDongModel.dongBoHopDongQuaHan();
       const todayVN = getTodayVN();
-      const { maKhu = '', trangThai = '', keyword = '' } = req.query;
+      const { maKhu = '', trangThai = '', keyword = '' } = req.query || {};
 
       const [rows, khuTroList] = await Promise.all([
         TamTruModel.getDanhSachQuanLy({ maND, quyen, maKhu }),
         TamTruModel.getKhuTroByRole(maND, quyen),
       ]);
 
-      // 1. Giải mã & tính cờ trạng thái trên toàn bộ tập thuộc quyền + maKhu
       const fullList = rows
         .map((row) => ({
           ...row,
@@ -254,13 +307,17 @@ const TamTruController = {
           return Number(b.MaHDT) - Number(a.MaHDT);
         });
 
-      // 2. Tính thống kê TRƯỚC khi áp dụng lọc trangThai & keyword để các tab không bị nhảy về 0
       const thongKe = {
         tong: fullList.length,
         canHuy: fullList.filter((i) => i.CanHuyTamTru).length,
-        dangCho: fullList.filter((i) => !i.DaChuyenTiep && i.TamTru === 'DangCho').length,
+        dangCho: fullList.filter(
+          (i) => !i.DaChuyenTiep && i.TamTru === 'DangCho'
+        ).length,
         chuaDangKy: fullList.filter(
-          (i) => !i.DaChuyenTiep && i.HopDongDangHieuLuc && i.TamTru === 'ChuaDangKy'
+          (i) =>
+            !i.DaChuyenTiep &&
+            i.HopDongDangHieuLuc &&
+            i.TamTru === 'ChuaDangKy'
         ).length,
         daDangKy: fullList.filter(
           (i) =>
@@ -277,7 +334,6 @@ const TamTruController = {
         daHuy: fullList.filter((i) => isTamTruDaHuy(i.TamTru)).length,
       };
 
-      // 3. Áp dụng lọc theo trangThai & keyword
       let danhSach = fullList;
 
       if (trangThai) {
@@ -287,7 +343,8 @@ const TamTruController = {
           danhSach = danhSach.filter((i) => i.SapHetHanTamTru);
         } else if (trangThai === 'HetHan') {
           danhSach = danhSach.filter(
-            (i) => !i.DaChuyenTiep && (i.DaHetHanTamTru || i.TamTru === 'HetHan')
+            (i) =>
+              !i.DaChuyenTiep && (i.DaHetHanTamTru || i.TamTru === 'HetHan')
           );
         } else if (trangThai === 'DaChuyenTiep') {
           danhSach = danhSach.filter((i) => i.DaChuyenTiep);
@@ -330,10 +387,10 @@ const TamTruController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachQuanLy tạm trú:', error);
+      logServerError('TamTruController.getDanhSachQuanLy', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách tạm trú.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -353,10 +410,18 @@ const TamTruController = {
       const maND = Number(req.body?.maND);
       const { ngayBDTamTru, ngayKTTamTru, hinhThuc } = req.body || {};
 
-      if (!Number.isInteger(maHDT) || !Number.isInteger(maND) || !ngayBDTamTru || !ngayKTTamTru) {
+      if (
+        !Number.isInteger(maHDT) ||
+        maHDT <= 0 ||
+        !Number.isInteger(maND) ||
+        maND <= 0 ||
+        !ngayBDTamTru ||
+        !ngayKTTamTru
+      ) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập đầy đủ thông tin, ngày bắt đầu và ngày kết thúc tạm trú.',
+          message:
+            'Vui lòng nhập đầy đủ thông tin, ngày bắt đầu và ngày kết thúc tạm trú.',
         });
       }
 
@@ -377,7 +442,8 @@ const TamTruController = {
       if (vuotQua24Thang(ngayBDTamTru, ngayKTTamTru)) {
         return res.status(400).json({
           success: false,
-          message: 'Thời hạn đăng ký/gia hạn tạm trú tối đa là 24 tháng (2 năm) theo Luật Cư trú 2020.',
+          message:
+            'Thời hạn đăng ký/gia hạn tạm trú tối đa là 24 tháng (2 năm) theo Luật Cư trú 2020.',
         });
       }
 
@@ -391,16 +457,26 @@ const TamTruController = {
 
       const record = await TamTruModel.getOne(maHDT, maND);
       if (!record) {
+        logServerWarn('TamTruController.xacNhanDaTamTru', req, 'NOT_FOUND', {
+          maHDT,
+          targetMaND: maND,
+        });
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi tạm trú này.',
+          message: GENERIC_TAMTRU_ACCESS_ERROR,
         });
       }
 
       if (quyen !== 'ChuTro' && Number(record.MaQuanLyKhu) !== currentMaND) {
-        return res.status(403).json({
+        logServerWarn(
+          'TamTruController.xacNhanDaTamTru',
+          req,
+          'FORBIDDEN_OTHER_BRANCH',
+          { maHDT, targetMaND: maND, ownerMaND: record.MaQuanLyKhu }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền thao tác với khu trọ khác.',
+          message: GENERIC_TAMTRU_ACCESS_ERROR,
         });
       }
 
@@ -408,7 +484,8 @@ const TamTruController = {
       if (!derived.HopDongDangHieuLuc) {
         return res.status(400).json({
           success: false,
-          message: 'Không thể xác nhận tạm trú cho hợp đồng đã kết thúc hoặc khách đã chuyển đi.',
+          message:
+            'Không thể xác nhận tạm trú cho hợp đồng đã kết thúc hoặc khách đã chuyển đi.',
         });
       }
 
@@ -458,7 +535,10 @@ const TamTruController = {
           emitThongBaoMoi(notiRes.dsNguoiNhan, notiRes.thongBao);
         }
       } catch (notiErr) {
-        console.error('Lỗi gửi thông báo xác nhận tạm trú:', notiErr.message);
+        logServerError('TamTruController.xacNhanDaTamTru.notify', req, notiErr, {
+          maHDT,
+          targetMaND: maND,
+        });
       }
 
       return res.status(200).json({
@@ -468,10 +548,10 @@ const TamTruController = {
           : 'Đã xác nhận hoàn tất tạm trú thành công!',
       });
     } catch (error) {
-      console.error('Lỗi xacNhanDaTamTru:', error);
+      logServerError('TamTruController.xacNhanDaTamTru', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xác nhận tạm trú.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -490,7 +570,12 @@ const TamTruController = {
       const maHDT = Number(req.body?.maHDT);
       const maND = Number(req.body?.maND);
 
-      if (!Number.isInteger(maHDT) || !Number.isInteger(maND)) {
+      if (
+        !Number.isInteger(maHDT) ||
+        maHDT <= 0 ||
+        !Number.isInteger(maND) ||
+        maND <= 0
+      ) {
         return res.status(400).json({
           success: false,
           message: 'Thiếu thông tin hợp đồng hoặc khách thuê.',
@@ -499,16 +584,26 @@ const TamTruController = {
 
       const record = await TamTruModel.getOne(maHDT, maND);
       if (!record) {
+        logServerWarn('TamTruController.xacNhanDaHuy', req, 'NOT_FOUND', {
+          maHDT,
+          targetMaND: maND,
+        });
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi tạm trú này.',
+          message: GENERIC_TAMTRU_ACCESS_ERROR,
         });
       }
 
       if (quyen !== 'ChuTro' && Number(record.MaQuanLyKhu) !== currentMaND) {
-        return res.status(403).json({
+        logServerWarn(
+          'TamTruController.xacNhanDaHuy',
+          req,
+          'FORBIDDEN_OTHER_BRANCH',
+          { maHDT, targetMaND: maND, ownerMaND: record.MaQuanLyKhu }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền thao tác với khu trọ khác.',
+          message: GENERIC_TAMTRU_ACCESS_ERROR,
         });
       }
 
@@ -522,7 +617,8 @@ const TamTruController = {
       if (!isTamTruConHieuLuc(record.TamTru)) {
         return res.status(400).json({
           success: false,
-          message: 'Bản ghi này chưa có tạm trú hợp lệ hoặc đã được hủy trước đó.',
+          message:
+            'Bản ghi này chưa có tạm trú hợp lệ hoặc đã được hủy trước đó.',
         });
       }
 
@@ -540,7 +636,10 @@ const TamTruController = {
           emitThongBaoMoi(notiRes.dsNguoiNhan, notiRes.thongBao);
         }
       } catch (notiErr) {
-        console.error('Lỗi gửi thông báo hủy tạm trú:', notiErr.message);
+        logServerError('TamTruController.xacNhanDaHuy.notify', req, notiErr, {
+          maHDT,
+          targetMaND: maND,
+        });
       }
 
       return res.status(200).json({
@@ -548,10 +647,10 @@ const TamTruController = {
         message: `Đã xác nhận hủy tạm trú cho ${record.HoTen}!`,
       });
     } catch (error) {
-      console.error('Lỗi xacNhanDaHuy:', error);
+      logServerError('TamTruController.xacNhanDaHuy', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật hủy tạm trú.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

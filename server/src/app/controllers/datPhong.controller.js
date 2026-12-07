@@ -5,6 +5,48 @@ const DatPhongModel = require("../models/datPhong.model");
 const { emitThongBaoMoi } = require("../../services/socket.service");
 const { decryptAES } = require("../../utils/crypto.util");
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  "Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!";
+const GENERIC_PAYMENT_UNAVAILABLE_MESSAGE =
+  "Cổng thanh toán đang tạm gián đoạn, vui lòng thử lại sau ít phút!";
+const GENERIC_RECEIPT_ACCESS_ERROR =
+  "Không tìm thấy biên lai hoặc thông tin xác thực không khớp.";
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: "ERROR",
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    }),
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: "WARN",
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    }),
+  );
+}
+
 function safeDecryptText(val) {
   if (!val) return "";
   const str = String(val).trim();
@@ -22,16 +64,21 @@ function sanitizeBookingForOutput(booking) {
     ...booking,
     SDT: booking.SDT ? safeDecryptText(booking.SDT) : booking.SDT,
     Email: booking.Email ? safeDecryptText(booking.Email) : booking.Email,
-    SDTQuanLy: booking.SDTQuanLy ? safeDecryptText(booking.SDTQuanLy) : booking.SDTQuanLy,
-    EmailQuanLy: booking.EmailQuanLy ? safeDecryptText(booking.EmailQuanLy) : booking.EmailQuanLy,
+    SDTQuanLy: booking.SDTQuanLy
+      ? safeDecryptText(booking.SDTQuanLy)
+      : booking.SDTQuanLy,
+    EmailQuanLy: booking.EmailQuanLy
+      ? safeDecryptText(booking.EmailQuanLy)
+      : booking.EmailQuanLy,
   };
 }
-// Tải mail.util.js (kèm log rõ ràng nếu lỗi đường dẫn/cú pháp)
+
+// Tải mail.util.js (kèm log rõ ràng trên Render nếu lỗi đường dẫn/cú pháp)
 let MailUtil = null;
 try {
   MailUtil = require("../../utils/mail.util");
 } catch (err) {
-  console.error("[DatPhong] Lỗi nạp ../../utils/mail.util:", err);
+  logServerError("DatPhong.loadMailUtil", null, err);
 }
 
 const PAYOS_BASE_URL = "https://api-merchant.payos.vn/v2/payment-requests";
@@ -259,9 +306,11 @@ async function fetchPayOSPaymentStatus(orderCode, credentials) {
   });
   const json = await response.json();
   if (!response.ok || json.code !== "00") {
-    throw new Error(
-      json.desc || "Không thể kiểm tra trạng thái giao dịch PayOS",
+    const err = new Error(
+      `PayOS status error (${response.status}, code=${json?.code}): ${json?.desc || "Unknown"}`,
     );
+    err.code = "PAYOS_STATUS_ERROR";
+    throw err;
   }
   return json.data;
 }
@@ -285,8 +334,16 @@ async function cancelPayOSPaymentLink(
       },
       body: JSON.stringify({ cancellationReason: reason }),
     });
-  } catch {
-    // Bỏ qua nếu link đã hết hạn sẵn trên PayOS
+  } catch (err) {
+    logServerWarn(
+      "DatPhong.cancelPayOSPaymentLink",
+      null,
+      "PAYOS_CANCEL_SKIPPED",
+      {
+        orderCode,
+        errorMessage: err?.message || String(err),
+      },
+    );
   }
 }
 
@@ -406,10 +463,9 @@ async function createAndEmitBookingNotification({
 
     return maTB;
   } catch (notiErr) {
-    console.error(
-      `[DatPhong][Noti] Lỗi tạo thông báo nội bộ cho ${booking?.MaTraCuu}:`,
-      notiErr,
-    );
+    logServerError("DatPhong.createAndEmitBookingNotification", null, notiErr, {
+      maTraCuu: booking?.MaTraCuu,
+    });
     return null;
   }
 }
@@ -417,21 +473,27 @@ async function createAndEmitBookingNotification({
 // Gửi Email hóa đơn đặt cọc / trùng cọc / hoàn cọc qua mail.util.js (Brevo)
 async function dispatchBookingEmail(type, booking) {
   if (!booking) {
-    console.warn(`[DatPhong][Mail] Không có dữ liệu booking để gửi (${type}).`);
+    logServerWarn("DatPhong.dispatchBookingEmail", null, "NO_BOOKING", {
+      type,
+    });
     return { sent: false, reason: "NO_BOOKING" };
   }
 
   const recipientEmail = String(booking.Email || booking.email || "").trim();
   if (!recipientEmail) {
-    console.warn(
-      `[DatPhong][Mail] Đơn ${booking.MaTraCuu} không có Email khách hàng -> bỏ qua gửi mail (${type}).`,
-    );
+    logServerWarn("DatPhong.dispatchBookingEmail", null, "NO_EMAIL", {
+      type,
+      maTraCuu: booking.MaTraCuu,
+    });
     return { sent: false, reason: "NO_EMAIL" };
   }
 
   if (!MailUtil) {
-    console.error(
-      `[DatPhong][Mail] Không thể gửi mail (${type}) cho ${booking.MaTraCuu} vì mail.util.js chưa nạp được.`,
+    logServerError(
+      "DatPhong.dispatchBookingEmail",
+      null,
+      new Error("mail.util.js chưa được nạp thành công"),
+      { type, maTraCuu: booking.MaTraCuu },
     );
     return { sent: false, reason: "MAIL_UTIL_MISSING" };
   }
@@ -445,9 +507,11 @@ async function dispatchBookingEmail(type, booking) {
     try {
       payosConfig = await DatPhongModel.getPayOSConfig();
     } catch (cfgErr) {
-      console.warn(
-        "[DatPhong][Mail] Không lấy được thông tin ngân hàng nhận cọc:",
-        cfgErr.message,
+      logServerWarn(
+        "DatPhong.dispatchBookingEmail",
+        null,
+        "PAYOS_CONFIG_READ_FAILED",
+        { errorMessage: cfgErr?.message },
       );
     }
 
@@ -464,10 +528,6 @@ async function dispatchBookingEmail(type, booking) {
           }
         : null,
     };
-
-    console.log(
-      `[DatPhong][Mail] Đang gửi email (${type}) cho đơn ${booking.MaTraCuu} -> ${recipientEmail}`,
-    );
 
     if (
       type === "RECEIPT" &&
@@ -536,16 +596,19 @@ async function dispatchBookingEmail(type, booking) {
       return { sent: true, response: res };
     }
 
-    console.error(
-      `[DatPhong][Mail] mail.util.js không export hàm gửi mail phù hợp cho loại "${type}".`,
+    logServerError(
+      "DatPhong.dispatchBookingEmail",
+      null,
+      new Error(`Không có handler gửi mail cho loại ${type}`),
+      { maTraCuu: booking.MaTraCuu },
     );
     return { sent: false, reason: "NO_HANDLER" };
   } catch (mailErr) {
-    console.error(
-      `[DatPhong][Mail] Lỗi gửi Email (${type}) cho ${booking.MaTraCuu}:`,
-      mailErr,
-    );
-    return { sent: false, error: mailErr.message };
+    logServerError("DatPhong.dispatchBookingEmail", null, mailErr, {
+      type,
+      maTraCuu: booking.MaTraCuu,
+    });
+    return { sent: false, reason: "SEND_FAILED" };
   }
 }
 
@@ -557,7 +620,6 @@ const DatPhongController = {
   // -----------------------------------------------------------------------
   // HÀM DÙNG CHUNG: Xác nhận thanh toán cọc tự động
   // Gọi từ cả API Polling 3 giây lẫn Webhook trong ThanhToanController.js
-  // Tự đối chiếu số tiền thực nhận trên PayOS trước khi chốt đơn
   // -----------------------------------------------------------------------
   xacNhanThanhToanCocTuDong: async (
     orderCode,
@@ -587,9 +649,11 @@ const DatPhongController = {
               payosData = await fetchPayOSPaymentStatus(orderCode, credentials);
             }
           } catch (payosErr) {
-            console.error(
-              `[DatPhong] Không thể đối chiếu PayOS cho orderCode=${orderCode}:`,
-              payosErr.message,
+            logServerError(
+              "DatPhongController.xacNhanThanhToanCocTuDong.fetchPayOS",
+              null,
+              payosErr,
+              { orderCode },
             );
           }
         }
@@ -602,8 +666,16 @@ const DatPhongController = {
             !amountCheck.isSufficient ||
             amountCheck.payosStatus !== "PAID"
           ) {
-            console.warn(
-              `[DatPhong] Từ chối chốt đơn ${bookingBefore.MaTraCuu}: status=${amountCheck.payosStatus}, nhận=${amountCheck.paidAmount}, yêu cầu=${amountCheck.expectedAmount}`,
+            logServerWarn(
+              "DatPhongController.xacNhanThanhToanCocTuDong",
+              null,
+              "REJECTED_WRONG_AMOUNT",
+              {
+                maTraCuu: bookingBefore.MaTraCuu,
+                payosStatus: amountCheck.payosStatus,
+                paidAmount: amountCheck.paidAmount,
+                expectedAmount: amountCheck.expectedAmount,
+              },
             );
 
             // Nếu khách đã lỡ chuyển thiếu tiền -> báo ngay cho Quản lý & Chủ trọ biết
@@ -664,9 +736,11 @@ const DatPhongController = {
             [overpaidNote, overpaidNote, Number(txResult.maDP)],
           );
         } catch (noteErr) {
-          console.error(
-            "[DatPhong] Lỗi ghi chú chuyển thừa tiền:",
-            noteErr.message,
+          logServerError(
+            "DatPhongController.xacNhanThanhToanCocTuDong.overpaidNote",
+            null,
+            noteErr,
+            { maDP: txResult.maDP },
           );
         }
       }
@@ -746,7 +820,7 @@ const DatPhongController = {
   taoYeuCauDatCoc: async (req, res) => {
     try {
       const { MaPhong, HoTenKhach, SDT, Email, NgayHenXem, SoTienCoc, GhiChu } =
-        req.body;
+        req.body || {};
 
       if (!MaPhong || !HoTenKhach || !SDT || !Email || !NgayHenXem) {
         return res.status(400).json({
@@ -791,12 +865,16 @@ const DatPhongController = {
       }
 
       if (String(phong.TrangThai).trim() !== "Trong") {
+        logServerWarn("DatPhongController.taoYeuCauDatCoc", req, "ROOM_NOT_AVAILABLE", {
+          maPhong: phong.MaPhong,
+          trangThai: phong.TrangThai,
+        });
         return res.status(409).json({
           success: false,
           message:
             phong.TrangThai === "DaDatCoc"
               ? `Phòng ${phong.TenPhong} hiện đã có khách đặt cọc giữ chỗ.`
-              : `Phòng ${phong.TenPhong} hiện không còn trống (${phong.TrangThai}).`,
+              : `Phòng ${phong.TenPhong} hiện không còn trống để đặt cọc.`,
         });
       }
 
@@ -805,10 +883,14 @@ const DatPhongController = {
       const depositAmount = calculateFixedDeposit(giaPhong);
 
       if (giaPhong <= 0 || depositAmount <= 0) {
+        logServerWarn("DatPhongController.taoYeuCauDatCoc", req, "INVALID_ROOM_PRICE", {
+          maPhong: phong.MaPhong,
+          giaPhong,
+        });
         return res.status(400).json({
           success: false,
           message:
-            "Phòng trọ chưa có giá thuê hợp lệ để tính tiền đặt cọc 15%.",
+            "Phòng này hiện chưa hỗ trợ đặt cọc trực tuyến, vui lòng liên hệ quản lý.",
         });
       }
 
@@ -834,10 +916,14 @@ const DatPhongController = {
         !credentials.apiKey ||
         !credentials.checksumKey
       ) {
+        logServerError(
+          "DatPhongController.taoYeuCauDatCoc",
+          req,
+          new Error("Thiếu cấu hình thông tin cổng thanh toán PayOS"),
+        );
         return res.status(500).json({
           success: false,
-          message:
-            "Hệ thống chưa cấu hình đầy đủ thông tin cổng thanh toán PayOS.",
+          message: GENERIC_PAYMENT_UNAVAILABLE_MESSAGE,
         });
       }
 
@@ -914,15 +1000,28 @@ const DatPhongController = {
       const payosJson = await payosRes.json();
 
       if (!payosRes.ok || payosJson.code !== "00" || !payosJson.data) {
+        logServerError(
+          "DatPhongController.taoYeuCauDatCoc.payosCreate",
+          req,
+          new Error(`PayOS create link failed: ${payosJson?.desc || payosRes.status}`),
+          {
+            maDP,
+            orderCode,
+            httpStatus: payosRes.status,
+            payosCode: payosJson?.code || null,
+            payosDesc: payosJson?.desc || null,
+          },
+        );
+
         await cancelBookingAndReleaseRoom(
           maDP,
           phong.MaPhong,
-          `Lỗi khởi tạo mã QR PayOS: ${payosJson.desc || payosRes.status}`,
+          "Không thể khởi tạo mã thanh toán trực tuyến",
         );
-        return res.status(502).json({
+
+        return res.status(500).json({
           success: false,
-          message:
-            payosJson.desc || "Không thể khởi tạo mã thanh toán PayOS VietQR.",
+          message: GENERIC_PAYMENT_UNAVAILABLE_MESSAGE,
         });
       }
 
@@ -960,10 +1059,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi taoYeuCauDatCoc:", error);
+      logServerError("DatPhongController.taoYeuCauDatCoc", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi tạo yêu cầu đặt cọc giữ phòng.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -978,7 +1077,7 @@ const DatPhongController = {
       if (!orderCode) {
         return res.status(400).json({
           success: false,
-          message: "Mã giao dịch orderCode không hợp lệ.",
+          message: "Mã giao dịch không hợp lệ.",
         });
       }
 
@@ -1177,10 +1276,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi kiemTraThanhToanPayOS:", error);
+      logServerError("DatPhongController.kiemTraThanhToanPayOS", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi kiểm tra trạng thái thanh toán PayOS.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1194,7 +1293,7 @@ const DatPhongController = {
       if (!orderCode) {
         return res.status(400).json({
           success: false,
-          message: "Mã giao dịch orderCode không hợp lệ.",
+          message: "Mã giao dịch không hợp lệ.",
         });
       }
 
@@ -1256,8 +1355,16 @@ const DatPhongController = {
             },
           });
         }
-      } catch {
-        // Bỏ qua lỗi mạng khi kiểm tra PayOS và tiến hành hủy đơn
+      } catch (payosErr) {
+        logServerWarn(
+          "DatPhongController.huyDonQuaHanQR",
+          req,
+          "FINAL_PAYOS_CHECK_FAILED",
+          {
+            orderCode,
+            errorMessage: payosErr?.message || String(payosErr),
+          },
+        );
       }
 
       const hasPartialPayment = amountCheck?.amountStatus === "UNDERPAID";
@@ -1300,7 +1407,8 @@ const DatPhongController = {
           paid: false,
           trangThai: "DaHuy",
           maTraCuu: booking.MaTraCuu,
-          expectedAmount: amountCheck?.expectedAmount ?? Number(booking.SoTienCoc),
+          expectedAmount:
+            amountCheck?.expectedAmount ?? Number(booking.SoTienCoc),
           paidAmount: amountCheck?.paidAmount ?? 0,
           remainingAmount: amountCheck?.remainingAmount ?? 0,
           amountStatus: amountCheck?.amountStatus ?? "UNPAID",
@@ -1315,16 +1423,17 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi huyDonQuaHanQR:", error);
+      logServerError("DatPhongController.huyDonQuaHanQR", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi hủy đơn đặt cọc quá hạn.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // -----------------------------------------------------------------------
   // 4. [GET] /api/dat-phong/hoa-don/:maTraCuu (Public ?token=... hoặc ?sdt=...)
+  // Gộp lỗi không tìm thấy và sai xác thực để chống dò mã biên lai
   // -----------------------------------------------------------------------
   layHoaDonDatCoc: async (req, res) => {
     try {
@@ -1343,15 +1452,18 @@ const DatPhongController = {
         return res.status(401).json({
           success: false,
           message:
-            "Vui lòng cung cấp mã xác thực (token) hoặc số điện thoại đặt phòng để xem biên lai.",
+            "Vui lòng cung cấp thông tin xác thực để xem biên lai đặt cọc.",
         });
       }
 
       const booking = await DatPhongModel.getByMaTraCuu(maTraCuu);
       if (!booking) {
+        logServerWarn("DatPhongController.layHoaDonDatCoc", req, "BOOKING_NOT_FOUND", {
+          maTraCuu,
+        });
         return res.status(404).json({
           success: false,
-          message: "Không tìm thấy biên lai đặt cọc với mã tra cứu này.",
+          message: GENERIC_RECEIPT_ACCESS_ERROR,
         });
       }
 
@@ -1359,9 +1471,12 @@ const DatPhongController = {
       const isValidSdt = sdt && sdt === String(booking.SDT || "").trim();
 
       if (!isValidToken && !isValidSdt) {
-        return res.status(403).json({
+        logServerWarn("DatPhongController.layHoaDonDatCoc", req, "AUTH_MISMATCH", {
+          maTraCuu,
+        });
+        return res.status(404).json({
           success: false,
-          message: "Thông tin xác thực biên lai không khớp.",
+          message: GENERIC_RECEIPT_ACCESS_ERROR,
         });
       }
 
@@ -1386,10 +1501,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi layHoaDonDatCoc:", error);
+      logServerError("DatPhongController.layHoaDonDatCoc", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi tải biên lai đặt cọc.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1403,14 +1518,14 @@ const DatPhongController = {
       if (!user) {
         return res.status(401).json({
           success: false,
-          message: "Vui lòng đăng nhập để truy cập danh sách đặt phòng.",
+          message: "Vui lòng đăng nhập để tiếp tục.",
         });
       }
 
       if (!["ChuTro", "QuanLy", "Admin"].includes(String(user.Quyen).trim())) {
         return res.status(403).json({
           success: false,
-          message: "Bạn không có quyền xem danh sách đặt cọc giữ phòng.",
+          message: "Bạn không có quyền thực hiện thao tác này.",
         });
       }
 
@@ -1466,10 +1581,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi layDanhSachQuanLy:", error);
+      logServerError("DatPhongController.layDanhSachQuanLy", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi tải danh sách đặt cọc giữ phòng.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1483,38 +1598,39 @@ const DatPhongController = {
       if (!user) {
         return res.status(401).json({
           success: false,
-          message: "Vui lòng đăng nhập để thực hiện thao tác này.",
+          message: "Vui lòng đăng nhập để tiếp tục.",
         });
       }
 
       if (!["ChuTro", "QuanLy", "Admin"].includes(String(user.Quyen).trim())) {
         return res.status(403).json({
           success: false,
-          message: "Bạn không có quyền xác nhận hoàn cọc.",
+          message: "Bạn không có quyền thực hiện thao tác này.",
         });
       }
 
       const maDP = Number(req.params.maDP);
-      const { ketQua, phuongThucHoan, ghiChuHoanCoc } = req.body;
+      const { ketQua, phuongThucHoan, ghiChuHoanCoc } = req.body || {};
 
       if (!maDP) {
         return res.status(400).json({
           success: false,
-          message: "Mã đơn đặt phòng không hợp lệ.",
+          message: "Thông tin đơn đặt phòng không hợp lệ.",
         });
       }
 
-      if (!["ChotThue", "KhongThue", "TrungLap"].includes(ketQua)) {
-        return res.status(400).json({
-          success: false,
-          message: "ketQua phải là 'ChotThue', 'KhongThue' hoặc 'TrungLap'.",
+      if (
+        !["ChotThue", "KhongThue", "TrungLap"].includes(ketQua) ||
+        !["TienMat", "ChuyenKhoan"].includes(phuongThucHoan)
+      ) {
+        logServerWarn("DatPhongController.xacNhanHoanCoc", req, "INVALID_REFUND_PARAMS", {
+          maDP,
+          ketQua,
+          phuongThucHoan,
         });
-      }
-
-      if (!["TienMat", "ChuyenKhoan"].includes(phuongThucHoan)) {
         return res.status(400).json({
           success: false,
-          message: "phuongThucHoan phải là 'TienMat' hoặc 'ChuyenKhoan'.",
+          message: "Thông tin xử lý hoàn cọc không hợp lệ.",
         });
       }
 
@@ -1530,8 +1646,7 @@ const DatPhongController = {
       if (!allowedRoomIds.includes(Number(existing.MaPhong))) {
         return res.status(403).json({
           success: false,
-          message:
-            "Bạn chỉ được xử lý đơn đặt cọc thuộc khu trọ mình phụ trách.",
+          message: "Bạn không có quyền xử lý đơn đặt cọc này.",
         });
       }
 
@@ -1551,9 +1666,13 @@ const DatPhongController = {
       }
 
       if (result.error === "INVALID_STATUS") {
+        logServerWarn("DatPhongController.xacNhanHoanCoc", req, "INVALID_STATUS", {
+          maDP,
+          detail: result.message,
+        });
         return res.status(409).json({
           success: false,
-          message: result.message,
+          message: "Trạng thái hiện tại của đơn không thể thực hiện hoàn cọc.",
         });
       }
 
@@ -1575,10 +1694,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi xacNhanHoanCoc:", error);
+      logServerError("DatPhongController.xacNhanHoanCoc", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi xác nhận hoàn cọc.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1592,7 +1711,7 @@ const DatPhongController = {
       if (!maPhong) {
         return res
           .status(400)
-          .json({ success: false, message: "Mã phòng không hợp lệ." });
+          .json({ success: false, message: "Thông tin phòng không hợp lệ." });
       }
       const phong = await DatPhongModel.getPhongWithKhuById(maPhong);
       if (!phong) {
@@ -1612,10 +1731,10 @@ const DatPhongController = {
         },
       });
     } catch (error) {
-      console.error("Lỗi layThongTinPhongDatCoc:", error);
+      logServerError("DatPhongController.layThongTinPhongDatCoc", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi tải thông tin phòng.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1630,14 +1749,14 @@ const DatPhongController = {
       if (!user) {
         return res.status(401).json({
           success: false,
-          message: "Vui lòng đăng nhập để thực hiện thao tác này.",
+          message: "Vui lòng đăng nhập để tiếp tục.",
         });
       }
 
       if (!["ChuTro", "QuanLy", "Admin"].includes(String(user.Quyen).trim())) {
         return res.status(403).json({
           success: false,
-          message: "Bạn không có quyền xóa đơn đặt cọc.",
+          message: "Bạn không có quyền thực hiện thao tác này.",
         });
       }
 
@@ -1645,7 +1764,7 @@ const DatPhongController = {
       if (!maDP) {
         return res.status(400).json({
           success: false,
-          message: "Mã đơn đặt phòng không hợp lệ.",
+          message: "Thông tin đơn đặt phòng không hợp lệ.",
         });
       }
 
@@ -1661,7 +1780,7 @@ const DatPhongController = {
       if (!allowedRoomIds.includes(Number(existing.MaPhong))) {
         return res.status(403).json({
           success: false,
-          message: "Bạn chỉ được xóa đơn đặt cọc thuộc khu trọ mình phụ trách.",
+          message: "Bạn không có quyền xóa đơn đặt cọc này.",
         });
       }
 
@@ -1687,10 +1806,10 @@ const DatPhongController = {
         message: `Đã xóa vĩnh viễn hóa đơn đặt cọc ${existing.MaTraCuu}.`,
       });
     } catch (error) {
-      console.error("Lỗi xoaDatPhong:", error);
+      logServerError("DatPhongController.xoaDatPhong", req, error);
       return res.status(500).json({
         success: false,
-        message: "Lỗi máy chủ khi xóa đơn đặt cọc.",
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

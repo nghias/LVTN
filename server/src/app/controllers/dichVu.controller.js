@@ -2,6 +2,29 @@
 const PhiDichVuModel = require('../models/phiDichVu.model');
 const ChiTietPhiDichVuModel = require('../models/chiTietPhiDichVu.model');
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
 const DichVuController = {
   // 1. [GET] /api/dich-vu (?search=...)
   getDanhSachDichVu: async (req, res) => {
@@ -33,10 +56,10 @@ const DichVuController = {
         data,
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachDichVu:', error);
+      logServerError('DichVuController.getDanhSachDichVu', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách phí dịch vụ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -48,7 +71,7 @@ const DichVuController = {
       if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã dịch vụ không hợp lệ',
+          message: 'Thông tin phí dịch vụ không hợp lệ.',
         });
       }
 
@@ -56,7 +79,7 @@ const DichVuController = {
       if (!dichVu) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy phí dịch vụ này',
+          message: 'Không tìm thấy phí dịch vụ này.',
         });
       }
 
@@ -74,10 +97,10 @@ const DichVuController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getChiTietDichVu:', error);
+      logServerError('DichVuController.getChiTietDichVu', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi lấy thông tin phí dịch vụ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -85,12 +108,12 @@ const DichVuController = {
   // 3. [POST] /api/dich-vu
   themDichVu: async (req, res) => {
     try {
-      const { TenDV, DonGia, DonViTinh, MoTa } = req.body;
+      const { TenDV, DonGia, DonViTinh, MoTa } = req.body || {};
 
       if (!TenDV || !String(TenDV).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập tên phí dịch vụ',
+          message: 'Vui lòng nhập tên phí dịch vụ.',
         });
       }
 
@@ -104,7 +127,7 @@ const DichVuController = {
       ) {
         return res.status(400).json({
           success: false,
-          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ',
+          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ.',
         });
       }
 
@@ -112,7 +135,7 @@ const DichVuController = {
         return res.status(400).json({
           success: false,
           message:
-            'Vui lòng nhập đơn vị tính (VD: Tháng, Xe/Tháng, Người/Tháng...)',
+            'Vui lòng nhập đơn vị tính (VD: Tháng, Xe/Tháng, Người/Tháng...).',
         });
       }
 
@@ -120,7 +143,7 @@ const DichVuController = {
       if (existed) {
         return res.status(400).json({
           success: false,
-          message: `Phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống`,
+          message: `Phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống.`,
         });
       }
 
@@ -137,10 +160,16 @@ const DichVuController = {
         data: { MaDV: maDVMoi },
       });
     } catch (error) {
-      console.error('Lỗi themDichVu:', error);
+      logServerError('DichVuController.themDichVu', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Phí dịch vụ này đã tồn tại trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi thêm phí dịch vụ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -149,19 +178,19 @@ const DichVuController = {
   suaDichVu: async (req, res) => {
     try {
       const maDV = Number(req.params.maDV);
-      const { TenDV, DonGia, DonViTinh, MoTa } = req.body;
+      const { TenDV, DonGia, DonViTinh, MoTa } = req.body || {};
 
       if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã dịch vụ không hợp lệ',
+          message: 'Thông tin phí dịch vụ không hợp lệ.',
         });
       }
 
       if (!TenDV || !String(TenDV).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập tên phí dịch vụ',
+          message: 'Vui lòng nhập tên phí dịch vụ.',
         });
       }
 
@@ -175,14 +204,14 @@ const DichVuController = {
       ) {
         return res.status(400).json({
           success: false,
-          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ',
+          message: 'Đơn giá dịch vụ phải là số không âm hợp lệ.',
         });
       }
 
       if (!DonViTinh || !String(DonViTinh).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập đơn vị tính',
+          message: 'Vui lòng nhập đơn vị tính.',
         });
       }
 
@@ -190,7 +219,7 @@ const DichVuController = {
       if (!currentDV) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy phí dịch vụ cần sửa',
+          message: 'Không tìm thấy phí dịch vụ cần sửa.',
         });
       }
 
@@ -198,7 +227,7 @@ const DichVuController = {
       if (duplicate) {
         return res.status(400).json({
           success: false,
-          message: `Tên phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống`,
+          message: `Tên phí dịch vụ "${String(TenDV).trim()}" đã tồn tại trong hệ thống.`,
         });
       }
 
@@ -214,10 +243,16 @@ const DichVuController = {
         message: 'Cập nhật phí dịch vụ thành công!',
       });
     } catch (error) {
-      console.error('Lỗi suaDichVu:', error);
+      logServerError('DichVuController.suaDichVu', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tên phí dịch vụ này đã tồn tại trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật phí dịch vụ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -229,7 +264,7 @@ const DichVuController = {
       if (!Number.isInteger(maDV) || maDV <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã dịch vụ không hợp lệ',
+          message: 'Thông tin phí dịch vụ không hợp lệ.',
         });
       }
 
@@ -237,7 +272,7 @@ const DichVuController = {
       if (!currentDV) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy phí dịch vụ cần xóa',
+          message: 'Không tìm thấy phí dịch vụ cần xóa.',
         });
       }
 
@@ -260,10 +295,20 @@ const DichVuController = {
         message: 'Đã xóa phí dịch vụ thành công!',
       });
     } catch (error) {
-      console.error('Lỗi xoaDichVu:', error);
+      logServerError('DichVuController.xoaDichVu', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể xóa! Phí dịch vụ này đang được sử dụng trong dữ liệu hợp đồng.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xóa phí dịch vụ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

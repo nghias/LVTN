@@ -12,6 +12,46 @@ const ChiSoDienNuocModel = require('../models/chiSoDienNuoc.model');
 const ThanhToanModel = require('../models/thanhToan.model');
 const { getTodayVN } = require('../../utils/tamTru.util');
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+const GENERIC_INVOICE_NOT_FOUND_OR_FORBIDDEN =
+  'Không tìm thấy hóa đơn hoặc bạn không có quyền truy cập.';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
+
 // Chuẩn hóa giá trị ngày (Date hoặc string) về YYYY-MM-DD theo giờ Việt Nam
 const toYmd = (val) => {
   if (!val) return '';
@@ -96,7 +136,6 @@ const isActiveStatus = (hd) => {
 };
 
 // Kiểm tra hợp đồng có phạm vi thời gian phủ kỳ tháng (YYYY-MM) hay không
-// Hỗ trợ cả hợp đồng vừa chuyển HetHan (vd: hết hạn 30/11, lập hóa đơn tháng 11 vào 02/12)
 const isContractCoveringMonth = (hd, thangNam, { allowEnded = true } = {}) => {
   if (!hd) return false;
   const status = String(hd.TrangThai || '').trim();
@@ -115,7 +154,7 @@ const isContractCoveringMonth = (hd, thangNam, { allowEnded = true } = {}) => {
   return true;
 };
 
-// Chọn hợp đồng phù hợp nhất của 1 phòng trong kỳ tháng (ưu tiên ConHieuLuc & MaHDT mới nhất nếu gia hạn giữa tháng)
+// Chọn hợp đồng phù hợp nhất của 1 phòng trong kỳ tháng
 const pickBestContractForMonth = (dsHopDong, maPhong, thangNam) => {
   const candidates = dsHopDong
     .filter(
@@ -132,8 +171,12 @@ const pickBestContractForMonth = (dsHopDong, maPhong, thangNam) => {
   return candidates[0] || null;
 };
 
-// Nhận diện bản ghi chỉ số bàn giao đầu kỳ thuần túy (SoDienCu == SoDienMoi, SoNuocCu == SoNuocMoi, NgayGhi == NgayBD hợp đồng)
-const isHandoverOnlyReading = (cs, roomContracts = [], billedMaCSSet = new Set()) => {
+// Nhận diện bản ghi chỉ số bàn giao đầu kỳ thuần túy
+const isHandoverOnlyReading = (
+  cs,
+  roomContracts = [],
+  billedMaCSSet = new Set()
+) => {
   if (!cs) return false;
   if (billedMaCSSet.has(Number(cs.MaCS))) return false;
   const zeroDiff =
@@ -160,7 +203,7 @@ const canTenantAccessInvoice = (hoaDon, chiSo, myStays = []) => {
   });
 };
 
-// Ghép ngày hợp lệ trong tháng YYYY-MM theo giờ VN (tránh 2026-02-31)
+// Ghép ngày hợp lệ trong tháng YYYY-MM theo giờ VN
 const buildValidDateInMonth = (thangNam, rawNgayTinh) => {
   const normalizedRaw = toYmd(rawNgayTinh);
   if (
@@ -173,14 +216,22 @@ const buildValidDateInMonth = (thangNam, rawNgayTinh) => {
   const todayVN = getTodayVN();
   const [y, m] = String(thangNam).split('-').map(Number);
   const lastDayOfMonth = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const desiredDay = Math.min(Number(todayVN.slice(8, 10)) || 1, lastDayOfMonth);
+  const desiredDay = Math.min(
+    Number(todayVN.slice(8, 10)) || 1,
+    lastDayOfMonth
+  );
   return `${thangNam}-${String(desiredDay).padStart(2, '0')}`;
 };
 
-// Lấy toàn bộ phòng thông qua PhongTroModel (ưu tiên getByMaKhuIds, dự phòng getAll)
+// Lấy toàn bộ phòng thông qua PhongTroModel
 const loadAllRoomsFromModel = async (dsKhuTro = []) => {
-  const maKhuIds = dsKhuTro.map((k) => Number(k.MaKhu)).filter((id) => id > 0);
-  if (maKhuIds.length > 0 && typeof PhongTroModel.getByMaKhuIds === 'function') {
+  const maKhuIds = dsKhuTro
+    .map((k) => Number(k.MaKhu))
+    .filter((id) => id > 0);
+  if (
+    maKhuIds.length > 0 &&
+    typeof PhongTroModel.getByMaKhuIds === 'function'
+  ) {
     const byKhu = await PhongTroModel.getByMaKhuIds(maKhuIds);
     if (Array.isArray(byKhu) && byKhu.length > 0) return byKhu;
   }
@@ -253,7 +304,9 @@ const HoaDonController = {
       }
 
       allowedRoomList = dsPhong.filter((p) => roomIdSet.has(Number(p.MaPhong)));
-      const myKhuIds = [...new Set(allowedRoomList.map((p) => Number(p.MaKhu)))];
+      const myKhuIds = [
+        ...new Set(allowedRoomList.map((p) => Number(p.MaKhu))),
+      ];
       allowedKhuList = (dsKhuTro || []).filter((k) =>
         myKhuIds.includes(Number(k.MaKhu))
       );
@@ -345,7 +398,6 @@ const HoaDonController = {
       }
     }
 
-    // Tìm chỉ số chốt tháng của phòng trong kỳ `thangNam` (bỏ qua dòng bàn giao đầu kỳ thuần túy)
     const roomContracts = dsHopDong.filter(
       (hd) => Number(hd.MaPhong) === Number(maPhong)
     );
@@ -362,7 +414,6 @@ const HoaDonController = {
         (cs) => !isHandoverOnlyReading(cs, roomContracts, billedMaCSSet)
       ) || null;
 
-    // Kiểm tra phòng đã có hóa đơn trong kỳ `thangNam` chưa (so khớp cả NgayTinh, MaCS và NgayGhi của MaCS)
     const hoaDonDaTao = dsHoaDon.find((hd) => {
       if (Number(hd.MaPhong) !== Number(maPhong)) return false;
 
@@ -376,7 +427,6 @@ const HoaDonController = {
       return Boolean(matchNgayTinh || matchMaCS || matchNgayGhiCS);
     });
 
-    // Chọn mốc giá điện nước có hiệu lực trong kỳ `thangNam`
     const mocGia =
       dsGiaDienNuoc.find(
         (g) => g.NgayApDung && toYm(g.NgayApDung) <= targetYm
@@ -577,10 +627,10 @@ const HoaDonController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachHoaDon:', error);
+      logServerError('HoaDonController.getDanhSachHoaDon', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Không thể tải danh sách hóa đơn.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -605,6 +655,11 @@ const HoaDonController = {
       }
 
       if (sys.dsGiaDienNuoc.length === 0) {
+        logServerWarn(
+          'HoaDonController.getDuLieuTaoHoaDonThang',
+          req,
+          'MISSING_UTILITY_PRICES'
+        );
         return res.status(400).json({
           success: false,
           message:
@@ -659,10 +714,10 @@ const HoaDonController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getDuLieuTaoHoaDonThang:', error);
+      logServerError('HoaDonController.getDuLieuTaoHoaDonThang', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Không thể tải dữ liệu tính hóa đơn tự động.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -672,7 +727,7 @@ const HoaDonController = {
   // =========================================================================
   taoHoaDonThang: async (req, res) => {
     try {
-      const { thangNam, ngayTinh, danhSachPhongTao } = req.body;
+      const { thangNam, ngayTinh, danhSachPhongTao } = req.body || {};
 
       if (!thangNam || !/^\d{4}-\d{2}$/.test(String(thangNam))) {
         return res.status(400).json({
@@ -697,9 +752,14 @@ const HoaDonController = {
       }
 
       if (sys.dsGiaDienNuoc.length === 0) {
+        logServerWarn(
+          'HoaDonController.taoHoaDonThang',
+          req,
+          'MISSING_UTILITY_PRICES'
+        );
         return res.status(400).json({
           success: false,
-          message: 'Chưa cấu hình đơn giá điện nước.',
+          message: 'Vui lòng cập nhật đơn giá điện nước trước khi tạo hóa đơn.',
         });
       }
 
@@ -710,11 +770,20 @@ const HoaDonController = {
       const processedRooms = new Set();
 
       for (const item of danhSachPhongTao) {
-        const maPhong = Number(item.MaPhong);
+        const maPhong = Number(item?.MaPhong);
+        if (!Number.isInteger(maPhong) || maPhong <= 0) {
+          return res.status(400).json({
+            success: false,
+            message: 'Thông tin phòng cần tạo hóa đơn không hợp lệ.',
+          });
+        }
         if (processedRooms.has(maPhong)) continue;
         processedRooms.add(maPhong);
 
         if (!sys.allowedRoomIds.includes(maPhong)) {
+          logServerWarn('HoaDonController.taoHoaDonThang', req, 'FORBIDDEN_ROOM', {
+            maPhong,
+          });
           return res.status(403).json({
             success: false,
             message:
@@ -736,10 +805,15 @@ const HoaDonController = {
           }
         );
 
+        const roomObj = sys.allowedRoomList.find(
+          (r) => Number(r.MaPhong) === maPhong
+        );
+        const tenPhongHienThi = roomObj ? roomObj.TenPhong : 'Phòng đã chọn';
+
         if (!calc || !calc.MaHDT) {
           return res.status(400).json({
             success: false,
-            message: `Phòng #${maPhong} không có hợp đồng thuê trong kỳ ${thangNam}, không thể tạo hóa đơn!`,
+            message: `${tenPhongHienThi} không có hợp đồng thuê trong kỳ ${thangNam}, không thể tạo hóa đơn!`,
           });
         }
 
@@ -777,6 +851,16 @@ const HoaDonController = {
               (ps) => ps && ps.TenPS && String(ps.TenPS).trim() !== ''
             )
           : [];
+
+        const coPhatSinhLoi = phatSinhList.some(
+          (ps) => !Number.isFinite(Number(ps.Gia)) || Number(ps.Gia) < 0
+        );
+        if (coPhatSinhLoi) {
+          return res.status(400).json({
+            success: false,
+            message: `${calc.TenPhong}: Số tiền phí phát sinh không hợp lệ hoặc nhỏ hơn 0!`,
+          });
+        }
 
         const tienPhatSinh = phatSinhList.reduce(
           (sum, ps) => sum + (Math.round(Number(ps.Gia)) || 0),
@@ -819,9 +903,9 @@ const HoaDonController = {
         for (const ps of phatSinhList) {
           await PhatSinhModel.create({
             MaHD: maHDMoi,
-            TenPS: ps.TenPS,
+            TenPS: String(ps.TenPS).trim(),
             Gia: Math.round(Number(ps.Gia)) || 0,
-            GhiChu: ps.GhiChu || '',
+            GhiChu: ps.GhiChu ? String(ps.GhiChu).trim() : '',
           });
         }
 
@@ -834,32 +918,42 @@ const HoaDonController = {
         data: { createdIds },
       });
     } catch (error) {
-      console.error('Lỗi taoHoaDonThang:', error);
+      logServerError('HoaDonController.taoHoaDonThang', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Một hoặc nhiều phòng đã có hóa đơn trong kỳ này.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Không thể tạo hóa đơn vào lúc này.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // =========================================================================
   // 4. [GET] /api/hoa-don/:maHD
+  // Gộp lỗi không tìm thấy và không có quyền để chống dò mã hóa đơn
   // =========================================================================
   getChiTietHoaDon: async (req, res) => {
     try {
       const maHD = Number(req.params.maHD);
-      if (!maHD) {
+      if (!Number.isInteger(maHD) || maHD <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã hóa đơn không hợp lệ.',
+          message: 'Thông tin hóa đơn không hợp lệ.',
         });
       }
 
       const hoaDon = await HoaDonModel.getById(maHD);
       if (!hoaDon) {
+        logServerWarn('HoaDonController.getChiTietHoaDon', req, 'NOT_FOUND', {
+          maHD,
+        });
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn này.',
+          message: GENERIC_INVOICE_NOT_FOUND_OR_FORBIDDEN,
         });
       }
 
@@ -874,9 +968,14 @@ const HoaDonController = {
         (sys.role === 'KhachThue' &&
           !canTenantAccessInvoice(hoaDon, chiSo, sys.myStays))
       ) {
-        return res.status(403).json({
+        logServerWarn('HoaDonController.getChiTietHoaDon', req, 'FORBIDDEN', {
+          maHD,
+          maPhong: hoaDon.MaPhong,
+          role: sys.role,
+        });
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền truy cập hóa đơn của phòng này.',
+          message: GENERIC_INVOICE_NOT_FOUND_OR_FORBIDDEN,
         });
       }
 
@@ -963,10 +1062,10 @@ const HoaDonController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getChiTietHoaDon:', error);
+      logServerError('HoaDonController.getChiTietHoaDon', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Không thể tải thông tin chi tiết hóa đơn.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -977,12 +1076,12 @@ const HoaDonController = {
   suaHoaDon: async (req, res) => {
     try {
       const maHD = Number(req.params.maHD);
-      const { SoDienMoi, SoNuocMoi, NgayTinh, PhatSinhList } = req.body;
+      const { SoDienMoi, SoNuocMoi, NgayTinh, PhatSinhList } = req.body || {};
 
-      if (!maHD) {
+      if (!Number.isInteger(maHD) || maHD <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã hóa đơn không hợp lệ.',
+          message: 'Thông tin hóa đơn không hợp lệ.',
         });
       }
 
@@ -1003,13 +1102,16 @@ const HoaDonController = {
       }
 
       if (!sys.allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
+        logServerWarn('HoaDonController.suaHoaDon', req, 'FORBIDDEN_ROOM', {
+          maHD,
+          maPhong: hoaDon.MaPhong,
+        });
         return res.status(403).json({
           success: false,
-          message: 'Bạn không có quyền sửa hóa đơn của cơ sở khác.',
+          message: 'Bạn không có quyền sửa hóa đơn này.',
         });
       }
 
-      // Chặn sửa hóa đơn khi đã phát sinh giao dịch thanh toán
       if (Number(hoaDon.TienDaTra) > 0) {
         return res.status(400).json({
           success: false,
@@ -1030,7 +1132,7 @@ const HoaDonController = {
         return res.status(400).json({
           success: false,
           message:
-            'Hóa đơn này đã có giao dịch thanh toán hoặc đang chờ xác nhận (PayOS / Tiền mặt), không thể chỉnh sửa!',
+            'Hóa đơn này đã có giao dịch thanh toán hoặc đang chờ xác nhận, không thể chỉnh sửa!',
         });
       }
 
@@ -1038,10 +1140,15 @@ const HoaDonController = {
         (cs) => Number(cs.MaCS) === Number(hoaDon.MaCS)
       );
       if (!chiSo) {
-        return res.status(400).json({
+        logServerError(
+          'HoaDonController.suaHoaDon',
+          req,
+          new Error('Thiếu bản ghi ChiSoDienNuoc liên kết với hóa đơn'),
+          { maHD, maCS: hoaDon.MaCS }
+        );
+        return res.status(500).json({
           success: false,
-          message:
-            'Không tìm thấy bản ghi chỉ số điện nước gốc của hóa đơn này.',
+          message: GENERIC_SERVER_ERROR_MESSAGE,
         });
       }
 
@@ -1052,7 +1159,7 @@ const HoaDonController = {
       const nuocMoi =
         SoNuocMoi !== undefined ? Number(SoNuocMoi) : Number(chiSo.SoNuocMoi);
 
-      if (Number.isNaN(dienMoi) || Number.isNaN(nuocMoi)) {
+      if (!Number.isFinite(dienMoi) || !Number.isFinite(nuocMoi)) {
         return res.status(400).json({
           success: false,
           message: 'Chỉ số điện nước mới phải là số hợp lệ!',
@@ -1080,7 +1187,7 @@ const HoaDonController = {
         : [];
 
       const coPhatSinhAm = validPhatSinh.some(
-        (ps) => Number.isNaN(Number(ps.Gia)) || Number(ps.Gia) < 0
+        (ps) => !Number.isFinite(Number(ps.Gia)) || Number(ps.Gia) < 0
       );
       if (coPhatSinhAm) {
         return res.status(400).json({
@@ -1140,10 +1247,10 @@ const HoaDonController = {
           'Cập nhật hóa đơn, chỉ số điện nước và phí phát sinh thành công!',
       });
     } catch (error) {
-      console.error('Lỗi suaHoaDon:', error);
+      logServerError('HoaDonController.suaHoaDon', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Không thể cập nhật hóa đơn.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1154,10 +1261,10 @@ const HoaDonController = {
   xoaHoaDon: async (req, res) => {
     try {
       const maHD = Number(req.params.maHD);
-      if (!maHD) {
+      if (!Number.isInteger(maHD) || maHD <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã hóa đơn không hợp lệ.',
+          message: 'Thông tin hóa đơn không hợp lệ.',
         });
       }
 
@@ -1178,9 +1285,13 @@ const HoaDonController = {
       }
 
       if (!sys.allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
+        logServerWarn('HoaDonController.xoaHoaDon', req, 'FORBIDDEN_ROOM', {
+          maHD,
+          maPhong: hoaDon.MaPhong,
+        });
         return res.status(403).json({
           success: false,
-          message: 'Bạn không có quyền xóa hóa đơn thuộc cơ sở khác.',
+          message: 'Bạn không có quyền xóa hóa đơn này.',
         });
       }
 
@@ -1200,10 +1311,20 @@ const HoaDonController = {
         message: 'Đã xóa hóa đơn thành công!',
       });
     } catch (error) {
-      console.error('Lỗi xoaHoaDon:', error);
+      logServerError('HoaDonController.xoaHoaDon', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể xóa! Hóa đơn này đang có dữ liệu giao dịch thanh toán liên quan.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Không thể xóa hóa đơn này.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

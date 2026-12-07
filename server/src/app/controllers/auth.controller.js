@@ -29,6 +29,101 @@ const STRONG_PASSWORD_REGEX =
 
 const GENERIC_OTP_SENT_MESSAGE =
   'Nếu địa chỉ Email này có trong hệ thống, mã xác thực gồm 6 chữ số đã được gửi đến hộp thư của bạn. Vui lòng kiểm tra!';
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu. Vui lòng thử lại sau!';
+const GENERIC_AUTH_FAILED_MESSAGE = 'Tài khoản hoặc mật khẩu không chính xác!';
+const GENERIC_SESSION_ERROR_MESSAGE =
+  'Phiên đăng nhập đã hết hạn hoặc không hợp lệ!';
+const GENERIC_DUPLICATE_PII_MESSAGE =
+  'Thông tin Email, Số điện thoại hoặc CCCD đã được sử dụng bởi tài khoản khác!';
+
+const SYSTEM_ERROR_NAMES = new Set([
+  'TypeError',
+  'ReferenceError',
+  'SyntaxError',
+  'RangeError',
+  'URIError',
+  'EvalError',
+]);
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      errorName: error?.name || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function isInternalSystemError(error) {
+  if (!error) return true;
+  if (SYSTEM_ERROR_NAMES.has(error.name)) return true;
+  if (error.sql || error.sqlState || error.errno) return true;
+  if (
+    typeof error.code === 'string' &&
+    (error.code.startsWith('ER_') ||
+      error.code.startsWith('ECONN') ||
+      error.code.startsWith('ETIMEDOUT') ||
+      error.code === 'ENOTFOUND' ||
+      error.code === 'PROTOCOL_CONNECTION_LOST')
+  ) {
+    return true;
+  }
+  const status = Number(error.statusCode || error.status);
+  return !Number.isInteger(status) || status < 400 || status >= 500;
+}
+
+function handleAuthControllerError(
+  res,
+  req,
+  context,
+  error,
+  {
+    fallbackMessage = GENERIC_SERVER_ERROR_MESSAGE,
+    mask401Message = null,
+    allowClient4xxMessage = true,
+  } = {}
+) {
+  logServerError(context, req, error);
+
+  if (
+    error?.name === 'TokenExpiredError' ||
+    error?.name === 'JsonWebTokenError' ||
+    error?.name === 'NotBeforeError'
+  ) {
+    return errorResponse(
+      res,
+      mask401Message || GENERIC_SESSION_ERROR_MESSAGE,
+      401
+    );
+  }
+
+  if (isInternalSystemError(error)) {
+    return errorResponse(res, fallbackMessage, 500);
+  }
+
+  const statusCode = Number(error.statusCode || error.status);
+  if (statusCode === 401 && mask401Message) {
+    return errorResponse(res, mask401Message, 401);
+  }
+
+  const safeMessage =
+    allowClient4xxMessage && error.message ? error.message : fallbackMessage;
+
+  return errorResponse(res, safeMessage, statusCode);
+}
 
 const escapeHtml = (str = '') =>
   String(str)
@@ -40,7 +135,10 @@ const escapeHtml = (str = '') =>
 
 const isHashEqual = (hashA, hashB) => {
   if (!hashA || !hashB || hashA.length !== hashB.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(hashA, 'hex'), Buffer.from(hashB, 'hex'));
+  return crypto.timingSafeEqual(
+    Buffer.from(hashA, 'hex'),
+    Buffer.from(hashB, 'hex')
+  );
 };
 
 // Hàm gửi email OTP qua Brevo Transactional Email API
@@ -91,13 +189,13 @@ async function sendResetOtpEmail(toEmail, hoTen, otpCode) {
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error(`Brevo API error: ${errText}`);
+    throw new Error(`Brevo API error (${response.status}): ${errText}`);
   }
 }
 
 const AuthController = {
   // 1. [POST] /api/auth/login
-  login: async (req, res, next) => {
+  login: async (req, res) => {
     try {
       const taiKhoan =
         req.body?.TenTK || req.body?.taiKhoan || req.body?.identifier || '';
@@ -126,7 +224,10 @@ const AuthController = {
         accessToken,
       });
     } catch (error) {
-      next(error);
+      return handleAuthControllerError(res, req, 'AuthController.login', error, {
+        fallbackMessage: 'Không thể đăng nhập lúc này, vui lòng thử lại sau!',
+        mask401Message: GENERIC_AUTH_FAILED_MESSAGE,
+      });
     }
   },
 
@@ -136,8 +237,8 @@ const AuthController = {
       if (typeof clearAuthCookies === 'function') {
         try {
           clearAuthCookies(res);
-        } catch {
-          // Bỏ qua nếu hàm clearAuthCookies gặp lỗi cấu hình
+        } catch (cookieErr) {
+          logServerError('AuthController.logout.clearAuthCookies', req, cookieErr);
         }
       }
 
@@ -154,17 +255,18 @@ const AuthController = {
       res.clearCookie('refreshToken', clearOptions);
 
       return successResponse(res, 'Đăng xuất thành công!', null);
-    } catch {
+    } catch (error) {
+      logServerError('AuthController.logout', req, error);
       return successResponse(res, 'Đăng xuất thành công!', null);
     }
   },
 
   // 3. [POST] /api/auth/refresh-token
-  refreshToken: async (req, res, next) => {
+  refreshToken: async (req, res) => {
     try {
       const token = req.cookies?.refreshToken || req.body?.refreshToken;
       if (!token) {
-        return errorResponse(res, 'Phiên đăng nhập đã hết hạn!', 401);
+        return errorResponse(res, GENERIC_SESSION_ERROR_MESSAGE, 401);
       }
 
       const decoded =
@@ -173,7 +275,7 @@ const AuthController = {
           : null;
       const maND = decoded?.maND || decoded?.MaND;
       if (!maND) {
-        return errorResponse(res, 'Phiên đăng nhập không hợp lệ!', 401);
+        return errorResponse(res, GENERIC_SESSION_ERROR_MESSAGE, 401);
       }
 
       const user = await AuthService.getCurrentUserProfile(maND);
@@ -193,7 +295,17 @@ const AuthController = {
         user,
       });
     } catch (error) {
-      next(error);
+      return handleAuthControllerError(
+        res,
+        req,
+        'AuthController.refreshToken',
+        error,
+        {
+          fallbackMessage: GENERIC_SERVER_ERROR_MESSAGE,
+          mask401Message: GENERIC_SESSION_ERROR_MESSAGE,
+          allowClient4xxMessage: false,
+        }
+      );
     }
   },
 
@@ -244,7 +356,7 @@ const AuthController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi lấy thông tin liên hệ hỗ trợ:', error);
+      logServerError('AuthController.getSupportContacts', req, error);
       return res.status(500).json({
         success: false,
         message: 'Không thể lấy thông tin liên hệ hỗ trợ lúc này.',
@@ -252,12 +364,12 @@ const AuthController = {
     }
   },
 
-  refresh: async (req, res, next) => {
-    return AuthController.refreshToken(req, res, next);
+  refresh: async (req, res) => {
+    return AuthController.refreshToken(req, res);
   },
 
   // 4. [GET] /api/auth/me
-  getMe: async (req, res, next) => {
+  getMe: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
       const user = await AuthService.getCurrentUserProfile(maND);
@@ -265,12 +377,16 @@ const AuthController = {
         user,
       });
     } catch (error) {
-      next(error);
+      return handleAuthControllerError(res, req, 'AuthController.getMe', error, {
+        fallbackMessage: GENERIC_SERVER_ERROR_MESSAGE,
+        mask401Message: GENERIC_SESSION_ERROR_MESSAGE,
+        allowClient4xxMessage: false,
+      });
     }
   },
 
   // 5. [GET] /api/auth/profile
-  getProfile: async (req, res, next) => {
+  getProfile: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
       const user = await AuthService.getCurrentUserProfile(maND);
@@ -278,12 +394,22 @@ const AuthController = {
         user,
       });
     } catch (error) {
-      next(error);
+      return handleAuthControllerError(
+        res,
+        req,
+        'AuthController.getProfile',
+        error,
+        {
+          fallbackMessage: 'Không thể tải thông tin cá nhân lúc này!',
+          mask401Message: GENERIC_SESSION_ERROR_MESSAGE,
+          allowClient4xxMessage: false,
+        }
+      );
     }
   },
 
   // 6. [PUT] /api/auth/profile (Bỏ qua TenTK — không cho phép chỉnh sửa TenTK)
-  updateProfile: async (req, res, next) => {
+  updateProfile: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
       const {
@@ -297,7 +423,7 @@ const AuthController = {
         Email,
         DiaChi,
         NgheNghiep,
-      } = req.body;
+      } = req.body || {};
 
       if (!HoTen || !SDT) {
         return errorResponse(
@@ -321,41 +447,52 @@ const AuthController = {
       });
 
       if (duplicate) {
+        const matchedFields = [];
         if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
-          return errorResponse(
-            res,
-            'Địa chỉ Email này đã được sử dụng bởi tài khoản khác!',
-            400
-          );
+          matchedFields.push('Email');
         }
         if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
-          return errorResponse(
-            res,
-            'Số điện thoại này đã được đăng ký cho tài khoản khác!',
-            400
-          );
+          matchedFields.push('SDT');
         }
         if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
-          return errorResponse(
-            res,
-            'Số CCCD này đã tồn tại trên hệ thống!',
-            400
-          );
+          matchedFields.push('CCCD');
         }
+
+        // Ghi log chi tiết trường bị trùng trên Render, trả thông báo gộp để chống dò dữ liệu
+        console.warn(
+          JSON.stringify({
+            level: 'WARN',
+            timestamp: new Date().toISOString(),
+            context: 'AuthController.updateProfile.duplicatePii',
+            userId: maND,
+            matchedFields,
+          })
+        );
+
+        return errorResponse(res, GENERIC_DUPLICATE_PII_MESSAGE, 400);
       }
 
       await ThongTinCaNhanModel.upsertByMaND(maND, {
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || currentProfile?.GioiTinh || 'Nam',
         NamSinh: NamSinh ? Number(NamSinh) : currentProfile?.NamSinh || null,
-        CCCD: CCCD !== undefined ? cleanCCCD || null : currentProfile?.CCCD || null,
-        NgayCap: NgayCap !== undefined ? NgayCap || null : currentProfile?.NgayCap || null,
+        CCCD:
+          CCCD !== undefined
+            ? cleanCCCD || null
+            : currentProfile?.CCCD || null,
+        NgayCap:
+          NgayCap !== undefined
+            ? NgayCap || null
+            : currentProfile?.NgayCap || null,
         NoiCap:
           NoiCap !== undefined
             ? String(NoiCap).trim()
             : currentProfile?.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
         SDT: cleanSDT,
-        Email: Email !== undefined ? cleanEmail || null : currentProfile?.Email || null,
+        Email:
+          Email !== undefined
+            ? cleanEmail || null
+            : currentProfile?.Email || null,
         DiaChi:
           DiaChi !== undefined
             ? String(DiaChi).trim()
@@ -371,22 +508,27 @@ const AuthController = {
         user: updatedUser,
       });
     } catch (error) {
-      if (error.code === 'ER_DUP_ENTRY') {
-        return errorResponse(
-          res,
-          'Thông tin Email, Số điện thoại hoặc CCCD đã được sử dụng bởi tài khoản khác!',
-          400
-        );
+      if (error?.code === 'ER_DUP_ENTRY') {
+        logServerError('AuthController.updateProfile.ER_DUP_ENTRY', req, error);
+        return errorResponse(res, GENERIC_DUPLICATE_PII_MESSAGE, 400);
       }
-      next(error);
+      return handleAuthControllerError(
+        res,
+        req,
+        'AuthController.updateProfile',
+        error,
+        {
+          fallbackMessage: 'Không thể cập nhật thông tin cá nhân lúc này!',
+        }
+      );
     }
   },
 
   // 7. [PUT] /api/auth/change-password
-  changePassword: async (req, res, next) => {
+  changePassword: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
-      const { matKhauCu, matKhauMoi } = req.body;
+      const { matKhauCu, matKhauMoi } = req.body || {};
 
       if (!matKhauCu || !matKhauMoi) {
         return errorResponse(
@@ -399,7 +541,15 @@ const AuthController = {
       await AuthService.changePassword(maND, matKhauCu, matKhauMoi);
       return successResponse(res, 'Đổi mật khẩu thành công!', null);
     } catch (error) {
-      next(error);
+      return handleAuthControllerError(
+        res,
+        req,
+        'AuthController.changePassword',
+        error,
+        {
+          fallbackMessage: 'Không thể đổi mật khẩu lúc này, vui lòng thử lại sau!',
+        }
+      );
     }
   },
 
@@ -416,7 +566,9 @@ const AuthController = {
       const lastSentAt = otpCooldownStore.get(email) || 0;
       const now = Date.now();
       if (now - lastSentAt < OTP_RESEND_COOLDOWN_MS) {
-        const waitSeconds = Math.ceil((OTP_RESEND_COOLDOWN_MS - (now - lastSentAt)) / 1000);
+        const waitSeconds = Math.ceil(
+          (OTP_RESEND_COOLDOWN_MS - (now - lastSentAt)) / 1000
+        );
         return errorResponse(
           res,
           `Vui lòng đợi ${waitSeconds} giây trước khi yêu cầu gửi lại mã xác thực!`,
@@ -428,7 +580,6 @@ const AuthController = {
       // Tra cứu duy nhất trên trường Email (qua EmailHash) trong bảng ThongTinCaNhan
       const profile = await ThongTinCaNhanModel.findByEmail(email);
       if (!profile || !profile.Email) {
-        // Không trả 404 để chống dò quét danh sách Email
         return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
@@ -455,12 +606,8 @@ const AuthController = {
 
       return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
     } catch (error) {
-      console.error('[ForgotPassword Send OTP Error]:', error.message || error);
-      return errorResponse(
-        res,
-        'Hệ thống tạm thời chưa thể xử lý yêu cầu. Vui lòng thử lại sau!',
-        500
-      );
+      logServerError('AuthController.sendForgotPasswordOtp', req, error);
+      return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   },
 
@@ -504,8 +651,12 @@ const AuthController = {
 
       return successResponse(res, 'Xác thực mã OTP thành công!');
     } catch (error) {
-      console.error('[ForgotPassword Verify OTP Error]:', error.message || error);
-      return errorResponse(res, 'Không thể xác thực mã lúc này!', 400);
+      logServerError('AuthController.verifyForgotPasswordOtp', req, error);
+      return errorResponse(
+        res,
+        'Không thể xác thực mã lúc này, vui lòng thử lại sau!',
+        500
+      );
     }
   },
 
@@ -577,11 +728,11 @@ const AuthController = {
 
       return successResponse(res, 'Cập nhật mật khẩu mới thành công!');
     } catch (error) {
-      console.error('[ForgotPassword Reset Error]:', error.message || error);
+      logServerError('AuthController.resetPasswordWithOtp', req, error);
       return errorResponse(
         res,
         'Không thể đặt lại mật khẩu lúc này, vui lòng thử lại sau!',
-        400
+        500
       );
     }
   },

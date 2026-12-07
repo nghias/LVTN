@@ -3,8 +3,50 @@ const db = require('../../database/db');
 const NguoiDungModel = require('../models/nguoiDung.model');
 const { hashPassword, normalizePiiValue } = require('../../utils/crypto.util');
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+const GENERIC_TENANT_ACCESS_ERROR =
+  'Không tìm thấy tài khoản khách thuê hoặc bạn không có quyền thao tác!';
+const GENERIC_DUPLICATE_PII_MESSAGE =
+  'Thông tin Số điện thoại, CCCD hoặc Email đã được sử dụng bởi tài khoản khác!';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
+
 const KhachThueController = {
-  // Lấy danh sách MaKhu mà người dùng hiện tại được phép quản lý
+  // Lấy danh sách MaKhu mà người dùng hiện tại được phép quản lý (Fail-closed)
   getAllowedKhuIds: async (userQuyen, userMaND) => {
     if (userQuyen === 'QuanLy') {
       const [rows] = await db.query(
@@ -13,31 +55,60 @@ const KhachThueController = {
       );
       return rows.map((r) => Number(r.MaKhu));
     }
-    const [rows] = await db.query(`SELECT MaKhu FROM KhuTro ORDER BY MaKhu ASC`);
-    return rows.map((r) => Number(r.MaKhu));
+    if (userQuyen === 'ChuTro') {
+      const [rows] = await db.query(`SELECT MaKhu FROM KhuTro ORDER BY MaKhu ASC`);
+      return rows.map((r) => Number(r.MaKhu));
+    }
+    return [];
   },
 
-  // Kiểm tra quyền thao tác trên 1 khách thuê
-  verifyKhachThuePermission: async (maND, user) => {
+  // Kiểm tra quyền thao tác trên 1 khách thuê (gộp 404/403 chống dò ID)
+  verifyKhachThuePermission: async (maND, user, req = null) => {
+    const userQuyen = user?.quyen || user?.Quyen;
+    const userMaND = Number(user?.maND || user?.MaND);
+
+    if (!['ChuTro', 'QuanLy'].includes(userQuyen)) {
+      logServerWarn(
+        'KhachThueController.verifyKhachThuePermission',
+        req,
+        'FORBIDDEN_ROLE',
+        { targetMaND: maND, userQuyen }
+      );
+      return {
+        error: 'Bạn không có quyền thực hiện thao tác này!',
+        status: 403,
+        tenant: null,
+      };
+    }
+
     const allTenants = await NguoiDungModel.getAllKhachThueWithRoom();
     const tenant = allTenants.find((t) => Number(t.MaND) === Number(maND));
 
     if (!tenant) {
+      logServerWarn(
+        'KhachThueController.verifyKhachThuePermission',
+        req,
+        'NOT_FOUND',
+        { targetMaND: maND }
+      );
       return {
-        error: 'Không tìm thấy tài khoản khách thuê này!',
+        error: GENERIC_TENANT_ACCESS_ERROR,
         status: 404,
         tenant: null,
       };
     }
 
-    const userQuyen = user?.quyen || user?.Quyen;
-    const userMaND = Number(user?.maND || user?.MaND);
-
     if (userQuyen === 'QuanLy') {
       if (tenant.MaKhu && Number(tenant.MaQuanLyKhu) !== userMaND) {
+        logServerWarn(
+          'KhachThueController.verifyKhachThuePermission',
+          req,
+          'FORBIDDEN_OTHER_BRANCH',
+          { targetMaND: maND, targetMaKhu: tenant.MaKhu }
+        );
         return {
-          error: 'Khách thuê này đang ở cơ sở khác, bạn không có quyền thao tác!',
-          status: 403,
+          error: GENERIC_TENANT_ACCESS_ERROR,
+          status: 404,
           tenant: null,
         };
       }
@@ -52,6 +123,13 @@ const KhachThueController = {
       const userQuyen = req.user?.quyen || req.user?.Quyen;
       const userMaND = Number(req.user?.maND || req.user?.MaND);
       const { maKhu, trangThaiPhong, keyword } = req.query;
+
+      if (!['ChuTro', 'QuanLy'].includes(userQuyen)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Bạn không có quyền xem danh sách khách thuê!',
+        });
+      }
 
       const [allowedMaKhuIds, allTenants] = await Promise.all([
         KhachThueController.getAllowedKhuIds(userQuyen, userMaND),
@@ -72,6 +150,9 @@ const KhachThueController = {
         } else {
           const khuId = Number(maKhu);
           if (!allowedMaKhuIds.includes(khuId)) {
+            logServerWarn('KhachThueController.getList', req, 'FORBIDDEN_KHU', {
+              maKhu: khuId,
+            });
             return res.status(403).json({
               success: false,
               message: 'Bạn không có quyền xem khách thuê của cơ sở này!',
@@ -108,10 +189,10 @@ const KhachThueController = {
         data: tenants,
       });
     } catch (error) {
-      console.error('Lỗi getList KhachThue:', error);
+      logServerError('KhachThueController.getList', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách khách thuê.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -120,8 +201,15 @@ const KhachThueController = {
   getDetail: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+        });
+      }
+
       const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(maND, req.user);
+        await KhachThueController.verifyKhachThuePermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
@@ -133,10 +221,10 @@ const KhachThueController = {
         data: tenant,
       });
     } catch (error) {
-      console.error('Lỗi getDetail KhachThue:', error);
+      logServerError('KhachThueController.getDetail', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải thông tin khách thuê.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -157,7 +245,7 @@ const KhachThueController = {
         Email,
         DiaChi,
         NgheNghiep,
-      } = req.body;
+      } = req.body || {};
 
       if (!HoTen || !SDT || !MatKhau) {
         return res.status(400).json({
@@ -184,24 +272,27 @@ const KhachThueController = {
       });
 
       if (duplicate) {
+        const matchedFields = [];
         if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
-          return res.status(400).json({
-            success: false,
-            message: 'Số điện thoại này đã được đăng ký cho tài khoản khác!',
-          });
+          matchedFields.push('SDT');
         }
         if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
-          return res.status(400).json({
-            success: false,
-            message: 'Số CCCD này đã tồn tại trên hệ thống!',
-          });
+          matchedFields.push('CCCD');
         }
-        if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
-          return res.status(400).json({
-            success: false,
-            message: 'Địa chỉ Email này đã được sử dụng!',
-          });
+        if (
+          cleanEmail &&
+          normalizePiiValue(duplicate.Email, 'email') === cleanEmail
+        ) {
+          matchedFields.push('Email');
         }
+
+        logServerWarn('KhachThueController.create', req, 'DUPLICATE_PII', {
+          matchedFields,
+        });
+        return res.status(400).json({
+          success: false,
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
+        });
       }
 
       const hashedPassword = await hashPassword(String(MatKhau).trim());
@@ -243,16 +334,16 @@ const KhachThueController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi create KhachThue:', error);
-      if (error.code === 'ER_DUP_ENTRY') {
+      logServerError('KhachThueController.create', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin Số điện thoại, CCCD hoặc Email đã tồn tại trên hệ thống!',
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
         });
       }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tạo tài khoản khách thuê.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -261,8 +352,15 @@ const KhachThueController = {
   update: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+        });
+      }
+
       const { error, status } =
-        await KhachThueController.verifyKhachThuePermission(maND, req.user);
+        await KhachThueController.verifyKhachThuePermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
@@ -280,7 +378,7 @@ const KhachThueController = {
         Email,
         DiaChi,
         NgheNghiep,
-      } = req.body;
+      } = req.body || {};
 
       if (!HoTen || !SDT) {
         return res.status(400).json({
@@ -303,24 +401,28 @@ const KhachThueController = {
       );
 
       if (duplicate) {
+        const matchedFields = [];
         if (cleanSDT && normalizePiiValue(duplicate.SDT, 'sdt') === cleanSDT) {
-          return res.status(400).json({
-            success: false,
-            message: 'Số điện thoại này đã thuộc về người dùng khác!',
-          });
+          matchedFields.push('SDT');
         }
         if (cleanCCCD && normalizePiiValue(duplicate.CCCD, 'cccd') === cleanCCCD) {
-          return res.status(400).json({
-            success: false,
-            message: 'Số CCCD này đã thuộc về người dùng khác!',
-          });
+          matchedFields.push('CCCD');
         }
-        if (cleanEmail && normalizePiiValue(duplicate.Email, 'email') === cleanEmail) {
-          return res.status(400).json({
-            success: false,
-            message: 'Địa chỉ Email này đã thuộc về người dùng khác!',
-          });
+        if (
+          cleanEmail &&
+          normalizePiiValue(duplicate.Email, 'email') === cleanEmail
+        ) {
+          matchedFields.push('Email');
         }
+
+        logServerWarn('KhachThueController.update', req, 'DUPLICATE_PII', {
+          targetMaND: maND,
+          matchedFields,
+        });
+        return res.status(400).json({
+          success: false,
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
+        });
       }
 
       // Chỉ Chủ trọ mới được phép thay đổi quyền (KhachThue / QuanLy)
@@ -348,16 +450,16 @@ const KhachThueController = {
         message: 'Cập nhật thông tin khách thuê thành công!',
       });
     } catch (error) {
-      console.error('Lỗi update KhachThue:', error);
-      if (error.code === 'ER_DUP_ENTRY') {
+      logServerError('KhachThueController.update', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin Số điện thoại, CCCD hoặc Email đã thuộc về người dùng khác!',
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
         });
       }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật thông tin khách thuê.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -366,10 +468,17 @@ const KhachThueController = {
   resetPassword: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
-      const rawNewPass = req.body.matKhauMoi || req.body.MatKhauMoi;
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+        });
+      }
+
+      const rawNewPass = req.body?.matKhauMoi || req.body?.MatKhauMoi;
 
       const { error, status } =
-        await KhachThueController.verifyKhachThuePermission(maND, req.user);
+        await KhachThueController.verifyKhachThuePermission(maND, req.user, req);
       if (error) {
         return res.status(status).json({ success: false, message: error });
       }
@@ -389,10 +498,10 @@ const KhachThueController = {
         message: 'Đã cấp lại mật khẩu mới cho khách thuê thành công!',
       });
     } catch (error) {
-      console.error('Lỗi resetPassword KhachThue:', error);
+      logServerError('KhachThueController.resetPassword', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cấp lại mật khẩu.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -401,8 +510,15 @@ const KhachThueController = {
   delete: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+        });
+      }
+
       const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(maND, req.user);
+        await KhachThueController.verifyKhachThuePermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
@@ -431,10 +547,20 @@ const KhachThueController = {
         message: 'Đã xóa tài khoản và hồ sơ khách thuê thành công!',
       });
     } catch (error) {
-      console.error('Lỗi delete KhachThue:', error);
+      logServerError('KhachThueController.delete', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể xóa! Tài khoản này đang có dữ liệu liên quan trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xóa khách thuê.',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

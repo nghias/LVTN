@@ -4,16 +4,58 @@ const ChiTietTienIchModel = require('../models/chiTietTienIch.model');
 const KhuTroModel = require('../models/khuTro.model');
 const PhongTroModel = require('../models/phongTro.model');
 
-const TienIchController = {
-  // Hàm nội bộ: Lấy danh sách Khu trọ và Phòng trọ theo quyền người dùng
-  getAccessibleKhusAndRooms: async (user) => {
-    const quyen = user?.quyen || user?.Quyen;
-    const maND = user?.maND || user?.MaND;
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
 
-    const allowedKhus =
-      quyen === 'QuanLy'
-        ? await KhuTroModel.getByMaND(maND)
-        : await KhuTroModel.getAll();
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
+
+const TienIchController = {
+  // Hàm nội bộ: Lấy danh sách Khu trọ và Phòng trọ theo quyền (Fail-closed)
+  getAccessibleKhusAndRooms: async (user) => {
+    const quyen = user?.quyen || user?.Quyen || '';
+    const maND = Number(user?.maND || user?.MaND || 0);
+
+    let allowedKhus = [];
+    if (quyen === 'ChuTro') {
+      allowedKhus = await KhuTroModel.getAll();
+    } else if (quyen === 'QuanLy' && maND > 0) {
+      allowedKhus = await KhuTroModel.getByMaND(maND);
+    } else {
+      return { allowedKhus: [], allowedRooms: [], allowedRoomIds: [] };
+    }
 
     if (!allowedKhus || allowedKhus.length === 0) {
       return { allowedKhus: [], allowedRooms: [], allowedRoomIds: [] };
@@ -27,7 +69,6 @@ const TienIchController = {
   },
 
   // 1. [GET] /api/tien-ich/phong-ap-dung-options
-  // Trả về danh sách Cơ sở & Phòng mà người dùng có quyền gán tiện ích
   getPhongOptions: async (req, res) => {
     try {
       const { allowedKhus, allowedRooms } =
@@ -55,24 +96,23 @@ const TienIchController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getPhongOptions (Tiện ích):', error);
+      logServerError('TienIchController.getPhongOptions', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách phòng áp dụng',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 2. [GET] /api/tien-ich (?search=...)
-  // Danh sách tiện ích + Tìm kiếm + Số lượng phòng đang sử dụng
   getDanhSachTienIch: async (req, res) => {
     try {
-      const { search = '' } = req.query;
+      const { search = '' } = req.query || {};
 
       const [dsTienIch, dsChiTiet, accessInfo] = await Promise.all([
         TienIchModel.getAll(search),
         ChiTietTienIchModel.getAll(),
-         req.user
+        req.user
           ? TienIchController.getAccessibleKhusAndRooms(req.user)
           : Promise.resolve({ allowedRoomIds: [] }),
       ]);
@@ -100,23 +140,22 @@ const TienIchController = {
         data,
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachTienIch:', error);
+      logServerError('TienIchController.getDanhSachTienIch', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách tiện ích',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 3. [GET] /api/tien-ich/:maTI
-  // Lấy chi tiết 1 tiện ích kèm danh sách MaPhong đã gán trong phạm vi quyền
   getChiTietTienIch: async (req, res) => {
     try {
       const maTI = Number(req.params.maTI);
-      if (!maTI) {
+      if (!Number.isInteger(maTI) || maTI <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã tiện ích không hợp lệ',
+          message: 'Thông tin tiện ích không hợp lệ.',
         });
       }
 
@@ -124,7 +163,7 @@ const TienIchController = {
       if (!tienIch) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy tiện ích này',
+          message: 'Không tìm thấy tiện ích này.',
         });
       }
 
@@ -135,7 +174,6 @@ const TienIchController = {
 
       const { allowedRoomIds } = accessInfo;
 
-      // Chỉ trả về danh sách MaPhong thuộc quyền quản lý của user để hiển thị trên form
       const phongApDung = dsChiTiet
         .filter((ct) => allowedRoomIds.includes(Number(ct.MaPhong)))
         .map((ct) => Number(ct.MaPhong));
@@ -145,36 +183,36 @@ const TienIchController = {
         data: {
           ...tienIch,
           SoPhongSuDung: dsChiTiet.length,
-          PhongApDung: phongApDung, // Mảng MaPhong: [1, 2, 5...]
+          PhongApDung: phongApDung,
         },
       });
     } catch (error) {
-      console.error('Lỗi getChiTietTienIch:', error);
+      logServerError('TienIchController.getChiTietTienIch', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi lấy thông tin tiện ích',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 4. [POST] /api/tien-ich
-  // Thêm tiện ích mới & Gán danh sách phòng áp dụng
   themTienIch: async (req, res) => {
     try {
-      const { TenTI, MoTa, PhongApDung } = req.body;
+      const { TenTI, MoTa, PhongApDung } = req.body || {};
 
-      if (!TenTI || !TenTI.trim()) {
+      if (!TenTI || !String(TenTI).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập tên tiện ích',
+          message: 'Vui lòng nhập tên tiện ích.',
         });
       }
 
-      const existed = await TienIchModel.getByName(TenTI);
+      const cleanTenTI = String(TenTI).trim();
+      const existed = await TienIchModel.getByName(cleanTenTI);
       if (existed) {
         return res.status(400).json({
           success: false,
-          message: `Tiện ích "${TenTI.trim()}" đã tồn tại trong hệ thống`,
+          message: `Tiện ích "${cleanTenTI}" đã tồn tại trong hệ thống.`,
         });
       }
 
@@ -183,22 +221,27 @@ const TienIchController = {
 
       const rawRooms = Array.isArray(PhongApDung) ? PhongApDung : [];
       const uniqueRoomIds = [
-        ...new Set(rawRooms.map((id) => Number(id)).filter(Boolean)),
+        ...new Set(
+          rawRooms
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        ),
       ];
 
       for (const roomId of uniqueRoomIds) {
         if (!allowedRoomIds.includes(roomId)) {
+          logServerWarn('TienIchController.themTienIch', req, 'FORBIDDEN_ROOM', {
+            roomId,
+          });
           return res.status(403).json({
             success: false,
-            message: `Bạn không có quyền gán tiện ích cho phòng!`,
+            message: 'Bạn không có quyền gán tiện ích cho phòng đã chọn!',
           });
         }
       }
 
-      // Bước 1: Tạo tiện ích trong bảng TienIch
-      const maTIMoi = await TienIchModel.create({ TenTI, MoTa });
+      const maTIMoi = await TienIchModel.create({ TenTI: cleanTenTI, MoTa });
 
-      // Bước 2: Gán các phòng đã chọn vào bảng ChiTietTienIch
       for (const roomId of uniqueRoomIds) {
         await ChiTietTienIchModel.create(roomId, maTIMoi);
       }
@@ -209,32 +252,37 @@ const TienIchController = {
         data: { MaTI: maTIMoi },
       });
     } catch (error) {
-      console.error('Lỗi themTienIch:', error);
+      logServerError('TienIchController.themTienIch', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tiện ích này đã tồn tại trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi thêm tiện ích',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 5. [PUT] /api/tien-ich/:maTI
-  // Sửa thông tin tiện ích & Cập nhật danh sách phòng áp dụng theo quyền
   suaTienIch: async (req, res) => {
     try {
       const maTI = Number(req.params.maTI);
-      const { TenTI, MoTa, PhongApDung } = req.body;
+      const { TenTI, MoTa, PhongApDung } = req.body || {};
 
-      if (!maTI) {
+      if (!Number.isInteger(maTI) || maTI <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã tiện ích không hợp lệ',
+          message: 'Thông tin tiện ích không hợp lệ.',
         });
       }
 
-      if (!TenTI || !TenTI.trim()) {
+      if (!TenTI || !String(TenTI).trim()) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng nhập tên tiện ích',
+          message: 'Vui lòng nhập tên tiện ích.',
         });
       }
 
@@ -242,15 +290,16 @@ const TienIchController = {
       if (!currentTI) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy tiện ích cần sửa',
+          message: 'Không tìm thấy tiện ích cần sửa.',
         });
       }
 
-      const duplicate = await TienIchModel.getByName(TenTI, maTI);
+      const cleanTenTI = String(TenTI).trim();
+      const duplicate = await TienIchModel.getByName(cleanTenTI, maTI);
       if (duplicate) {
         return res.status(400).json({
           success: false,
-          message: `Tên tiện ích "${TenTI.trim()}" đã tồn tại`,
+          message: `Tên tiện ích "${cleanTenTI}" đã tồn tại.`,
         });
       }
 
@@ -259,11 +308,19 @@ const TienIchController = {
 
       const rawRooms = Array.isArray(PhongApDung) ? PhongApDung : [];
       const uniqueRoomIds = [
-        ...new Set(rawRooms.map((id) => Number(id)).filter(Boolean)),
+        ...new Set(
+          rawRooms
+            .map((id) => Number(id))
+            .filter((id) => Number.isInteger(id) && id > 0)
+        ),
       ];
 
       for (const roomId of uniqueRoomIds) {
         if (!allowedRoomIds.includes(roomId)) {
+          logServerWarn('TienIchController.suaTienIch', req, 'FORBIDDEN_ROOM', {
+            maTI,
+            roomId,
+          });
           return res.status(403).json({
             success: false,
             message: 'Bạn chỉ có quyền gán phòng thuộc cơ sở của mình quản lý!',
@@ -271,10 +328,8 @@ const TienIchController = {
         }
       }
 
-      // Bước 1: Cập nhật bảng TienIch
-      await TienIchModel.update(maTI, { TenTI, MoTa });
+      await TienIchModel.update(maTI, { TenTI: cleanTenTI, MoTa });
 
-      // Bước 2: Cập nhật bảng ChiTietTienIch theo đúng phạm vi quyền
       const quyen = req.user?.quyen || req.user?.Quyen;
       if (quyen === 'ChuTro') {
         await ChiTietTienIchModel.deleteByMaTI(maTI);
@@ -294,23 +349,28 @@ const TienIchController = {
         message: 'Cập nhật tiện ích và danh sách phòng áp dụng thành công!',
       });
     } catch (error) {
-      console.error('Lỗi suaTienIch:', error);
+      logServerError('TienIchController.suaTienIch', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Tên tiện ích này đã tồn tại trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật tiện ích',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 6. [DELETE] /api/tien-ich/:maTI
-  // Xóa tiện ích (Chặn xóa nếu vẫn còn phòng đang gắn tiện ích này)
   xoaTienIch: async (req, res) => {
     try {
       const maTI = Number(req.params.maTI);
-      if (!maTI) {
+      if (!Number.isInteger(maTI) || maTI <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã tiện ích không hợp lệ',
+          message: 'Thông tin tiện ích không hợp lệ.',
         });
       }
 
@@ -318,7 +378,7 @@ const TienIchController = {
       if (!currentTI) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy tiện ích cần xóa',
+          message: 'Không tìm thấy tiện ích cần xóa.',
         });
       }
 
@@ -337,10 +397,20 @@ const TienIchController = {
         message: 'Đã xóa tiện ích thành công!',
       });
     } catch (error) {
-      console.error('Lỗi xoaTienIch:', error);
+      logServerError('TienIchController.xoaTienIch', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể xóa! Tiện ích này đang được gắn cho phòng trọ trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xóa tiện ích',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

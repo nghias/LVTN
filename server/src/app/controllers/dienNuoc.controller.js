@@ -7,6 +7,46 @@ const HopDongModel = require('../models/hopDong.model');
 const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
 const HoaDonModel = require('../models/hoaDon.model');
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+const GENERIC_NOT_FOUND_OR_FORBIDDEN =
+  'Không tìm thấy bản ghi chỉ số hoặc bạn không có quyền truy cập.';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
+
 // Chuẩn hóa giá trị ngày về định dạng YYYY-MM-DD
 const toYmd = (val) => {
   if (!val) return '';
@@ -60,10 +100,7 @@ const getInvoiceByMaCS = async (maCS) => {
   return null;
 };
 
-// Kiểm tra các bản ghi chỉ số trong cùng tháng của 1 phòng (thông qua các Model độc lập):
-// - existingMonthly: bản ghi chốt tháng thật sự (không phải bàn giao thuần túy) -> chặn ghi trùng kỳ
-// - sameDayHandover: bản ghi bàn giao đầu kỳ thuần túy trùng ĐÚNG ngày NgayGhi -> update thay vì insert
-// - sameDayAny: bất kỳ bản ghi nào trùng ĐÚNG ngày NgayGhi -> tránh lỗi uk_csdn_maphong_ngayghi
+// Kiểm tra các bản ghi chỉ số trong cùng tháng của 1 phòng (thông qua các Model độc lập)
 const inspectMonthlyReadings = async (maPhong, ngayGhi, excludeMaCS = null) => {
   const [csInMonth, roomContracts, roomInvoices] = await Promise.all([
     ChiSoDienNuocModel.getByPhongAndMonth(maPhong, ngayGhi, excludeMaCS),
@@ -159,9 +196,10 @@ const DienNuocController = {
   getDanhSachChiSoNguoiThue: async (req, res) => {
     try {
       const { maPhong = '', thangNam = '', search = '' } = req.query;
-      const maND = Number(req.user.maND || req.user.MaND);
+      const maND = Number(req.user?.maND || req.user?.MaND);
 
-      const { rooms: myRooms, windows: myWindows } = await getTenantRentalWindows(maND);
+      const { rooms: myRooms, windows: myWindows } =
+        await getTenantRentalWindows(maND);
       const allowedRoomIds = myRooms.map((r) => Number(r.MaPhong));
 
       if (allowedRoomIds.length === 0) {
@@ -202,12 +240,21 @@ const DienNuocController = {
       });
 
       let data = dsChiSoHopLe.map((cs) => {
-        const room = myRooms.find((r) => Number(r.MaPhong) === Number(cs.MaPhong));
+        const room = myRooms.find(
+          (r) => Number(r.MaPhong) === Number(cs.MaPhong)
+        );
         const matchedPrice =
-          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) || giaHienTai;
+          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) ||
+          giaHienTai;
 
-        const soDienTieuThu = Math.max(0, Number(cs.SoDienMoi) - Number(cs.SoDienCu));
-        const soNuocTieuThu = Math.max(0, Number(cs.SoNuocMoi) - Number(cs.SoNuocCu));
+        const soDienTieuThu = Math.max(
+          0,
+          Number(cs.SoDienMoi) - Number(cs.SoDienCu)
+        );
+        const soNuocTieuThu = Math.max(
+          0,
+          Number(cs.SoNuocMoi) - Number(cs.SoNuocCu)
+        );
         const tienDienTamTinh = soDienTieuThu * Number(matchedPrice.GiaDien);
         const tienNuocTamTinh = soNuocTieuThu * Number(matchedPrice.GiaNuoc);
 
@@ -232,7 +279,8 @@ const DienNuocController = {
 
       if (thangNam && thangNam.trim() !== '') {
         data = data.filter(
-          (item) => item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
+          (item) =>
+            item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
         );
       }
 
@@ -253,10 +301,14 @@ const DienNuocController = {
         phongList: myRooms,
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachChiSoNguoiThue:', error);
+      logServerError(
+        'DienNuocController.getDanhSachChiSoNguoiThue',
+        req,
+        error
+      );
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải chỉ số điện nước của người thuê',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -310,7 +362,9 @@ const DienNuocController = {
           .filter((h) => h.NgayBD)
           .map((h) => `${Number(h.MaPhong)}_${toYmd(h.NgayBD)}`)
       );
-      const billedCSSet = new Set((dsHoaDon || []).map((hd) => Number(hd.MaCS)));
+      const billedCSSet = new Set(
+        (dsHoaDon || []).map((hd) => Number(hd.MaCS))
+      );
 
       const latestIndexByRoom = {};
       const recordedInMonthByRoom = {};
@@ -328,7 +382,11 @@ const DienNuocController = {
         }
 
         const ngayGhiStr = toYmd(cs.NgayGhi);
-        const laBanGiaoThuan = isHandoverOnlyReading(cs, hdStartSet, billedCSSet);
+        const laBanGiaoThuan = isHandoverOnlyReading(
+          cs,
+          hdStartSet,
+          billedCSSet
+        );
 
         if (
           thangNam &&
@@ -349,7 +407,9 @@ const DienNuocController = {
 
       const phongList = allowedRooms.map((room) => {
         const roomId = Number(room.MaPhong);
-        const khu = allowedKhus.find((k) => Number(k.MaKhu) === Number(room.MaKhu));
+        const khu = allowedKhus.find(
+          (k) => Number(k.MaKhu) === Number(room.MaKhu)
+        );
         const latest = latestIndexByRoom[roomId] || null;
         const recordedMonth = recordedInMonthByRoom[roomId] || null;
 
@@ -376,10 +436,10 @@ const DienNuocController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getOptions điện nước:', error);
+      logServerError('DienNuocController.getOptions', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải dữ liệu cơ sở và phòng trọ',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -403,16 +463,25 @@ const DienNuocController = {
       );
 
       let data = filtered.map((cs) => {
-        const room = allowedRooms.find((r) => Number(r.MaPhong) === Number(cs.MaPhong));
+        const room = allowedRooms.find(
+          (r) => Number(r.MaPhong) === Number(cs.MaPhong)
+        );
         const khu = room
           ? allowedKhus.find((k) => Number(k.MaKhu) === Number(room.MaKhu))
           : null;
 
         const matchedPrice =
-          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) || giaHienTai;
+          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) ||
+          giaHienTai;
 
-        const soDienTieuThu = Math.max(0, Number(cs.SoDienMoi) - Number(cs.SoDienCu));
-        const soNuocTieuThu = Math.max(0, Number(cs.SoNuocMoi) - Number(cs.SoNuocCu));
+        const soDienTieuThu = Math.max(
+          0,
+          Number(cs.SoDienMoi) - Number(cs.SoDienCu)
+        );
+        const soNuocTieuThu = Math.max(
+          0,
+          Number(cs.SoNuocMoi) - Number(cs.SoNuocCu)
+        );
         const tienDienTamTinh = soDienTieuThu * Number(matchedPrice.GiaDien);
         const tienNuocTamTinh = soNuocTieuThu * Number(matchedPrice.GiaNuoc);
 
@@ -439,7 +508,8 @@ const DienNuocController = {
       }
       if (thangNam && thangNam.trim() !== '') {
         data = data.filter(
-          (item) => item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
+          (item) =>
+            item.NgayGhi && toYmd(item.NgayGhi).startsWith(thangNam.trim())
         );
       }
       if (search && search.trim() !== '') {
@@ -460,10 +530,10 @@ const DienNuocController = {
         phongList: allowedRooms,
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachChiSo:', error);
+      logServerError('DienNuocController.getDanhSachChiSo', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải danh sách chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -472,18 +542,21 @@ const DienNuocController = {
   getChiTietChiSo: async (req, res) => {
     try {
       const maCS = Number(req.params.maCS);
-      if (!maCS) {
+      if (!Number.isInteger(maCS) || maCS <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã chỉ số không hợp lệ',
+          message: 'Thông tin chỉ số không hợp lệ.',
         });
       }
 
       const chiSo = await ChiSoDienNuocModel.getById(maCS);
       if (!chiSo) {
+        logServerWarn('DienNuocController.getChiTietChiSo', req, 'NOT_FOUND', {
+          maCS,
+        });
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi chỉ số điện nước này',
+          message: GENERIC_NOT_FOUND_OR_FORBIDDEN,
         });
       }
 
@@ -491,13 +564,19 @@ const DienNuocController = {
         await DienNuocController.getAccessibleKhusAndRooms(req.user);
 
       if (!allowedRoomIds.includes(Number(chiSo.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn('DienNuocController.getChiTietChiSo', req, 'FORBIDDEN', {
+          maCS,
+          maPhong: chiSo.MaPhong,
+        });
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền truy cập chỉ số của phòng này',
+          message: GENERIC_NOT_FOUND_OR_FORBIDDEN,
         });
       }
 
-      const room = allowedRooms.find((r) => Number(r.MaPhong) === Number(chiSo.MaPhong));
+      const room = allowedRooms.find(
+        (r) => Number(r.MaPhong) === Number(chiSo.MaPhong)
+      );
       const khu = room
         ? allowedKhus.find((k) => Number(k.MaKhu) === Number(room.MaKhu))
         : null;
@@ -512,10 +591,10 @@ const DienNuocController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getChiTietChiSo:', error);
+      logServerError('DienNuocController.getChiTietChiSo', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải chi tiết chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -523,23 +602,25 @@ const DienNuocController = {
   // 4. [POST] /api/dien-nuoc/chi-so
   themChiSo: async (req, res) => {
     try {
-      const { MaPhong, SoDienMoi, SoNuocMoi, NgayGhi } = req.body;
+      const { MaPhong, SoDienMoi, SoNuocMoi, NgayGhi } = req.body || {};
 
       if (!MaPhong || !NgayGhi) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng chọn phòng trọ và ngày ghi chỉ số',
+          message: 'Vui lòng chọn phòng trọ và ngày ghi chỉ số.',
         });
       }
 
-      const { allowedRoomIds } = await DienNuocController.getAccessibleKhusAndRooms(
-        req.user
-      );
+      const { allowedRoomIds } =
+        await DienNuocController.getAccessibleKhusAndRooms(req.user);
 
       if (!allowedRoomIds.includes(Number(MaPhong))) {
+        logServerWarn('DienNuocController.themChiSo', req, 'FORBIDDEN_ROOM', {
+          maPhong: MaPhong,
+        });
         return res.status(403).json({
           success: false,
-          message: 'Bạn không có quyền ghi chỉ số cho phòng này',
+          message: 'Bạn không có quyền ghi chỉ số cho phòng này.',
         });
       }
 
@@ -554,7 +635,9 @@ const DienNuocController = {
         });
       }
 
-      const latestRecord = await ChiSoDienNuocModel.getLatestByMaPhong(Number(MaPhong));
+      const latestRecord = await ChiSoDienNuocModel.getLatestByMaPhong(
+        Number(MaPhong)
+      );
       const dienCu = sameDayHandover
         ? Number(sameDayHandover.SoDienCu) || 0
         : latestRecord
@@ -569,10 +652,10 @@ const DienNuocController = {
       const dienMoi = Number(SoDienMoi);
       const nuocMoi = Number(SoNuocMoi);
 
-      if (Number.isNaN(dienMoi) || Number.isNaN(nuocMoi)) {
+      if (!Number.isFinite(dienMoi) || !Number.isFinite(nuocMoi)) {
         return res.status(400).json({
           success: false,
-          message: 'Chỉ số điện mới và nước mới phải là số hợp lệ',
+          message: 'Chỉ số điện mới và nước mới phải là số hợp lệ.',
         });
       }
 
@@ -601,7 +684,6 @@ const DienNuocController = {
 
       let maCSMoi;
       if (sameDayHandover) {
-        // Cập nhật đè vào dòng bàn giao cùng ngày để không vi phạm uk_csdn_maphong_ngayghi
         await ChiSoDienNuocModel.update(Number(sameDayHandover.MaCS), payload);
         maCSMoi = Number(sameDayHandover.MaCS);
       } else {
@@ -614,6 +696,7 @@ const DienNuocController = {
         data: { MaCS: maCSMoi },
       });
     } catch (error) {
+      logServerError('DienNuocController.themChiSo', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
@@ -621,10 +704,9 @@ const DienNuocController = {
             'Phòng này đã có bản ghi chỉ số trong cùng ngày ghi. Vui lòng chọn ngày ghi khác hoặc chỉnh sửa bản ghi hiện có!',
         });
       }
-      console.error('Lỗi themChiSo:', error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi thêm chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -632,12 +714,16 @@ const DienNuocController = {
   // 5. [POST] /api/dien-nuoc/chi-so/hang-loat
   themNhieuChiSo: async (req, res) => {
     try {
-      const { NgayGhi, DanhSachChiSo } = req.body;
+      const { NgayGhi, DanhSachChiSo } = req.body || {};
 
-      if (!NgayGhi || !Array.isArray(DanhSachChiSo) || DanhSachChiSo.length === 0) {
+      if (
+        !NgayGhi ||
+        !Array.isArray(DanhSachChiSo) ||
+        DanhSachChiSo.length === 0
+      ) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng chọn ngày ghi và nhập ít nhất 1 phòng trọ',
+          message: 'Vui lòng chọn ngày ghi và nhập ít nhất 1 phòng trọ.',
         });
       }
 
@@ -648,9 +734,23 @@ const DienNuocController = {
       const seenRoomIds = new Set();
 
       for (const item of DanhSachChiSo) {
-        const maPhong = Number(item.MaPhong);
+        const maPhong = Number(item?.MaPhong);
         const roomObj = allowedRooms.find((r) => Number(r.MaPhong) === maPhong);
-        const tenPhong = roomObj ? roomObj.TenPhong : `Phòng #${maPhong}`;
+
+        if (!allowedRoomIds.includes(maPhong)) {
+          logServerWarn(
+            'DienNuocController.themNhieuChiSo',
+            req,
+            'FORBIDDEN_ROOM',
+            { maPhong }
+          );
+          return res.status(403).json({
+            success: false,
+            message: 'Bạn không có quyền ghi chỉ số cho phòng đã chọn!',
+          });
+        }
+
+        const tenPhong = roomObj ? roomObj.TenPhong : 'Phòng đã chọn';
 
         if (seenRoomIds.has(maPhong)) {
           return res.status(400).json({
@@ -660,17 +760,8 @@ const DienNuocController = {
         }
         seenRoomIds.add(maPhong);
 
-        if (!allowedRoomIds.includes(maPhong)) {
-          return res.status(403).json({
-            success: false,
-            message: `Bạn không có quyền ghi chỉ số cho ${tenPhong}!`,
-          });
-        }
-
-        const { existingMonthly, sameDayHandover } = await inspectMonthlyReadings(
-          maPhong,
-          NgayGhi
-        );
+        const { existingMonthly, sameDayHandover } =
+          await inspectMonthlyReadings(maPhong, NgayGhi);
         if (existingMonthly) {
           return res.status(400).json({
             success: false,
@@ -693,7 +784,7 @@ const DienNuocController = {
         const dienMoi = Number(item.SoDienMoi);
         const nuocMoi = Number(item.SoNuocMoi);
 
-        if (Number.isNaN(dienMoi) || Number.isNaN(nuocMoi)) {
+        if (!Number.isFinite(dienMoi) || !Number.isFinite(nuocMoi)) {
           return res.status(400).json({
             success: false,
             message: `${tenPhong}: Vui lòng nhập đầy đủ số điện mới và số nước mới hợp lệ!`,
@@ -740,6 +831,7 @@ const DienNuocController = {
         data: { SoPhongDaLuu: validatedRecords.length },
       });
     } catch (error) {
+      logServerError('DienNuocController.themNhieuChiSo', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
@@ -747,10 +839,9 @@ const DienNuocController = {
             'Có phòng đã tồn tại bản ghi chỉ số trong cùng ngày ghi này. Vui lòng chọn ngày ghi khác hoặc chỉnh sửa bản ghi hiện có!',
         });
       }
-      console.error('Lỗi themNhieuChiSo:', error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi lưu hàng loạt chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -759,12 +850,12 @@ const DienNuocController = {
   suaChiSo: async (req, res) => {
     try {
       const maCS = Number(req.params.maCS);
-      const { SoDienMoi, SoNuocMoi, NgayGhi } = req.body;
+      const { SoDienMoi, SoNuocMoi, NgayGhi } = req.body || {};
 
-      if (!maCS) {
+      if (!Number.isInteger(maCS) || maCS <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã chỉ số không hợp lệ',
+          message: 'Thông tin chỉ số không hợp lệ.',
         });
       }
 
@@ -772,22 +863,24 @@ const DienNuocController = {
       if (!currentCS) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi chỉ số cần sửa',
+          message: 'Không tìm thấy bản ghi chỉ số cần sửa.',
         });
       }
 
-      const { allowedRoomIds } = await DienNuocController.getAccessibleKhusAndRooms(
-        req.user
-      );
+      const { allowedRoomIds } =
+        await DienNuocController.getAccessibleKhusAndRooms(req.user);
 
       if (!allowedRoomIds.includes(Number(currentCS.MaPhong))) {
+        logServerWarn('DienNuocController.suaChiSo', req, 'FORBIDDEN_ROOM', {
+          maCS,
+          maPhong: currentCS.MaPhong,
+        });
         return res.status(403).json({
           success: false,
-          message: 'Bạn không có quyền chỉnh sửa chỉ số của phòng này',
+          message: 'Bạn không có quyền chỉnh sửa chỉ số của phòng này.',
         });
       }
 
-      // Kiểm tra qua helper an toàn
       const linkedInvoice = await getInvoiceByMaCS(maCS);
       if (linkedInvoice) {
         return res.status(400).json({
@@ -803,10 +896,10 @@ const DienNuocController = {
       const dienMoi = Number(SoDienMoi);
       const nuocMoi = Number(SoNuocMoi);
 
-      if (Number.isNaN(dienMoi) || Number.isNaN(nuocMoi)) {
+      if (!Number.isFinite(dienMoi) || !Number.isFinite(nuocMoi)) {
         return res.status(400).json({
           success: false,
-          message: 'Chỉ số điện mới và nước mới không hợp lệ',
+          message: 'Chỉ số điện mới và nước mới không hợp lệ.',
         });
       }
 
@@ -833,7 +926,7 @@ const DienNuocController = {
       if (existingMonthly) {
         return res.status(400).json({
           success: false,
-          message: `Phòng này đã có bản ghi chỉ số chốt khác trong cùng tháng!`,
+          message: 'Phòng này đã có bản ghi chỉ số chốt khác trong cùng tháng!',
         });
       }
       if (sameDayAny) {
@@ -857,6 +950,7 @@ const DienNuocController = {
         message: 'Cập nhật chỉ số điện nước thành công!',
       });
     } catch (error) {
+      logServerError('DienNuocController.suaChiSo', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
@@ -864,10 +958,9 @@ const DienNuocController = {
             'Phòng này đã tồn tại bản ghi chỉ số vào đúng ngày ghi này. Vui lòng chọn ngày khác!',
         });
       }
-      console.error('Lỗi suaChiSo:', error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -876,10 +969,10 @@ const DienNuocController = {
   xoaChiSo: async (req, res) => {
     try {
       const maCS = Number(req.params.maCS);
-      if (!maCS) {
+      if (!Number.isInteger(maCS) || maCS <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã chỉ số không hợp lệ',
+          message: 'Thông tin chỉ số không hợp lệ.',
         });
       }
 
@@ -887,18 +980,21 @@ const DienNuocController = {
       if (!currentCS) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi chỉ số cần xóa',
+          message: 'Không tìm thấy bản ghi chỉ số cần xóa.',
         });
       }
 
-      const { allowedRoomIds } = await DienNuocController.getAccessibleKhusAndRooms(
-        req.user
-      );
+      const { allowedRoomIds } =
+        await DienNuocController.getAccessibleKhusAndRooms(req.user);
 
       if (!allowedRoomIds.includes(Number(currentCS.MaPhong))) {
+        logServerWarn('DienNuocController.xoaChiSo', req, 'FORBIDDEN_ROOM', {
+          maCS,
+          maPhong: currentCS.MaPhong,
+        });
         return res.status(403).json({
           success: false,
-          message: 'Bạn không có quyền xóa chỉ số của phòng này',
+          message: 'Bạn không có quyền xóa chỉ số của phòng này.',
         });
       }
 
@@ -909,17 +1005,20 @@ const DienNuocController = {
         message: 'Đã xóa bản ghi chỉ số điện nước thành công!',
       });
     } catch (error) {
-      if (error && (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)) {
+      logServerError('DienNuocController.xoaChiSo', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
         return res.status(400).json({
           success: false,
           message:
             'Không thể xóa! Chỉ số điện nước này đã được sử dụng để lập Hóa đơn hàng tháng.',
         });
       }
-      console.error('Lỗi xoaChiSo:', error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xóa chỉ số điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -940,10 +1039,10 @@ const DienNuocController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachGia:', error);
+      logServerError('DienNuocController.getDanhSachGia', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải đơn giá điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -951,32 +1050,39 @@ const DienNuocController = {
   // 9. [POST] /api/dien-nuoc/gia
   capNhatGiaDienNuoc: async (req, res) => {
     try {
-      const { GiaDien, GiaNuoc, NgayApDung } = req.body;
+      const { GiaDien, GiaNuoc, NgayApDung } = req.body || {};
+
+      const giaDienNum = Number(GiaDien);
+      const giaNuocNum = Number(GiaNuoc);
 
       if (
         GiaDien === undefined ||
-        GiaDien === '' ||
-        Number(GiaDien) < 0 ||
+        GiaDien === null ||
+        String(GiaDien).trim() === '' ||
+        !Number.isFinite(giaDienNum) ||
+        giaDienNum < 0 ||
         GiaNuoc === undefined ||
-        GiaNuoc === '' ||
-        Number(GiaNuoc) < 0
+        GiaNuoc === null ||
+        String(GiaNuoc).trim() === '' ||
+        !Number.isFinite(giaNuocNum) ||
+        giaNuocNum < 0
       ) {
         return res.status(400).json({
           success: false,
-          message: 'Đơn giá điện và đơn giá nước phải là số không âm',
+          message: 'Đơn giá điện và đơn giá nước phải là số không âm hợp lệ.',
         });
       }
 
       if (!NgayApDung) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng chọn ngày bắt đầu áp dụng đơn giá mới',
+          message: 'Vui lòng chọn ngày bắt đầu áp dụng đơn giá mới.',
         });
       }
 
       const maGiaMoi = await GiaDienNuocModel.create({
-        GiaDien: Number(GiaDien),
-        GiaNuoc: Number(GiaNuoc),
+        GiaDien: giaDienNum,
+        GiaNuoc: giaNuocNum,
         NgayApDung,
       });
 
@@ -986,10 +1092,16 @@ const DienNuocController = {
         data: { MaGia: maGiaMoi },
       });
     } catch (error) {
-      console.error('Lỗi capNhatGiaDienNuoc:', error);
+      logServerError('DienNuocController.capNhatGiaDienNuoc', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Đã tồn tại mốc đơn giá áp dụng vào ngày này.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật đơn giá điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -998,12 +1110,27 @@ const DienNuocController = {
   suaGiaDienNuoc: async (req, res) => {
     try {
       const maGia = Number(req.params.maGia);
-      const { GiaDien, GiaNuoc, NgayApDung } = req.body;
+      const { GiaDien, GiaNuoc, NgayApDung } = req.body || {};
 
-      if (!maGia) {
+      if (!Number.isInteger(maGia) || maGia <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã giá không hợp lệ',
+          message: 'Thông tin mốc giá không hợp lệ.',
+        });
+      }
+
+      const giaDienNum = Number(GiaDien);
+      const giaNuocNum = Number(GiaNuoc);
+      if (
+        !Number.isFinite(giaDienNum) ||
+        giaDienNum < 0 ||
+        !Number.isFinite(giaNuocNum) ||
+        giaNuocNum < 0 ||
+        !NgayApDung
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Vui lòng nhập đơn giá không âm và ngày áp dụng hợp lệ.',
         });
       }
 
@@ -1011,13 +1138,13 @@ const DienNuocController = {
       if (!currentGia) {
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy bản ghi đơn giá cần sửa',
+          message: 'Không tìm thấy bản ghi đơn giá cần sửa.',
         });
       }
 
       await GiaDienNuocModel.update(maGia, {
-        GiaDien: Number(GiaDien),
-        GiaNuoc: Number(GiaNuoc),
+        GiaDien: giaDienNum,
+        GiaNuoc: giaNuocNum,
         NgayApDung,
       });
 
@@ -1026,10 +1153,16 @@ const DienNuocController = {
         message: 'Đã chỉnh sửa mốc giá điện nước thành công!',
       });
     } catch (error) {
-      console.error('Lỗi suaGiaDienNuoc:', error);
+      logServerError('DienNuocController.suaGiaDienNuoc', req, error);
+      if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Đã tồn tại mốc đơn giá áp dụng vào ngày này.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi sửa đơn giá điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1038,12 +1171,27 @@ const DienNuocController = {
   xoaGiaDienNuoc: async (req, res) => {
     try {
       const maGia = Number(req.params.maGia);
-      const dsGia = await GiaDienNuocModel.getAll();
+      if (!Number.isInteger(maGia) || maGia <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin mốc giá không hợp lệ.',
+        });
+      }
 
+      const dsGia = await GiaDienNuocModel.getAll();
       if (dsGia.length <= 1) {
         return res.status(400).json({
           success: false,
-          message: 'Hệ thống phải giữ lại tối thiểu 1 mức đơn giá điện nước để tính hóa đơn!',
+          message:
+            'Hệ thống phải giữ lại tối thiểu 1 mức đơn giá điện nước để tính hóa đơn!',
+        });
+      }
+
+      const existed = dsGia.some((g) => Number(g.MaGia) === maGia);
+      if (!existed) {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy mốc đơn giá cần xóa.',
         });
       }
 
@@ -1054,10 +1202,20 @@ const DienNuocController = {
         message: 'Đã xóa mốc giá điện nước thành công!',
       });
     } catch (error) {
-      console.error('Lỗi xoaGiaDienNuoc:', error);
+      logServerError('DienNuocController.xoaGiaDienNuoc', req, error);
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Không thể xóa! Mốc đơn giá này đã được áp dụng để lập Hóa đơn trong hệ thống.',
+        });
+      }
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xóa mốc giá điện nước',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

@@ -9,6 +9,30 @@ const ChiTietHopDongThueModel = require('../models/chiTietHopDong.model');
 const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
 const ThanhToanModel = require('../models/thanhToan.model');
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      errorName: error?.name || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
 // Chuẩn hóa giá trị ngày từ MySQL (Date hoặc String) về chuỗi YYYY-MM-DD
 const toYMD = (val) => {
   if (!val) return '';
@@ -81,12 +105,13 @@ const buildMonthRange = (tuThang, denThang, soThangDefault = 6) => {
   };
 };
 
-// Gọi hàm Model an toàn: ưu tiên hàm lọc chuyên biệt, tự động lùi về getAll/findAll + lọc bằng JS nếu Model chưa tách hàm riêng
+// Gọi hàm Model an toàn + ghi log JSON chi tiết lên Render Logs nếu phát sinh lỗi
 const fetchFromModel = async (
   model,
   specificMethods = [],
   specificArgs = [],
-  fallbackFilter = null
+  fallbackFilter = null,
+  req = null
 ) => {
   try {
     if (!model) return [];
@@ -110,7 +135,9 @@ const fetchFromModel = async (
 
     return [];
   } catch (err) {
-    console.error('Lỗi gọi model thống kê:', err.message);
+    logServerError('ThongKeController.fetchFromModel', req, err, {
+      specificMethods,
+    });
     return [];
   }
 };
@@ -120,17 +147,29 @@ const ThongKeController = {
   // Dùng cho Chủ trọ (ChuTro) và Quản lý cơ sở (QuanLy)
   getThongKeQuanLy: async (req, res) => {
     try {
+      const quyen = String(req.user?.quyen || req.user?.Quyen || '').trim();
+      const maND = Number(req.user?.maND || req.user?.MaND || 0);
+
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(401).json({
+          success: false,
+          message: 'Vui lòng đăng nhập để xem thống kê.',
+        });
+      }
+
+      if (!['ChuTro', 'QuanLy'].includes(quyen)) {
+        return res.status(403).json({
+          success: false,
+          message: 'Bạn không có quyền truy cập dữ liệu thống kê quản lý.',
+        });
+      }
+
       const {
         maKhu = '',
         soThang = '6',
         tuThang = '',
         denThang = '',
-      } = req.query;
-
-      const quyen = req.user?.quyen || req.user?.Quyen || 'ChuTro';
-      const maND = Number(
-        req.user?.maND || req.user?.MaND || req.query?.maND || 0
-      );
+      } = req.query || {};
 
       const { months, tuThangApDung, denThangApDung } = buildMonthRange(
         tuThang,
@@ -143,16 +182,17 @@ const ThongKeController = {
       // Bước 1: Lấy danh sách khu trọ theo quyền và các bảng danh mục dùng chung
       const [allKhusRaw, dsGiaDienNuocRaw, dsThongTinCaNhan] =
         await Promise.all([
-          quyen === 'QuanLy' && maND > 0
+          quyen === 'QuanLy'
             ? fetchFromModel(
                 KhuTroModel,
                 ['getByMaND', 'findByMaND'],
                 [maND],
-                (k) => Number(k.MaND) === maND
+                (k) => Number(k.MaND) === maND,
+                req
               )
-            : fetchFromModel(KhuTroModel),
-          fetchFromModel(GiaDienNuocModel),
-          fetchFromModel(ThongTinCaNhanModel),
+            : fetchFromModel(KhuTroModel, [], [], null, req),
+          fetchFromModel(GiaDienNuocModel, [], [], null, req),
+          fetchFromModel(ThongTinCaNhanModel, [], [], null, req),
         ]);
 
       const allKhus = [...allKhusRaw].sort(
@@ -175,7 +215,8 @@ const ThongKeController = {
               PhongTroModel,
               ['getByMaKhuIds', 'getByMaKhuList'],
               [selectedKhuIdList],
-              (r) => selectedKhuIds.has(Number(r.MaKhu))
+              (r) => selectedKhuIds.has(Number(r.MaKhu)),
+              req
             )
           : [];
 
@@ -207,7 +248,8 @@ const ThongKeController = {
                 HoaDonModel,
                 ['getByMaPhongList', 'getByRoomIds'],
                 [allowedRoomIds],
-                (hd) => roomMap.has(Number(hd.MaPhong))
+                (hd) => roomMap.has(Number(hd.MaPhong)),
+                req
               )
             : Promise.resolve([]),
           allowedRoomIds.length > 0
@@ -215,7 +257,8 @@ const ThongKeController = {
                 ChiSoDienNuocModel,
                 ['getByMaPhongList', 'getByRoomIds'],
                 [allowedRoomIds],
-                (cs) => roomMap.has(Number(cs.MaPhong))
+                (cs) => roomMap.has(Number(cs.MaPhong)),
+                req
               )
             : Promise.resolve([]),
           allowedRoomIds.length > 0
@@ -223,10 +266,11 @@ const ThongKeController = {
                 HopDongThueModel,
                 ['getByMaPhongList', 'getByRoomIds'],
                 [allowedRoomIds],
-                (hdt) => roomMap.has(Number(hdt.MaPhong))
+                (hdt) => roomMap.has(Number(hdt.MaPhong)),
+                req
               )
             : Promise.resolve([]),
-          fetchFromModel(ChiTietHopDongThueModel),
+          fetchFromModel(ChiTietHopDongThueModel, [], [], null, req),
         ]);
 
       const dsHoaDon = dsHoaDonRaw
@@ -262,12 +306,14 @@ const ThongKeController = {
       const dsThanhToanRaw =
         typeof ThanhToanModel?.getAll === 'function' ||
         typeof ThanhToanModel?.findAll === 'function'
-          ? await fetchFromModel(ThanhToanModel)
+          ? await fetchFromModel(ThanhToanModel, [], [], null, req)
           : maHDList.length > 0
             ? await fetchFromModel(
                 ThanhToanModel,
                 ['getByMaHDList'],
-                [maHDList]
+                [maHDList],
+                null,
+                req
               )
             : [];
 
@@ -706,34 +752,33 @@ const ThongKeController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getThongKeQuanLy:', error);
+      logServerError('ThongKeController.getThongKeQuanLy', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải dữ liệu thống kê quản lý',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
   // 2. [GET] /api/thong-ke/nguoi-thue
-  // Phục vụ riêng cho Người thuê (KhachThue)
+  // Phục vụ riêng cho Người thuê (KhachThue) — chỉ đọc danh tính từ JWT (req.user)
   getThongKeNguoiThue: async (req, res) => {
     try {
+      const maND = Number(req.user?.maND || req.user?.MaND || 0);
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(401).json({
+          success: false,
+          message: 'Vui lòng đăng nhập để xem thống kê cá nhân.',
+        });
+      }
+
       const {
         maPhong = '',
         soThang = '6',
         tuThang = '',
         denThang = '',
-      } = req.query;
+      } = req.query || {};
 
-      const maND = Number(
-        req.user?.maND ||
-          req.user?.MaND ||
-          req.query?.maND ||
-          req.query?.MaND ||
-          0
-      );
-
-      // Lấy song song toàn bộ dữ liệu liên quan đến người thuê qua các Model độc lập
       const [
         dsChiTietCuaToiRaw,
         allHopDongRaw,
@@ -741,18 +786,17 @@ const ThongKeController = {
         allRooms,
         dsGiaDienNuocRaw,
       ] = await Promise.all([
-        maND > 0
-          ? fetchFromModel(
-              ChiTietHopDongThueModel,
-              ['getByMaND', 'findByMaND'],
-              [maND],
-              (ct) => Number(ct.MaND) === maND
-            )
-          : Promise.resolve([]),
-        fetchFromModel(HopDongThueModel),
-        fetchFromModel(KhuTroModel),
-        fetchFromModel(PhongTroModel),
-        fetchFromModel(GiaDienNuocModel),
+        fetchFromModel(
+          ChiTietHopDongThueModel,
+          ['getByMaND', 'findByMaND'],
+          [maND],
+          (ct) => Number(ct.MaND) === maND,
+          req
+        ),
+        fetchFromModel(HopDongThueModel, [], [], null, req),
+        fetchFromModel(KhuTroModel, [], [], null, req),
+        fetchFromModel(PhongTroModel, [], [], null, req),
+        fetchFromModel(GiaDienNuocModel, [], [], null, req),
       ]);
 
       const dsChiTietCuaToi = [...dsChiTietCuaToiRaw].sort(
@@ -865,13 +909,15 @@ const ThongKeController = {
           HoaDonModel,
           ['getByMaPhongList', 'getByRoomIds'],
           [targetRoomIds],
-          (hd) => targetRoomIdSet.has(Number(hd.MaPhong))
+          (hd) => targetRoomIdSet.has(Number(hd.MaPhong)),
+          req
         ),
         fetchFromModel(
           ChiSoDienNuocModel,
           ['getByMaPhongList', 'getByRoomIds'],
           [targetRoomIds],
-          (cs) => targetRoomIdSet.has(Number(cs.MaPhong))
+          (cs) => targetRoomIdSet.has(Number(cs.MaPhong)),
+          req
         ),
       ]);
 
@@ -1070,10 +1116,10 @@ const ThongKeController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getThongKeNguoiThue:', error);
+      logServerError('ThongKeController.getThongKeNguoiThue', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi tải dữ liệu thống kê của người thuê',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },

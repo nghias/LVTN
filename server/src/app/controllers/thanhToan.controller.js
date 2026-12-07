@@ -13,6 +13,51 @@ const ENV_PAYOS_CHECKSUM_KEY = (process.env.PAYOS_CHECKSUM_KEY || '').trim();
 
 const MIN_PAYOS_AMOUNT = 2000;
 
+const GENERIC_SERVER_ERROR_MESSAGE =
+  'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
+const GENERIC_INVOICE_ACCESS_ERROR =
+  'Không tìm thấy hóa đơn hoặc bạn không có quyền thao tác!';
+const GENERIC_TX_ACCESS_ERROR =
+  'Không tìm thấy giao dịch hoặc bạn không có quyền thao tác!';
+const GENERIC_PAYOS_FALLBACK_NOTE =
+  'Cổng thanh toán tự động đang tạm gián đoạn. Bạn vẫn có thể chuyển khoản theo thông tin tài khoản bên dưới hoặc thử lại sau ít phút.';
+
+function logServerError(context, req, error, extra = {}) {
+  console.error(
+    JSON.stringify({
+      level: 'ERROR',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      statusCode: error?.statusCode || error?.status || 500,
+      errorName: error?.name || null,
+      code: error?.code || null,
+      errno: error?.errno || null,
+      sqlState: error?.sqlState || null,
+      message: error?.message || String(error),
+      extra,
+      stack: error?.stack || null,
+    })
+  );
+}
+
+function logServerWarn(context, req, reason, extra = {}) {
+  console.warn(
+    JSON.stringify({
+      level: 'WARN',
+      timestamp: new Date().toISOString(),
+      context,
+      method: req?.method || null,
+      path: req?.originalUrl || null,
+      userId: req?.user?.maND || req?.user?.MaND || null,
+      reason,
+      extra,
+    })
+  );
+}
+
 function safeDecrypt(value) {
   if (value === null || value === undefined || value === '') return '';
   const str = String(value).trim();
@@ -22,6 +67,16 @@ function safeDecrypt(value) {
   } catch {
     return str;
   }
+}
+
+function isTimingSafeEqualHex(sigA, sigB) {
+  if (!sigA || !sigB || typeof sigA !== 'string' || typeof sigB !== 'string') {
+    return false;
+  }
+  const bufA = Buffer.from(sigA, 'utf8');
+  const bufB = Buffer.from(sigB, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
 }
 
 // Hàm lấy bộ khóa PayOS đang hoạt động: Ưu tiên đọc từ DB (ThongTinThanhToan) -> Fallback về .env
@@ -56,12 +111,8 @@ function sanitizeThongTinNH(info, includeSecrets = false) {
     };
   }
 
-  const {
-    PayosClientId,
-    PayosApiKey,
-    PayosChecksumKey,
-    ...publicFields
-  } = info;
+  const { PayosClientId, PayosApiKey, PayosChecksumKey, ...publicFields } =
+    info;
   return {
     ...publicFields,
     hasCustomPayosKeys,
@@ -82,11 +133,11 @@ function extractCurrentMaND(req) {
 
 // Lấy thông tin tài khoản thực tế từ DB
 async function getCurrentUserFromDB(req) {
-  const maND = extractCurrentMaND(req);
-  if (!maND) return null;
+  const maND = Number(extractCurrentMaND(req));
+  if (!Number.isInteger(maND) || maND <= 0) return null;
   const [rows] = await db.execute(
     `SELECT MaND, TenTK, Quyen FROM nguoidung WHERE MaND = ? LIMIT 1`,
-    [Number(maND)]
+    [maND]
   );
   return rows[0] || null;
 }
@@ -165,7 +216,12 @@ function verifyPayOSWebhookSignature(
   webhookBody,
   checksumKey = ENV_PAYOS_CHECKSUM_KEY
 ) {
-  if (!checksumKey || !webhookBody || !webhookBody.data || !webhookBody.signature) {
+  if (
+    !checksumKey ||
+    !webhookBody ||
+    !webhookBody.data ||
+    !webhookBody.signature
+  ) {
     return false;
   }
   const dataObj = webhookBody.data;
@@ -192,7 +248,7 @@ function verifyPayOSWebhookSignature(
     .update(queryString)
     .digest('hex');
 
-  return computedSig === webhookBody.signature;
+  return isTimingSafeEqualHex(computedSig, String(webhookBody.signature));
 }
 
 // Nhận diện giao dịch được sinh tự động từ PayOS (không phải yêu cầu duyệt tay)
@@ -212,7 +268,12 @@ function isPayOSAutoTransaction(tt) {
 }
 
 // Hàm gọi API hủy đơn PayOS cũ an toàn (Bỏ qua lỗi nếu đơn đã hết hạn/đã hủy/đã thanh toán)
-async function cancelPayOSOrderSafe(orderCode, clientId, apiKey, cancellationReason = 'Cập nhật công nợ hóa đơn') {
+async function cancelPayOSOrderSafe(
+  orderCode,
+  clientId,
+  apiKey,
+  cancellationReason = 'Cập nhật công nợ hóa đơn'
+) {
   if (!orderCode || !clientId || !apiKey) return;
   try {
     await fetch(
@@ -228,12 +289,20 @@ async function cancelPayOSOrderSafe(orderCode, clientId, apiKey, cancellationRea
       }
     );
   } catch (err) {
-    console.error(`Không thể hủy đơn PayOS #${orderCode}:`, err.message);
+    logServerWarn(
+      'ThanhToanController.cancelPayOSOrderSafe',
+      null,
+      'PAYOS_CANCEL_FAILED',
+      { orderCode, errorMessage: err?.message || String(err) }
+    );
   }
 }
 
 // Hủy tất cả mã QR PayOS đang chờ của 1 hóa đơn (gọi khi chủ trọ thu tiền mặt hoặc duyệt thanh toán thủ công)
-async function cancelAndCleanupPendingPayOSForInvoice(maHD, reason = 'Công nợ hóa đơn đã thay đổi') {
+async function cancelAndCleanupPendingPayOSForInvoice(
+  maHD,
+  reason = 'Công nợ hóa đơn đã thay đổi'
+) {
   const existingList = await ThanhToanModel.getByMaHD(maHD);
   const pendingPayOSList = existingList.filter(
     (item) =>
@@ -343,7 +412,6 @@ async function syncPayOSOrderTransactions(maHD, orderCode, payosData) {
       }
     }
   } else if (amountPaid > 0) {
-    // Dự phòng nếu PayOS trả amountPaid > 0 nhưng chưa có mảng transactions
     const fallbackRef = `PAYOS-${orderCode}-PAID-${amountPaid}`;
     const atomicRes = await ThanhToanModel.recordPayOSTransactionAtomic({
       maHD,
@@ -421,10 +489,10 @@ const ThanhToanController = {
         canEdit,
       });
     } catch (error) {
-      console.error('Lỗi getThongTinThanhToan:', error);
+      logServerError('ThanhToanController.getThongTinThanhToan', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi lấy thông tin thanh toán',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -437,7 +505,7 @@ const ThanhToanController = {
         return res.status(403).json({
           success: false,
           message:
-            'Chỉ Chủ trọ mới có quyền cập nhật thông tin thanh toán. Quản lý không có quyền thực hiện thao tác này!',
+            'Chỉ Chủ trọ mới có quyền cập nhật thông tin thanh toán!',
         });
       }
 
@@ -449,13 +517,13 @@ const ThanhToanController = {
         PayosClientId,
         PayosApiKey,
         PayosChecksumKey,
-      } = req.body;
+      } = req.body || {};
 
       if (!TenNganHang || !STK || !ChuTaiKhoan) {
         return res.status(400).json({
           success: false,
           message:
-            'Vui lòng nhập đầy đủ Tên ngân hàng, Số tài khoản và Chủ tài khoản',
+            'Vui lòng nhập đầy đủ Tên ngân hàng, Số tài khoản và Chủ tài khoản.',
         });
       }
 
@@ -512,8 +580,13 @@ const ThanhToanController = {
              AND TrangThai = 'ChoXacNhan'
              AND (OrderCode IS NOT NULL OR GhiChu LIKE '%[PAYOS:%')`
         );
-      } catch {
-        // Bỏ qua nếu không có bản ghi
+      } catch (cleanupErr) {
+        logServerWarn(
+          'ThanhToanController.updateThongTinThanhToan.cleanup',
+          req,
+          'CLEANUP_PENDING_PAYOS_FAILED',
+          { errorMessage: cleanupErr?.message }
+        );
       }
 
       const updated = await ThongTinThanhToanModel.getPrimary();
@@ -524,10 +597,10 @@ const ThanhToanController = {
         data: sanitizeThongTinNH(updated, true),
       });
     } catch (error) {
-      console.error('Lỗi updateThongTinThanhToan:', error);
+      logServerError('ThanhToanController.updateThongTinThanhToan', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi cập nhật thông tin thanh toán',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -539,7 +612,7 @@ const ThanhToanController = {
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          message: 'Vui lòng đăng nhập để xem thông tin thanh toán',
+          message: 'Vui lòng đăng nhập để xem thông tin thanh toán.',
         });
       }
 
@@ -582,7 +655,7 @@ const ThanhToanController = {
         if (!roomTenantMap.has(maP)) {
           roomTenantMap.set(maP, {
             MaND: row.MaND,
-            HoTen: row.HoTen || `Khách`,
+            HoTen: row.HoTen || 'Khách',
             SDT: safeDecrypt(row.SDT),
           });
         }
@@ -605,7 +678,6 @@ const ThanhToanController = {
         const gdCuaHD = thanhToans.filter(
           (tt) => Number(tt.MaHD) === Number(hd.MaHD)
         );
-        // Chỉ tính là "Chờ xác nhận" đối với giao dịch thủ công (không tính mã QR PayOS đang chờ quét)
         const coChoXacNhan = gdCuaHD.some(
           (tt) =>
             (tt.TrangThai === 'ChoXacNhan' ||
@@ -630,7 +702,7 @@ const ThanhToanController = {
           TrangThaiThanhToan: trangThaiThanhToan,
           CoGiaoDichChoXacNhan: coChoXacNhan,
           MaKhu: room ? Number(room.MaKhu) : null,
-          TenPhong: room?.TenPhong || ``,
+          TenPhong: room?.TenPhong || '',
           TenKhu: khu?.TenKhu || '',
           TenKhachThue: tenant?.HoTen || 'Chưa gắn khách',
           SDTKhachThue: tenant?.SDT || '',
@@ -673,11 +745,10 @@ const ThanhToanController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getDanhSachVaLichSu:', error);
+      logServerError('ThanhToanController.getDanhSachVaLichSu', req, error);
       return res.status(500).json({
         success: false,
-        message:
-          'Lỗi máy chủ khi tải dữ liệu quản lý thanh toán: ' + error.message,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -689,25 +760,44 @@ const ThanhToanController = {
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          message: 'Vui lòng đăng nhập',
+          message: 'Vui lòng đăng nhập.',
         });
       }
 
       const maHD = Number(req.params.maHD);
+      if (!Number.isInteger(maHD) || maHD <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin hóa đơn không hợp lệ.',
+        });
+      }
+
       const hoaDon = await HoaDonModel.getById(maHD);
       if (!hoaDon) {
+        logServerWarn(
+          'ThanhToanController.getChiTietThanhToanHoaDon',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maHD }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
       const { allowedRoomIds, allRooms, allKhu } =
         await getAccessibleRoomsAndKhu(currentUser);
       if (!allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn(
+          'ThanhToanController.getChiTietThanhToanHoaDon',
+          req,
+          'FORBIDDEN_ROOM',
+          { maHD, maPhong: hoaDon.MaPhong }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền truy cập hóa đơn của phòng này',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
@@ -753,7 +843,7 @@ const ThanhToanController = {
             TienDaTra: tienDaTra,
             ConNo: conNo,
             TienThua: tienThua,
-            TenPhong: room?.TenPhong || ``,
+            TenPhong: room?.TenPhong || '',
             TenKhu: khu?.TenKhu || '',
             MaHDT: hopDongInfo?.MaHDT || null,
             TenKhachThue: hopDongInfo?.TenKhachThue || 'Khách thuê phòng',
@@ -777,10 +867,14 @@ const ThanhToanController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi getChiTietThanhToanHoaDon:', error);
+      logServerError(
+        'ThanhToanController.getChiTietThanhToanHoaDon',
+        req,
+        error
+      );
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi lấy chi tiết thanh toán hóa đơn',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -792,16 +886,30 @@ const ThanhToanController = {
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          message: 'Vui lòng đăng nhập',
+          message: 'Vui lòng đăng nhập.',
         });
       }
 
-      const { MaHD, SoTien, forceNew = false } = req.body;
-      let hoaDon = await HoaDonModel.getById(MaHD);
+      const { MaHD, SoTien, forceNew = false } = req.body || {};
+      const maHDNum = Number(MaHD);
+      if (!Number.isInteger(maHDNum) || maHDNum <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin hóa đơn không hợp lệ.',
+        });
+      }
+
+      let hoaDon = await HoaDonModel.getById(maHDNum);
       if (!hoaDon) {
+        logServerWarn(
+          'ThanhToanController.taoLinkChuyenKhoanPayOS',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maHD: maHDNum }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn cần thanh toán',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
@@ -809,9 +917,15 @@ const ThanhToanController = {
         currentUser
       );
       if (!allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn(
+          'ThanhToanController.taoLinkChuyenKhoanPayOS',
+          req,
+          'FORBIDDEN_ROOM',
+          { maHD: maHDNum, maPhong: hoaDon.MaPhong }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền thao tác trên hóa đơn này',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
@@ -864,7 +978,6 @@ const ThanhToanController = {
             const checkJson = await checkRes.json();
 
             if (checkJson?.code === '00' && checkJson?.data) {
-              // Đồng bộ mọi khoản tiền đã về (cả PAID lẫn UNDERPAID)
               if (
                 checkJson.data.status === 'PAID' ||
                 Number(checkJson.data.amountPaid || 0) > 0 ||
@@ -876,11 +989,9 @@ const ThanhToanController = {
                   existingOrderCode,
                   checkJson.data
                 );
-                // Tải lại hóa đơn sau khi đã đồng bộ công nợ mới nhất
-                hoaDon = await HoaDonModel.getById(MaHD);
+                hoaDon = await HoaDonModel.getById(maHDNum);
               }
 
-              // Lưu thông tin nếu đơn cũ vẫn còn PENDING và chưa phát sinh trả một phần
               if (
                 checkJson.data.status === 'PENDING' &&
                 Number(checkJson.data.amountPaid || 0) === 0
@@ -894,7 +1005,12 @@ const ThanhToanController = {
               }
             }
           } catch (err) {
-            console.error('Lỗi kiểm tra đơn PayOS cũ:', err.message);
+            logServerWarn(
+              'ThanhToanController.taoLinkChuyenKhoanPayOS.checkExisting',
+              req,
+              'CHECK_EXISTING_PAYOS_FAILED',
+              { existingOrderCode, errorMessage: err?.message }
+            );
           }
         }
       }
@@ -911,11 +1027,14 @@ const ThanhToanController = {
         });
       }
 
-      // Kiểm tra số tiền tạo QR (cho phép tạo mã trả 1 phần từ 2.000đ đến ConNo)
       let soTienThanhToan = conNo;
-      if (SoTien !== undefined && SoTien !== null && String(SoTien).trim() !== '') {
+      if (
+        SoTien !== undefined &&
+        SoTien !== null &&
+        String(SoTien).trim() !== ''
+      ) {
         const requested = Math.round(Number(SoTien));
-        if (Number.isNaN(requested) || requested <= 0) {
+        if (!Number.isFinite(requested) || requested <= 0) {
           return res.status(400).json({
             success: false,
             message: 'Số tiền tạo mã QR phải lớn hơn 0!',
@@ -930,7 +1049,7 @@ const ThanhToanController = {
         if (requested < MIN_PAYOS_AMOUNT && conNo >= MIN_PAYOS_AMOUNT) {
           return res.status(400).json({
             success: false,
-            message: `Số tiền thanh toán qua PayOS tối thiểu là ${MIN_PAYOS_AMOUNT.toLocaleString('vi-VN')} đ!`,
+            message: `Số tiền thanh toán trực tuyến tối thiểu là ${MIN_PAYOS_AMOUNT.toLocaleString('vi-VN')} đ!`,
           });
         }
         soTienThanhToan = requested;
@@ -955,7 +1074,6 @@ const ThanhToanController = {
         : `HD${hoaDon.MaHD} ${tenPhong}`;
       const description = rawDesc.replace(/[^a-zA-Z0-9 ]/g, '').slice(0, 25);
 
-      // Tái sử dụng mã QR PayOS cũ nếu cùng số tiền và vẫn đang PENDING chưa có giao dịch nào
       if (
         !forceNew &&
         existingOrderToReuse &&
@@ -985,7 +1103,6 @@ const ThanhToanController = {
         });
       }
 
-      // Nếu đang có đơn PayOS cũ chưa thanh toán nhưng khác số tiền -> Hủy đơn cũ trên PayOS trước khi tạo mới
       if (existingOrderToReuse) {
         await cancelPayOSOrderSafe(
           existingOrderToReuse.orderCode,
@@ -995,7 +1112,6 @@ const ThanhToanController = {
         );
       }
 
-      // Kiểm tra lại xem dòng reusableMaTT còn ở trạng thái ChoXacNhan không (có thể vừa bị chuyển sang ThanhCong ở bước đồng bộ)
       let targetPendingMaTT = null;
       if (reusableMaTT) {
         const refreshed = await ThanhToanModel.getById(reusableMaTT);
@@ -1004,7 +1120,6 @@ const ThanhToanController = {
         }
       }
 
-      // Bước 2: Sinh orderCode mới
       const orderCode = Number(
         `${hoaDon.MaHD}${Date.now().toString().slice(-7)}`
       );
@@ -1015,7 +1130,6 @@ const ThanhToanController = {
 
       let maTT = targetPendingMaTT;
       if (maTT) {
-        // BẮT BUỘC cập nhật luôn SoTien = soTienThanhToan để không giữ số tiền cũ
         await ThanhToanModel.updateStatus(maTT, {
           TrangThai: 'ChoXacNhan',
           SoTien: soTienThanhToan,
@@ -1036,7 +1150,6 @@ const ThanhToanController = {
         });
       }
 
-      // Bước 3: Gọi API tạo Payment Link của PayOS bằng khóa động từ DB
       const signature = createPayOSSignature(
         {
           amount: soTienThanhToan,
@@ -1099,11 +1212,23 @@ const ThanhToanController = {
         });
       }
 
-      console.error('PayOS từ chối tạo Payment Link:', payosResult);
+      // Ghi đầy đủ chi tiết từ chối của PayOS lên Render Logs, trả thông báo chung cho client
+      logServerError(
+        'ThanhToanController.taoLinkChuyenKhoanPayOS.payosRejected',
+        req,
+        new Error(`PayOS rejected payment link: ${payosResult?.desc || response.status}`),
+        {
+          maHD: hoaDon.MaHD,
+          orderCode,
+          httpStatus: response.status,
+          payosCode: payosResult?.code || null,
+          payosDesc: payosResult?.desc || null,
+        }
+      );
 
       return res.status(200).json({
         success: true,
-        message: 'Đã khởi tạo mã QR chuyển khoản dự phòng (chưa kết nối được PayOS)',
+        message: 'Đã khởi tạo thông tin chuyển khoản dự phòng.',
         data: {
           MaTT: maTT,
           MaHD: hoaDon.MaHD,
@@ -1119,21 +1244,23 @@ const ThanhToanController = {
           bin: '970422',
           thongTinNganHang: thongTinNH,
           payosCreated: false,
-          payosNote:
-            payosResult?.desc ||
-            'PayOS từ chối tạo đơn (Vui lòng kiểm tra lại Client ID, API Key và Checksum Key trong mục Thiết lập thanh toán)',
+          payosNote: GENERIC_PAYOS_FALLBACK_NOTE,
         },
       });
     } catch (error) {
-      console.error('Lỗi taoLinkChuyenKhoanPayOS:', error);
+      logServerError(
+        'ThanhToanController.taoLinkChuyenKhoanPayOS',
+        req,
+        error
+      );
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi khởi tạo mã QR chuyển khoản tự động',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
 
-  // 6. POST /api/thanh-toan/webhook (Hỗ trợ tự động gạch nợ cả thanh toán đủ PAID lẫn thanh toán thiếu UNDERPAID)
+  // 6. POST /api/thanh-toan/webhook (Hỗ trợ tự động gạch nợ cả PAID lẫn UNDERPAID)
   handlePayOSWebhook: async (req, res) => {
     try {
       const body = req.body || {};
@@ -1146,7 +1273,7 @@ const ThanhToanController = {
         return res.status(200).json({
           error: 0,
           success: true,
-          message: 'Webhook PayOS kết nối thành công!',
+          message: 'Ok',
           data: null,
         });
       }
@@ -1156,7 +1283,7 @@ const ThanhToanController = {
         return res.status(200).json({ error: 0, success: true });
       }
 
-      // Ưu tiên kiểm tra đơn đặt cọc giữ phòng (giữ nguyên nguyên tắc cọc phải đủ 100%)
+      // Ưu tiên kiểm tra đơn đặt cọc giữ phòng
       const bookingCheck = await DatPhongController.xacNhanThanhToanCocTuDong(
         orderCode
       );
@@ -1164,7 +1291,8 @@ const ThanhToanController = {
         return res.status(200).json({
           error: 0,
           success: true,
-          message: 'Đã xử lý Webhook PayOS cho đơn đặt cọc giữ phòng.',
+          message: 'Ok',
+          data: null,
         });
       }
 
@@ -1177,7 +1305,6 @@ const ThanhToanController = {
           verifyPayOSWebhookSignature(body, ENV_PAYOS_CHECKSUM_KEY)) &&
         body.code === '00';
 
-      // Luôn đối chiếu trạng thái chính xác từ PayOS API (để biết chính xác PAID vs UNDERPAID và danh sách transactions)
       let payosOrderData = null;
       if (clientId && apiKey) {
         try {
@@ -1196,9 +1323,11 @@ const ThanhToanController = {
             payosOrderData = checkJson.data;
           }
         } catch (verifyErr) {
-          console.error(
-            'Lỗi đối chiếu PayOS API trong Webhook:',
-            verifyErr.message
+          logServerError(
+            'ThanhToanController.handlePayOSWebhook.verifyApi',
+            req,
+            verifyErr,
+            { orderCode }
           );
         }
       }
@@ -1210,21 +1339,29 @@ const ThanhToanController = {
             Number(payosOrderData.amountPaid || 0) > 0)
       );
 
+      if (!isSignatureValid && !hasVerifiedPaymentFromAPI) {
+        logServerWarn(
+          'ThanhToanController.handlePayOSWebhook',
+          req,
+          'INVALID_WEBHOOK_SIGNATURE',
+          { orderCode, bodyCode: body.code || null }
+        );
+      }
+
       if (isSignatureValid || hasVerifiedPaymentFromAPI) {
         const giaoDich = await ThanhToanModel.findByPayOSOrderCode(orderCode);
         if (giaoDich) {
           if (payosOrderData && hasVerifiedPaymentFromAPI) {
-            // Đồng bộ đầy đủ từng lần chuyển tiền từ PayOS API (chính xác nhất cho cả trả thiếu nhiều đợt)
             await syncPayOSOrderTransactions(
               giaoDich.MaHD,
               Number(orderCode),
               payosOrderData
             );
           } else if (isSignatureValid && Number(webhookAmount) > 0) {
-            // Fallback khi chữ ký Webhook hợp lệ nhưng API PayOS tạm thời không phản hồi
             const receivedAmount = Math.round(Number(webhookAmount));
             const expectedAmount = Math.round(Number(giaoDich.SoTien || 0));
-            const isFull = expectedAmount > 0 && receivedAmount >= expectedAmount;
+            const isFull =
+              expectedAmount > 0 && receivedAmount >= expectedAmount;
 
             await ThanhToanModel.recordPayOSTransactionAtomic({
               maHD: giaoDich.MaHD,
@@ -1235,6 +1372,13 @@ const ThanhToanController = {
               orderAmountRemaining: Math.max(0, expectedAmount - receivedAmount),
             });
           }
+        } else {
+          logServerWarn(
+            'ThanhToanController.handlePayOSWebhook',
+            req,
+            'ORDER_NOT_FOUND',
+            { orderCode }
+          );
         }
       }
 
@@ -1245,7 +1389,7 @@ const ThanhToanController = {
         data: null,
       });
     } catch (error) {
-      console.error('Lỗi handlePayOSWebhook:', error);
+      logServerError('ThanhToanController.handlePayOSWebhook', req, error);
       return res.status(200).json({
         error: 0,
         success: true,
@@ -1257,15 +1401,59 @@ const ThanhToanController = {
   kiemTraTrangThaiPayOS: async (req, res) => {
     try {
       const maTT = Number(req.params.maTT);
+      if (!Number.isInteger(maTT) || maTT <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin giao dịch không hợp lệ.',
+        });
+      }
+
       const giaoDich = await ThanhToanModel.getById(maTT);
       if (!giaoDich) {
+        logServerWarn(
+          'ThanhToanController.kiemTraTrangThaiPayOS',
+          req,
+          'TX_NOT_FOUND',
+          { maTT }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy giao dịch',
+          message: GENERIC_TX_ACCESS_ERROR,
         });
       }
 
       const hoaDonHienTai = await HoaDonModel.getById(giaoDich.MaHD);
+      if (!hoaDonHienTai) {
+        logServerWarn(
+          'ThanhToanController.kiemTraTrangThaiPayOS',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maTT, maHD: giaoDich.MaHD }
+        );
+        return res.status(404).json({
+          success: false,
+          message: GENERIC_TX_ACCESS_ERROR,
+        });
+      }
+
+      // Kiểm tra phạm vi quyền truy cập nếu có thông tin phiên đăng nhập
+      const currentUser = await getCurrentUserFromDB(req);
+      if (currentUser) {
+        const { allowedRoomIds } = await getAccessibleRoomsAndKhu(currentUser);
+        if (!allowedRoomIds.includes(Number(hoaDonHienTai.MaPhong))) {
+          logServerWarn(
+            'ThanhToanController.kiemTraTrangThaiPayOS',
+            req,
+            'FORBIDDEN_ROOM',
+            { maTT, maHD: giaoDich.MaHD, maPhong: hoaDonHienTai.MaPhong }
+          );
+          return res.status(404).json({
+            success: false,
+            message: GENERIC_TX_ACCESS_ERROR,
+          });
+        }
+      }
+
       const tongTienHD = Math.round(Number(hoaDonHienTai?.TongTien || 0));
 
       if (giaoDich.TrangThai === 'ThanhCong') {
@@ -1393,7 +1581,7 @@ const ThanhToanController = {
         ),
       });
     } catch (error) {
-      console.error('Lỗi kiemTraTrangThaiPayOS:', error);
+      logServerError('ThanhToanController.kiemTraTrangThaiPayOS', req, error);
       return res.status(200).json({
         success: true,
         paid: false,
@@ -1410,24 +1598,44 @@ const ThanhToanController = {
       if (!currentUser) {
         return res.status(401).json({
           success: false,
-          message: 'Vui lòng đăng nhập',
+          message: 'Vui lòng đăng nhập.',
         });
       }
 
-      const { MaHD, SoTien, GhiChu, MinhChung } = req.body;
-      const hoaDon = await HoaDonModel.getById(MaHD);
+      const { MaHD, SoTien, GhiChu, MinhChung } = req.body || {};
+      const maHDNum = Number(MaHD);
+      if (!Number.isInteger(maHDNum) || maHDNum <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin hóa đơn không hợp lệ.',
+        });
+      }
+
+      const hoaDon = await HoaDonModel.getById(maHDNum);
       if (!hoaDon) {
+        logServerWarn(
+          'ThanhToanController.guiYeuCauTraTienMat',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maHD: maHDNum }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
       const { allowedRoomIds } = await getAccessibleRoomsAndKhu(currentUser);
       if (!allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn(
+          'ThanhToanController.guiYeuCauTraTienMat',
+          req,
+          'FORBIDDEN_ROOM',
+          { maHD: maHDNum, maPhong: hoaDon.MaPhong }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền thao tác trên hóa đơn này',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
@@ -1444,6 +1652,13 @@ const ThanhToanController = {
 
       const soTienTra =
         SoTien && Number(SoTien) > 0 ? Math.round(Number(SoTien)) : conNo;
+
+      if (!Number.isFinite(soTienTra) || soTienTra <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Số tiền báo trả không hợp lệ!',
+        });
+      }
 
       if (soTienTra > conNo) {
         return res.status(400).json({
@@ -1469,10 +1684,10 @@ const ThanhToanController = {
         data: { MaTT: maTT },
       });
     } catch (error) {
-      console.error('Lỗi guiYeuCauTraTienMat:', error);
+      logServerError('ThanhToanController.guiYeuCauTraTienMat', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi gửi yêu cầu trả tiền mặt',
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1500,21 +1715,48 @@ const ThanhToanController = {
         OrderCode = null,
         GhiChu,
         MinhChung,
-      } = req.body;
-      const hoaDon = await HoaDonModel.getById(MaHD);
+      } = req.body || {};
+
+      const maHDNum = Number(MaHD);
+      if (!Number.isInteger(maHDNum) || maHDNum <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin hóa đơn không hợp lệ.',
+        });
+      }
+
+      if (!['TienMat', 'ChuyenKhoan'].includes(PhuongThuc)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Phương thức thanh toán không hợp lệ.',
+        });
+      }
+
+      const hoaDon = await HoaDonModel.getById(maHDNum);
       if (!hoaDon) {
+        logServerWarn(
+          'ThanhToanController.thuTienMatTrucTiep',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maHD: maHDNum }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
       const { allowedRoomIds } = await getAccessibleRoomsAndKhu(currentUser);
       if (!allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn(
+          'ThanhToanController.thuTienMatTrucTiep',
+          req,
+          'FORBIDDEN_ROOM',
+          { maHD: maHDNum, maPhong: hoaDon.MaPhong }
+        );
+        return res.status(404).json({
           success: false,
-          message:
-            'Bạn không có quyền xác nhận thanh toán cho phòng thuộc khu trọ khác!',
+          message: GENERIC_INVOICE_ACCESS_ERROR,
         });
       }
 
@@ -1532,10 +1774,10 @@ const ThanhToanController = {
       const soTienThu =
         SoTien && Number(SoTien) > 0 ? Math.round(Number(SoTien)) : conNo;
 
-      if (soTienThu <= 0) {
+      if (!Number.isFinite(soTienThu) || soTienThu <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Số tiền xác nhận thu phải lớn hơn 0',
+          message: 'Số tiền xác nhận thu phải lớn hơn 0.',
         });
       }
 
@@ -1563,7 +1805,6 @@ const ThanhToanController = {
 
       const totalPaid = await syncHoaDonTienDaTra(hoaDon.MaHD);
 
-      // Tự động hủy và dọn các mã QR PayOS cũ đang chờ để không còn bị lệch số tiền như P.210
       await cancelAndCleanupPendingPayOSForInvoice(
         hoaDon.MaHD,
         'Đã ghi nhận thu tiền mặt trực tiếp'
@@ -1579,10 +1820,10 @@ const ThanhToanController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi thuTienMatTrucTiep:', error);
+      logServerError('ThanhToanController.thuTienMatTrucTiep', req, error);
       return res.status(500).json({
         success: false,
-        message: 'Lỗi máy chủ khi xác nhận thu tiền mặt: ' + error.message,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
@@ -1604,21 +1845,39 @@ const ThanhToanController = {
       }
 
       const maTT = Number(req.params.maTT);
-      const { TrangThai, GhiChu } = req.body;
-
-      if (!['ThanhCong', 'TuChoi'].includes(TrangThai)) {
+      if (!Number.isInteger(maTT) || maTT <= 0) {
         return res.status(400).json({
           success: false,
-          message:
-            'Trạng thái duyệt không hợp lệ (Chỉ nhận ThanhCong hoặc TuChoi)',
+          message: 'Thông tin giao dịch không hợp lệ.',
+        });
+      }
+
+      const { TrangThai, GhiChu } = req.body || {};
+
+      if (!['ThanhCong', 'TuChoi'].includes(TrangThai)) {
+        logServerWarn(
+          'ThanhToanController.duyetGiaoDichThanhToan',
+          req,
+          'INVALID_APPROVE_STATUS',
+          { maTT, TrangThai }
+        );
+        return res.status(400).json({
+          success: false,
+          message: 'Trạng thái duyệt không hợp lệ.',
         });
       }
 
       const giaoDich = await ThanhToanModel.getById(maTT);
       if (!giaoDich) {
+        logServerWarn(
+          'ThanhToanController.duyetGiaoDichThanhToan',
+          req,
+          'TX_NOT_FOUND',
+          { maTT }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy giao dịch thanh toán',
+          message: GENERIC_TX_ACCESS_ERROR,
         });
       }
 
@@ -1631,21 +1890,32 @@ const ThanhToanController = {
 
       const hoaDon = await HoaDonModel.getById(giaoDich.MaHD);
       if (!hoaDon) {
+        logServerWarn(
+          'ThanhToanController.duyetGiaoDichThanhToan',
+          req,
+          'INVOICE_NOT_FOUND',
+          { maTT, maHD: giaoDich.MaHD }
+        );
         return res.status(404).json({
           success: false,
-          message: 'Không tìm thấy hóa đơn liên kết với giao dịch này',
+          message: GENERIC_TX_ACCESS_ERROR,
         });
       }
 
       const { allowedRoomIds } = await getAccessibleRoomsAndKhu(currentUser);
       if (!allowedRoomIds.includes(Number(hoaDon.MaPhong))) {
-        return res.status(403).json({
+        logServerWarn(
+          'ThanhToanController.duyetGiaoDichThanhToan',
+          req,
+          'FORBIDDEN_ROOM',
+          { maTT, maHD: giaoDich.MaHD, maPhong: hoaDon.MaPhong }
+        );
+        return res.status(404).json({
           success: false,
-          message: 'Bạn không có quyền xác nhận giao dịch của khu trọ khác!',
+          message: GENERIC_TX_ACCESS_ERROR,
         });
       }
 
-      // Chặn duyệt tay cho đơn PayOS tự động và chặn duyệt vượt quá công nợ hiện tại
       if (TrangThai === 'ThanhCong') {
         if (isPayOSAutoTransaction(giaoDich)) {
           return res.status(400).json({
@@ -1667,7 +1937,6 @@ const ThanhToanController = {
         }
       }
 
-      // Nếu Từ chối một mã QR PayOS cũ -> gọi API hủy luôn trên PayOS cho sạch
       if (TrangThai === 'TuChoi' && isPayOSAutoTransaction(giaoDich)) {
         const oc = extractOrderCode(
           giaoDich.OrderCode ?? giaoDich.orderCode,
@@ -1677,7 +1946,12 @@ const ThanhToanController = {
         if (oc) {
           const rawThongTinNH = await ThongTinThanhToanModel.getPrimary();
           const { clientId, apiKey } = resolvePayOSCredentials(rawThongTinNH);
-          await cancelPayOSOrderSafe(oc, clientId, apiKey, 'Quản lý hủy mã QR chờ');
+          await cancelPayOSOrderSafe(
+            oc,
+            clientId,
+            apiKey,
+            'Quản lý hủy mã QR chờ'
+          );
         }
       }
 
@@ -1698,7 +1972,6 @@ const ThanhToanController = {
 
       const totalPaid = await syncHoaDonTienDaTra(giaoDich.MaHD);
 
-      // Nếu duyệt thành công khoản thủ công -> hủy các mã QR PayOS cũ để không lệch công nợ
       if (TrangThai === 'ThanhCong') {
         await cancelAndCleanupPendingPayOSForInvoice(
           giaoDich.MaHD,
@@ -1719,11 +1992,10 @@ const ThanhToanController = {
         },
       });
     } catch (error) {
-      console.error('Lỗi duyetGiaoDichThanhToan:', error);
+      logServerError('ThanhToanController.duyetGiaoDichThanhToan', req, error);
       return res.status(500).json({
         success: false,
-        message:
-          'Lỗi máy chủ khi duyệt xác nhận thanh toán: ' + error.message,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
       });
     }
   },
