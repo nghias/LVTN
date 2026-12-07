@@ -19,10 +19,12 @@ const datPhongRouter = require("./routers/datPhong.router");
 const { startDatPhongCron } = require("./jobs/datPhong.cron");
 
 const app = express();
+app.disable("x-powered-by");
 app.set("trust proxy", 1);
 
 const server = http.createServer(app);
 const io = initSocket(server);
+app.set("io", io);
 
 // 1. Bảo mật HTTP Headers
 app.use(
@@ -61,8 +63,8 @@ const datPhongLimiter = rateLimit({
 app.use("/api/dat-phong/tao-yeu-cau", datPhongLimiter);
 
 // 4. Middleware đọc JSON, Form-data và Cookie
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true, limit: "1mb" }));
 app.use(cookieParser());
 
 // 5. Public thư mục chứa ảnh phòng trọ và biên lai thanh toán (/uploads/...)
@@ -76,6 +78,12 @@ app.use("/api", apiRouters);
 app.use("/api/thong-bao", thongBaoRouter);
 app.use("/api/hop-dong", hopDongRouter);
 app.use("/api/dat-phong", datPhongRouter);
+app.use((req, res) => {
+  return res.status(404).json({
+    success: false,
+    message: "Không tìm thấy tài nguyên yêu cầu!",
+  });
+});
 
 // 8. Middleware xử lý lỗi tập trung (luôn đặt SAU TẤT CẢ routes)
 app.use(errorHandler);
