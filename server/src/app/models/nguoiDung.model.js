@@ -170,9 +170,11 @@ const NguoiDungModel = {
   },
 
   // 6. Tạo tài khoản Khách thuê mới: tự sinh TenTK (Auto-Retry ngầm chống trùng) + mã hóa PII
+  // 6. Tạo tài khoản mới (hỗ trợ truyền Quyen, mặc định 'KhachThue')
   createKhachThue: async (data) => {
     const conn = await db.getConnection();
     const MAX_RETRIES = 10;
+    const roleToSave = data.Quyen === 'QuanLy' ? 'QuanLy' : 'KhachThue';
 
     try {
       await conn.beginTransaction();
@@ -181,14 +183,13 @@ const NguoiDungModel = {
       let generatedTenTK = null;
 
       for (let attempt = 1; attempt <= MAX_RETRIES; attempt += 1) {
-        // Nếu thử quá 6 lần vẫn trùng (năm đó gần đầy 10.000 mã), tự động mở rộng lên 5 số
         const digitLength = attempt <= 6 ? 4 : 5;
         const candidateTenTK = generateRandomTenTK(undefined, digitLength);
 
         try {
           const [ndResult] = await conn.execute(
-            `INSERT INTO NguoiDung (TenTK, MatKhau, Quyen) VALUES (?, ?, 'KhachThue')`,
-            [candidateTenTK, data.MatKhau]
+            `INSERT INTO NguoiDung (TenTK, MatKhau, Quyen) VALUES (?, ?, ?)`,
+            [candidateTenTK, data.MatKhau, roleToSave]
           );
           newMaND = ndResult.insertId;
           generatedTenTK = candidateTenTK;
@@ -236,7 +237,7 @@ const NguoiDungModel = {
       );
 
       await conn.commit();
-      return { MaND: newMaND, TenTK: generatedTenTK };
+      return { MaND: newMaND, TenTK: generatedTenTK, Quyen: roleToSave };
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -245,11 +246,19 @@ const NguoiDungModel = {
     }
   },
 
-  // 7. Cập nhật thông tin Khách thuê (KHÓA BẤT BIẾN TenTK — tuyệt đối không sửa bảng NguoiDung)
+  // 7. Cập nhật thông tin Khách thuê (vẫn khóa TenTK, chỉ cập nhật Quyen nếu được truyền vào)
   updateKhachThue: async (maND, data) => {
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
+
+      // Chỉ cập nhật cột Quyen khi Controller xác nhận là Chủ trọ và truyền Quyen hợp lệ
+      if (data.Quyen && ['KhachThue', 'QuanLy'].includes(data.Quyen)) {
+        await conn.execute(
+          `UPDATE NguoiDung SET Quyen = ? WHERE MaND = ?`,
+          [data.Quyen, Number(maND)]
+        );
+      }
 
       const pii = buildEncryptedPiiParams(data);
       const [existingTT] = await conn.execute(
@@ -318,10 +327,10 @@ const NguoiDungModel = {
     }
   },
 
-  // 8. Kiểm tra khách thuê có đang có hợp đồng hiệu lực không
+  // 8. Kiểm tra khách thuê có đang có hợp đồng hiệu lực không (ĐÃ SỬA LỖI MaCTHDT)
   hasActiveContract: async (maND) => {
     const sql = `
-      SELECT ct.MaCTHDT
+      SELECT 1
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       WHERE ct.MaND = ? AND hdt.TrangThai = 'ConHieuLuc' AND ct.NgayDi IS NULL
@@ -331,10 +340,10 @@ const NguoiDungModel = {
     return rows.length > 0;
   },
 
-  // 9. Kiểm tra khách thuê từng có lịch sử hợp đồng chưa (tránh lỗi crash khi xóa)
+  // 9. Kiểm tra khách thuê từng có lịch sử hợp đồng chưa (ĐÃ SỬA LỖI MaCTHDT)
   hasContractHistory: async (maND) => {
     const sql = `
-      SELECT MaCTHDT
+      SELECT 1
       FROM ChiTietHopDongThue
       WHERE MaND = ?
       LIMIT 1

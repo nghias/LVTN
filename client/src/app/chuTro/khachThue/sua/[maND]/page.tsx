@@ -28,6 +28,7 @@ export default function SuaKhachThuePage() {
         const data = await KhachThueService.getDetail(maND);
         setInitialData({
           tenTK: data.TenTK || '',
+          quyen: data.Quyen || 'KhachThue',
           hoTen: data.HoTen || '',
           gioiTinh: data.GioiTinh || 'Nam',
           namSinh: data.NamSinh ? String(data.NamSinh) : '',
@@ -60,10 +61,11 @@ export default function SuaKhachThuePage() {
       loading={loading}
       loadingText="Đang tải thông tin khách thuê..."
     >
-      {() => (
+      {(user) => (
         <KhachThueForm
           mode="edit"
           initialData={initialData}
+          isChuTro={user?.Quyen === 'ChuTro'}
           submitting={submitting}
           submitLabel="Lưu cập nhật"
           submittingLabel="Đang lưu..."

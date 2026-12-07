@@ -71,6 +71,8 @@ struct WifiCredential {
 };
 
 const WifiCredential WIFI_LIST[] = {
+  {"TiBC", "1234567890"},
+  {"Wasington DC", "123456789"},
   {"Thanh_Nhan_2.4G", "13052004"},
   {"STU_2",           "stu.edu.vn"},
   {"STU_1",           "stu.edu.vn"},

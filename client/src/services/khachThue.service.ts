@@ -47,6 +47,7 @@ export interface KhachThuePayload {
   DiaChi?: string;
   NgheNghiep?: string;
   MatKhau?: string;
+  Quyen?: 'KhachThue' | 'QuanLy' | string;
 }
 
 export interface CreateKhachThueResponse {
@@ -55,6 +56,7 @@ export interface CreateKhachThueResponse {
   data?: {
     MaND: number;
     TenTK: string;
+    Quyen?: string;
   };
 }
 

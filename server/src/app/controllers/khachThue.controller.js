@@ -146,6 +146,7 @@ const KhachThueController = {
     try {
       const {
         MatKhau,
+        Quyen,
         HoTen,
         GioiTinh,
         NamSinh,
@@ -205,25 +206,41 @@ const KhachThueController = {
 
       const hashedPassword = await hashPassword(String(MatKhau).trim());
 
-      const { MaND: newMaND, TenTK: generatedTenTK } =
-        await NguoiDungModel.createKhachThue({
-          MatKhau: hashedPassword,
-          HoTen: String(HoTen).trim(),
-          GioiTinh: GioiTinh || 'Nam',
-          NamSinh: NamSinh ? Number(NamSinh) : null,
-          CCCD: cleanCCCD || null,
-          NgayCap: NgayCap || null,
-          NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
-          SDT: cleanSDT,
-          Email: cleanEmail || null,
-          DiaChi: DiaChi ? String(DiaChi).trim() : null,
-          NgheNghiep: NgheNghiep ? String(NgheNghiep).trim() : null,
-        });
+      // Chỉ Chủ trọ mới được phép chọn quyền QuanLy khi tạo tài khoản
+      const currentUserRole = req.user?.quyen || req.user?.Quyen;
+      const isChuTro = currentUserRole === 'ChuTro';
+      const allowedRole =
+        isChuTro && ['KhachThue', 'QuanLy'].includes(Quyen)
+          ? Quyen
+          : 'KhachThue';
+
+      const {
+        MaND: newMaND,
+        TenTK: generatedTenTK,
+        Quyen: savedQuyen,
+      } = await NguoiDungModel.createKhachThue({
+        MatKhau: hashedPassword,
+        Quyen: allowedRole,
+        HoTen: String(HoTen).trim(),
+        GioiTinh: GioiTinh || 'Nam',
+        NamSinh: NamSinh ? Number(NamSinh) : null,
+        CCCD: cleanCCCD || null,
+        NgayCap: NgayCap || null,
+        NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
+        SDT: cleanSDT,
+        Email: cleanEmail || null,
+        DiaChi: DiaChi ? String(DiaChi).trim() : null,
+        NgheNghiep: NgheNghiep ? String(NgheNghiep).trim() : null,
+      });
 
       return res.status(201).json({
         success: true,
-        message: `Tạo tài khoản khách thuê thành công! Tên đăng nhập: ${generatedTenTK}`,
-        data: { MaND: newMaND, TenTK: generatedTenTK },
+        message: `Tạo tài khoản thành công! Tên đăng nhập: ${generatedTenTK}`,
+        data: {
+          MaND: newMaND,
+          TenTK: generatedTenTK,
+          Quyen: savedQuyen || allowedRole,
+        },
       });
     } catch (error) {
       console.error('Lỗi create KhachThue:', error);
@@ -240,7 +257,7 @@ const KhachThueController = {
     }
   },
 
-  // 4. [PUT] /api/khach-thue/:maND (KHÓA BẤT BIẾN TenTK — không cho phép chỉnh sửa)
+  // 4. [PUT] /api/khach-thue/:maND (KHÓA BẤT BIẾN TenTK — chỉ Chủ trọ được thăng/đổi quyền)
   update: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
@@ -252,6 +269,7 @@ const KhachThueController = {
       }
 
       const {
+        Quyen,
         HoTen,
         GioiTinh,
         NamSinh,
@@ -305,7 +323,14 @@ const KhachThueController = {
         }
       }
 
+      // Chỉ Chủ trọ mới được phép thay đổi quyền (KhachThue / QuanLy)
+      const currentUserRole = req.user?.quyen || req.user?.Quyen;
+      const isChuTro = currentUserRole === 'ChuTro';
+      const roleToUpdate =
+        isChuTro && ['KhachThue', 'QuanLy'].includes(Quyen) ? Quyen : undefined;
+
       await NguoiDungModel.updateKhachThue(maND, {
+        ...(roleToUpdate ? { Quyen: roleToUpdate } : {}),
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || 'Nam',
         NamSinh: NamSinh ? Number(NamSinh) : null,

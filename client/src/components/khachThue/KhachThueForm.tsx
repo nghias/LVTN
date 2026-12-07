@@ -13,6 +13,7 @@ import {
 export interface KhachThueFormState {
   tenTK: string;
   matKhau: string;
+  quyen: string;
   hoTen: string;
   gioiTinh: string;
   namSinh: string;
@@ -28,6 +29,7 @@ export interface KhachThueFormState {
 interface KhachThueFormProps {
   mode: 'create' | 'edit';
   initialData?: Partial<KhachThueFormState>;
+  isChuTro?: boolean;
   submitting: boolean;
   submitLabel: string;
   submittingLabel?: string;
@@ -37,6 +39,7 @@ interface KhachThueFormProps {
 export default function KhachThueForm({
   mode,
   initialData,
+  isChuTro = false,
   submitting,
   submitLabel,
   submittingLabel = 'Đang lưu...',
@@ -44,6 +47,7 @@ export default function KhachThueForm({
 }: KhachThueFormProps) {
   const [tenTK, setTenTK] = useState(initialData?.tenTK || '');
   const [matKhau, setMatKhau] = useState(initialData?.matKhau || '');
+  const [quyen, setQuyen] = useState(initialData?.quyen || 'KhachThue');
   const [showPassword, setShowPassword] = useState(false);
 
   const [hoTen, setHoTen] = useState(initialData?.hoTen || '');
@@ -65,6 +69,7 @@ export default function KhachThueForm({
   useEffect(() => {
     if (!initialData) return;
     if (initialData.tenTK !== undefined) setTenTK(initialData.tenTK);
+    if (initialData.quyen !== undefined) setQuyen(initialData.quyen || 'KhachThue');
     if (initialData.hoTen !== undefined) setHoTen(initialData.hoTen);
     if (initialData.gioiTinh !== undefined) setGioiTinh(initialData.gioiTinh || 'Nam');
     if (initialData.namSinh !== undefined) setNamSinh(initialData.namSinh);
@@ -127,6 +132,7 @@ export default function KhachThueForm({
     const isValid = validateAll({
       tenTK,
       matKhau,
+      quyen,
       hoTen,
       gioiTinh,
       namSinh,
@@ -141,9 +147,10 @@ export default function KhachThueForm({
 
     if (!isValid) return;
 
-    // Không gửi TenTK lên Backend — Backend tự sinh khi tạo và bỏ qua khi sửa
+    // Không gửi TenTK lên Backend — chỉ gửi Quyen khi người thao tác là Chủ trọ
     await onSubmit({
       ...(mode === 'create' ? { MatKhau: matKhau.trim() } : {}),
+      ...(isChuTro ? { Quyen: quyen } : {}),
       HoTen: hoTen.trim(),
       GioiTinh: gioiTinh,
       NamSinh: namSinh.trim() ? Number(namSinh.trim()) : null,
@@ -171,7 +178,7 @@ export default function KhachThueForm({
 
         <div
           className={`grid grid-cols-1 ${
-            mode === 'create' ? 'sm:grid-cols-2' : ''
+            mode === 'create' || isChuTro ? 'sm:grid-cols-2' : ''
           } gap-4`}
         >
           {mode === 'create' ? (
@@ -234,6 +241,24 @@ export default function KhachThueForm({
                 </button>
               </div>
             </FormField>
+          )}
+
+          {isChuTro && (
+            <div className={mode === 'create' ? 'sm:col-span-2' : ''}>
+              <FormField label="Phân quyền tài khoản">
+                <select
+                  value={quyen}
+                  onChange={(e) => setQuyen(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                >
+                  <option value="KhachThue">Khách thuê</option>
+                  <option value="QuanLy">Quản lý cơ sở</option>
+                </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  Chỉ Chủ trọ mới có quyền phân cấp hoặc thăng quyền tài khoản lên Quản lý cơ sở.
+                </p>
+              </FormField>
+            </div>
           )}
         </div>
       </div>

@@ -12,6 +12,7 @@ interface CreatedAccountInfo {
   hoTen: string;
   tenTK: string;
   matKhau: string;
+  quyen?: string;
 }
 
 export default function ThemKhachThuePage() {
@@ -40,7 +41,7 @@ export default function ThemKhachThuePage() {
       subtitle="Hệ thống tự động khởi tạo tên tài khoản đăng nhập duy nhất và mã hóa hồ sơ cá nhân"
       maxWidth="max-w-4xl"
     >
-      {() =>
+      {(user) =>
         createdAccount ? (
           <div className="bg-white rounded-3xl border border-teal-200 shadow-xs p-6 sm:p-8 space-y-6">
             <div className="flex items-start gap-3">
@@ -49,10 +50,14 @@ export default function ThemKhachThuePage() {
               </div>
               <div>
                 <h2 className="text-lg font-bold text-slate-900">
-                  Khởi tạo tài khoản khách thuê thành công!
+                  Khởi tạo tài khoản{' '}
+                  {createdAccount.quyen === 'QuanLy'
+                    ? 'quản lý cơ sở'
+                    : 'khách thuê'}{' '}
+                  thành công!
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Hãy sao chép thông tin đăng nhập dưới đây để gửi cho khách thuê{' '}
+                  Hãy sao chép thông tin đăng nhập dưới đây để gửi cho{' '}
                   <strong className="text-slate-800">{createdAccount.hoTen}</strong>.
                 </p>
               </div>
@@ -139,6 +144,7 @@ export default function ThemKhachThuePage() {
           <KhachThueForm
             key={formKey}
             mode="create"
+            isChuTro={user?.Quyen === 'ChuTro'}
             submitting={submitting}
             submitLabel="Tạo tài khoản khách thuê"
             submittingLabel="Đang tạo..."
@@ -153,6 +159,7 @@ export default function ThemKhachThuePage() {
                     hoTen: payload.HoTen,
                     tenTK: generatedTenTK,
                     matKhau: payload.MatKhau || '',
+                    quyen: res.data?.Quyen || payload.Quyen || 'KhachThue',
                   });
                 } else {
                   showSuccess(
