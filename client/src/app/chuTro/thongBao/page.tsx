@@ -1,7 +1,7 @@
 // client/src/app/chuTro/thongBao/page.tsx
 "use client";
 
-import { useEffect, useState, useMemo, useCallback } from "react";
+import { useEffect, useState, useMemo, useCallback, useRef } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { thongBaoService } from "@/services/thongBao.service";
@@ -25,8 +25,11 @@ import {
 import { DeleteTarget, ThongBaoXoaModal } from "./xoa/page";
 
 const MA_LTB_DAT_COC = 6;
+const AUTO_REFRESH_MS = 10000; // Tự động đồng bộ ngầm mỗi 10 giây khi tab đang mở
 
-function isDepositNotification(item: Pick<ThongBaoItem, "MaLTB" | "TenLTB">): boolean {
+function isDepositNotification(
+  item: Pick<ThongBaoItem, "MaLTB" | "TenLTB">,
+): boolean {
   if (Number(item.MaLTB) === MA_LTB_DAT_COC) return true;
   return (item.TenLTB || "").toLowerCase().includes("đặt cọc");
 }
@@ -112,7 +115,6 @@ export function ThongBaoHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-
         <Link
           href="/chuTro/thongBao/guiTin"
           className="px-5 py-3 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold transition no-underline"
@@ -197,7 +199,7 @@ export function ThongBaoSearchBar({
             type="button"
             onClick={() =>
               onMaLTBChange(
-                maLTB === String(MA_LTB_DAT_COC) ? "" : String(MA_LTB_DAT_COC)
+                maLTB === String(MA_LTB_DAT_COC) ? "" : String(MA_LTB_DAT_COC),
               )
             }
             className={`px-3.5 py-2 rounded-2xl text-xs font-bold border transition cursor-pointer ${
@@ -489,8 +491,10 @@ export function ThongBaoList({
             filteredItems.map((item) => {
               const isUnread =
                 item.TrangThai === "ChuaDoc" && !readMap[item.MaTB];
-              const replyCount =
-                replyCountMap[item.MaTB] ?? item.SoPhanHoi ?? 0;
+              const replyCount = Math.max(
+                replyCountMap[item.MaTB] ?? 0,
+                item.SoPhanHoi ?? 0,
+              );
               const isDeposit = isDepositNotification(item);
               const depositMeta = isDeposit
                 ? getDepositBadgeStyle(item.TieuDe)
@@ -650,6 +654,18 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
 
   const activeUserId = Number(user?.MaND) || resolveCurrentMaND();
 
+  // Refs quản lý tải ngầm (silent refresh) không nháy loading & chống race condition
+  const requestSeqRef = useRef(0);
+  const isSilentFetchingRef = useRef(false);
+  const hasLoadedCurrentViewRef = useRef(false);
+  const knownIdsRef = useRef<Set<number>>(new Set());
+  const lastToastMaTBRef = useRef<number | null>(null);
+  const filterStateRef = useRef({ activeTab, keyword, maLTB });
+
+  useEffect(() => {
+    filterStateRef.current = { activeTab, keyword, maLTB };
+  }, [activeTab, keyword, maLTB]);
+
   const unreadCount = useMemo(
     () => items.filter((item) => item.TrangThai === "ChuaDoc").length,
     [items],
@@ -666,62 +682,185 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
     }
   }, []);
 
-  const fetchList = useCallback(async () => {
-    try {
-      setLoading(true);
-      const data = await thongBaoService.getDanhSach({
-        tab: activeTab,
-        keyword: keyword.trim() || undefined,
-        maLTB: maLTB || undefined,
-      });
-      setItems(data);
-    } catch (error) {
-      console.error("Lỗi tải danh sách thông báo:", error);
-    } finally {
-      setLoading(false);
-    }
-  }, [activeTab, keyword, maLTB]);
+  const fetchList = useCallback(
+    async (silent = false) => {
+      if (silent && isSilentFetchingRef.current) return;
+
+      const seq = ++requestSeqRef.current;
+
+      try {
+        if (silent) {
+          isSilentFetchingRef.current = true;
+        } else {
+          hasLoadedCurrentViewRef.current = false;
+          setLoading(true);
+        }
+
+        const data = await thongBaoService.getDanhSach({
+          tab: activeTab,
+          keyword: keyword.trim() || undefined,
+          maLTB: maLTB || undefined,
+        });
+
+        // Bỏ qua nếu đã có lần tải mới hơn (vd người dùng vừa đổi tab/từ khóa)
+        if (seq !== requestSeqRef.current) return;
+
+        // Khi tải ngầm phát hiện có thông báo mới chưa đọc (trường hợp WebSocket bị lỡ nhịp)
+        if (silent && hasLoadedCurrentViewRef.current && activeTab === "da_nhan") {
+          const newestUnread = data.find(
+            (item) =>
+              item.TrangThai === "ChuaDoc" &&
+              !knownIdsRef.current.has(Number(item.MaTB)),
+          );
+          if (newestUnread && lastToastMaTBRef.current !== newestUnread.MaTB) {
+            lastToastMaTBRef.current = newestUnread.MaTB;
+            setRealtimeToast(newestUnread);
+          }
+        }
+
+        knownIdsRef.current = new Set(data.map((item) => Number(item.MaTB)));
+        hasLoadedCurrentViewRef.current = true;
+        setItems(data);
+      } catch (error) {
+        if (!silent) {
+          console.error("Lỗi tải danh sách thông báo:", error);
+        }
+      } finally {
+        if (silent) {
+          isSilentFetchingRef.current = false;
+        } else if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [activeTab, keyword, maLTB],
+  );
+
+  const fetchListRef = useRef(fetchList);
+  useEffect(() => {
+    fetchListRef.current = fetchList;
+  }, [fetchList]);
 
   useEffect(() => {
     fetchMetadata();
   }, [fetchMetadata]);
 
   useEffect(() => {
-    fetchList();
+    fetchList(false);
   }, [fetchList]);
 
+  // 1. Lắng nghe WebSocket thời gian thực — cập nhật tức thì & đồng bộ ngầm KHÔNG hiện loading
   useEffect(() => {
     if (!activeUserId) return;
     const socket = getSharedSocket(activeUserId);
     setSocketConnected(socket.connected);
 
-    const onConnect = () => setSocketConnected(true);
-    const onDisconnect = () => setSocketConnected(false);
+    let wasDisconnected = !socket.connected;
+
+    const onConnect = () => {
+      setSocketConnected(true);
+      if (wasDisconnected && hasLoadedCurrentViewRef.current) {
+        fetchListRef.current(true);
+      }
+      wasDisconnected = false;
+    };
+
+    const onDisconnect = () => {
+      setSocketConnected(false);
+      wasDisconnected = true;
+    };
 
     const onNewNotification = (newNoti: ThongBaoItem) => {
-      setRealtimeToast(newNoti);
-      fetchList();
+      if (!newNoti?.MaTB) return;
+
+      if (lastToastMaTBRef.current !== newNoti.MaTB) {
+        lastToastMaTBRef.current = newNoti.MaTB;
+        setRealtimeToast(newNoti);
+      }
+
+      const { activeTab: curTab, maLTB: curMaLTB, keyword: curKeyword } =
+        filterStateRef.current;
+
+      // Chèn tức thì vào đầu danh sách nếu khớp tab & bộ lọc hiện tại
+      if (curTab === "da_nhan") {
+        const matchLTB = !curMaLTB || Number(newNoti.MaLTB) === Number(curMaLTB);
+        const kw = curKeyword.trim().toLowerCase();
+        const matchKw =
+          !kw ||
+          (newNoti.TieuDe || "").toLowerCase().includes(kw) ||
+          (newNoti.NoiDung || "").toLowerCase().includes(kw) ||
+          (newNoti.TenNguoiGui || "").toLowerCase().includes(kw);
+
+        if (matchLTB && matchKw) {
+          knownIdsRef.current.add(Number(newNoti.MaTB));
+          setItems((prev) => {
+            if (prev.some((i) => Number(i.MaTB) === Number(newNoti.MaTB))) {
+              return prev;
+            }
+            return [{ ...newNoti, TrangThai: "ChuaDoc" }, ...prev];
+          });
+        }
+      }
+
+      // Tải ngầm đồng bộ lại từ server mà không bật loading
+      fetchListRef.current(true);
+    };
+
+    const onNewReply = () => {
+      fetchListRef.current(true);
     };
 
     const onDeletedNotification = ({ MaTB }: { MaTB: number }) => {
+      knownIdsRef.current.delete(Number(MaTB));
       setItems((prev) => prev.filter((item) => item.MaTB !== Number(MaTB)));
     };
 
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("thong_bao_moi", onNewNotification);
+    socket.on("NEW_NOTIFICATION", onNewNotification);
+    socket.on("phan_hoi_thong_bao", onNewReply);
     socket.on("xoa_thong_bao", onDeletedNotification);
+    socket.on("DELETE_NOTIFICATION", onDeletedNotification);
 
     return () => {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("thong_bao_moi", onNewNotification);
+      socket.off("NEW_NOTIFICATION", onNewNotification);
+      socket.off("phan_hoi_thong_bao", onNewReply);
       socket.off("xoa_thong_bao", onDeletedNotification);
+      socket.off("DELETE_NOTIFICATION", onDeletedNotification);
     };
-  }, [activeUserId, fetchList]);
+  }, [activeUserId]);
+
+  // 2. Cơ chế dự phòng: Tự động đồng bộ ngầm mỗi 10s & khi quay lại tab trình duyệt (không hiện loading)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchListRef.current(true);
+      }
+    }, AUTO_REFRESH_MS);
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        fetchListRef.current(true);
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, []);
 
   const handleDeleteThongBao = async (maTB: number) => {
     await thongBaoService.xoaThongBao(maTB);
+    knownIdsRef.current.delete(Number(maTB));
     setItems((prev) => prev.filter((item) => item.MaTB !== maTB));
   };
 

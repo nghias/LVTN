@@ -1,7 +1,7 @@
 // client/src/app/nguoiThue/thongBao/page.tsx
 "use client";
 
-import React, { useEffect, useState, useCallback, useMemo } from "react";
+import React, { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import ProtectedRoute from "../../../components/common/ProtectedRoute";
 import NguoiThueHeader from "../../../components/layout/NguoiThueHeader";
 import { useAlertModal } from "../../../components/common/AlertModalProvider";
@@ -14,6 +14,8 @@ import {
   ThongBaoReplyItem,
   ThongTinPhongKhach,
 } from "@/types/thongBao.type";
+
+const AUTO_REFRESH_MS = 10000; // Tự động đồng bộ ngầm mỗi 10 giây khi tab đang mở
 
 // Danh mục loaithongbao chuẩn theo DB qltro mới (dùng fallback nếu API trả rỗng)
 const DB_LOAI_THONG_BAO_DEFAULT: LoaiThongBao[] = [
@@ -124,6 +126,20 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
+  // Refs quản lý tải ngầm (silent sync) không nháy loading & không reset Socket khi đổi tab
+  const requestSeqRef = useRef(0);
+  const isSilentFetchingRef = useRef(false);
+  const selectedDetailIdRef = useRef<number | null>(null);
+  const filterStateRef = useRef({ tab, keyword, maLTB, trangThai });
+
+  useEffect(() => {
+    filterStateRef.current = { tab, keyword, maLTB, trangThai };
+  }, [tab, keyword, maLTB, trangThai]);
+
+  useEffect(() => {
+    selectedDetailIdRef.current = selectedDetail?.MaTB ?? null;
+  }, [selectedDetail?.MaTB]);
+
   // Xác định MaND hiện tại (ưu tiên từ ProtectedRoute, fallback JWT localStorage)
   const activeUserId = useMemo(() => {
     const rawUser = user as { MaND?: number; maND?: number } | null | undefined;
@@ -198,80 +214,154 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   }, [reportLoaiThongBaoList, formMaLTB]);
 
-  // Tải danh sách thông báo
-  const fetchDanhSach = useCallback(async () => {
+  // Tải danh sách thông báo (hỗ trợ silent = true để cập nhật ngầm không hiện loading)
+  const fetchDanhSach = useCallback(
+    async (silent = false) => {
+      if (silent && isSilentFetchingRef.current) return;
+
+      const seq = ++requestSeqRef.current;
+
+      try {
+        if (silent) {
+          isSilentFetchingRef.current = true;
+        } else {
+          setLoading(true);
+        }
+
+        const data = await thongBaoService.getThongBaoCuaToi({
+          limit: 100,
+          keyword,
+          maLTB,
+          trangThai: tab === "da_nhan" ? trangThai : "",
+          tab,
+        });
+
+        // Bỏ qua kết quả cũ nếu người dùng đã chuyển bộ lọc/tab
+        if (seq !== requestSeqRef.current) return;
+
+        setItems(data.items || []);
+        setUnreadCount(data.unreadCount || 0);
+
+        const rawLoaiList =
+          data.loaiThongBaoList ||
+          (data as { dsLoaiThongBao?: LoaiThongBao[] }).dsLoaiThongBao ||
+          [];
+
+        if (Array.isArray(rawLoaiList) && rawLoaiList.length > 0) {
+          setLoaiThongBaoList(rawLoaiList);
+        } else if (!silent) {
+          setLoaiThongBaoList(DB_LOAI_THONG_BAO_DEFAULT);
+        }
+
+        if (data.thongTinPhong !== undefined) {
+          setThongTinPhong(data.thongTinPhong);
+        }
+      } catch (error) {
+        if (!silent) {
+          console.error("Lỗi tải danh sách thông báo:", error);
+        }
+      } finally {
+        if (silent) {
+          isSilentFetchingRef.current = false;
+        } else if (seq === requestSeqRef.current) {
+          setLoading(false);
+        }
+      }
+    },
+    [keyword, maLTB, trangThai, tab],
+  );
+
+  // Đồng bộ ngầm chi tiết hội thoại đang mở (không bật detailLoading)
+  const refreshSelectedDetailSilently = useCallback(async () => {
+    const currentId = selectedDetailIdRef.current;
+    if (!currentId) return;
     try {
-      setLoading(true);
-      const data = await thongBaoService.getThongBaoCuaToi({
-        limit: 100,
-        keyword,
-        maLTB,
-        trangThai: tab === "da_nhan" ? trangThai : "",
-        tab,
-      });
-
-      setItems(data.items || []);
-      setUnreadCount(data.unreadCount || 0);
-
-      const rawLoaiList =
-        data.loaiThongBaoList ||
-        (data as { dsLoaiThongBao?: LoaiThongBao[] }).dsLoaiThongBao ||
-        [];
-
-      if (Array.isArray(rawLoaiList) && rawLoaiList.length > 0) {
-        setLoaiThongBaoList(rawLoaiList);
-      } else {
-        setLoaiThongBaoList(DB_LOAI_THONG_BAO_DEFAULT);
-      }
-
-      if (data.thongTinPhong !== undefined) {
-        setThongTinPhong(data.thongTinPhong);
-      }
-    } catch (error) {
-      console.error("Lỗi tải danh sách thông báo:", error);
-    } finally {
-      setLoading(false);
+      const detail = await thongBaoService.getChiTiet(currentId);
+      setSelectedDetail((prev) =>
+        prev && prev.MaTB === currentId ? detail : prev,
+      );
+    } catch {
+      // Bỏ qua lỗi mạng khi đồng bộ ngầm
     }
-  }, [keyword, maLTB, trangThai, tab]);
+  }, []);
 
+  const fetchDanhSachRef = useRef(fetchDanhSach);
   useEffect(() => {
-    fetchDanhSach();
+    fetchDanhSachRef.current = fetchDanhSach;
   }, [fetchDanhSach]);
 
-  // Kết nối WebSocket nhận thông báo và phản hồi thời gian thực
   useEffect(() => {
+    fetchDanhSach(false);
+  }, [fetchDanhSach]);
+
+  // 1. Kết nối WebSocket nhận thông báo & phản hồi thời gian thực (giữ ổn định, không ngắt khi đổi tab)
+  useEffect(() => {
+    if (!activeUserId) return;
+
     const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
     const socketUrl = rawUrl.replace(/\/auth\/?$/, "").replace(/\/api\/?$/, "");
 
     const socket: Socket = io(socketUrl, {
       withCredentials: true,
       transports: ["polling", "websocket"],
-      query: activeUserId ? { maND: String(activeUserId) } : undefined,
+      query: { maND: String(activeUserId) },
     });
 
+    let hasConnectedOnce = false;
+
     socket.on("connect", () => {
-      if (activeUserId) {
-        socket.emit("join_user_room", activeUserId);
+      socket.emit("join_user_room", activeUserId);
+      if (hasConnectedOnce) {
+        fetchDanhSachRef.current(true);
+        refreshSelectedDetailSilently();
       }
+      hasConnectedOnce = true;
     });
 
     const handleNewNotification = (newNoti: ThongBaoItem) => {
       if (!newNoti?.MaTB) return;
+
+      const {
+        tab: curTab,
+        maLTB: curMaLTB,
+        trangThai: curTrangThai,
+        keyword: curKeyword,
+      } = filterStateRef.current;
+
       setUnreadCount((prev) => prev + 1);
-      if (tab === "da_nhan") {
-        setItems((prev) => {
-          if (prev.some((i) => i.MaTB === newNoti.MaTB)) return prev;
-          return [{ ...newNoti, TrangThai: "ChuaDoc" }, ...prev];
-        });
+
+      if (curTab === "da_nhan" && curTrangThai !== "DaDoc") {
+        const matchLTB =
+          !curMaLTB || Number(newNoti.MaLTB) === Number(curMaLTB);
+        const kw = curKeyword.trim().toLowerCase();
+        const matchKw =
+          !kw ||
+          (newNoti.TieuDe || "").toLowerCase().includes(kw) ||
+          (newNoti.NoiDung || "").toLowerCase().includes(kw) ||
+          (newNoti.TenNguoiGui || "").toLowerCase().includes(kw);
+
+        if (matchLTB && matchKw) {
+          setItems((prev) => {
+            if (prev.some((i) => Number(i.MaTB) === Number(newNoti.MaTB))) {
+              return prev;
+            }
+            return [{ ...newNoti, TrangThai: "ChuaDoc" }, ...prev];
+          });
+        }
       }
+
+      // Tải ngầm để đồng bộ chuẩn xác danh sách & số chưa đọc mà không hiện loading
+      fetchDanhSachRef.current(true);
     };
 
     const handleNewReply = (payload: {
       rootMaTB: number;
       phanHoi: ThongBaoReplyItem;
     }) => {
+      const rootId = Number(payload.rootMaTB);
+
       setSelectedDetail((prev) => {
-        if (!prev || prev.MaTB !== Number(payload.rootMaTB)) return prev;
+        if (!prev || prev.MaTB !== rootId) return prev;
         if (prev.dsPhanHoi.some((r) => r.MaTB === payload.phanHoi.MaTB)) {
           return prev;
         }
@@ -280,11 +370,22 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
           dsPhanHoi: [...prev.dsPhanHoi, payload.phanHoi],
         };
       });
+
+      setItems((prev) =>
+        prev.map((item) =>
+          Number(item.MaTB) === rootId
+            ? { ...item, SoPhanHoi: (item.SoPhanHoi || 0) + 1 }
+            : item,
+        ),
+      );
+
+      fetchDanhSachRef.current(true);
     };
 
     const handleDeletedNotification = ({ MaTB }: { MaTB: number }) => {
       setItems((prev) => prev.filter((n) => n.MaTB !== Number(MaTB)));
       setSelectedDetail((prev) => (prev?.MaTB === Number(MaTB) ? null : prev));
+      fetchDanhSachRef.current(true);
     };
 
     socket.on("thong_bao_moi", handleNewNotification);
@@ -296,7 +397,33 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     return () => {
       socket.disconnect();
     };
-  }, [tab, activeUserId]);
+  }, [activeUserId, refreshSelectedDetailSilently]);
+
+  // 2. Dự phòng tải ngầm mỗi 10s & khi quay lại tab trình duyệt (không hiện loading)
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchDanhSachRef.current(true);
+        refreshSelectedDetailSilently();
+      }
+    }, AUTO_REFRESH_MS);
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") {
+        fetchDanhSachRef.current(true);
+        refreshSelectedDetailSilently();
+      }
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, [refreshSelectedDetailSilently]);
 
   // Mở xem chi tiết 1 thông báo & đánh dấu đã đọc
   const handleSelectItem = async (item: ThongBaoItem) => {
@@ -384,8 +511,9 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
   const handleOpenCreateModal = () => {
     setCreateError("");
     const defaultId =
-      reportLoaiThongBaoList.find((ltb) => Number(ltb.MaLTB) === DEFAULT_REPORT_MA_LTB)
-        ?.MaLTB ??
+      reportLoaiThongBaoList.find(
+        (ltb) => Number(ltb.MaLTB) === DEFAULT_REPORT_MA_LTB,
+      )?.MaLTB ??
       reportLoaiThongBaoList[0]?.MaLTB ??
       DEFAULT_REPORT_MA_LTB;
     setFormMaLTB(Number(defaultId));
@@ -427,7 +555,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
       if (tab !== "da_gui") {
         setTab("da_gui");
       } else {
-        await fetchDanhSach();
+        await fetchDanhSach(true);
       }
 
       if (res?.data?.MaTB) {
