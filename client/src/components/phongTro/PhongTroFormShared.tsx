@@ -1,13 +1,12 @@
-// client/src/components/phongTro/PhongTroFormShared.tsx
 'use client';
 
 import React, { ChangeEvent } from 'react';
-import { AnhPhongItem, TienIchItem } from '@/types/phongTro.type';
+import { AnhPhongItem, TienIchOptionItem } from '@/types/phongTro.type';
 import { resolveRoomImageUrl } from '@/services/phongTro.service';
 import { FormError } from '@/utils/formValidation';
 
 interface TienIchSelectorProps {
-  tienIchList: TienIchItem[];
+  tienIchList: TienIchOptionItem[];
   selectedIds: number[];
   onToggle: (maTI: number) => void;
 }
@@ -22,26 +21,32 @@ export function TienIchSelector({
       <label className="block text-xs font-bold text-slate-700 mb-2">
         Tiện ích trang bị trong phòng
       </label>
-      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-        {tienIchList.map((ti) => {
-          const checked = selectedIds.includes(ti.MaTI);
-          return (
-            <button
-              key={ti.MaTI}
-              type="button"
-              onClick={() => onToggle(ti.MaTI)}
-              className={`p-3 rounded-xl border text-left text-xs font-bold transition cursor-pointer flex items-center justify-between ${
-                checked
-                  ? 'bg-[#00FFCC]/30 border-teal-500 text-slate-900'
-                  : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
-              }`}
-            >
-              <span>{ti.TenTI}</span>
-              {checked && <span className="text-teal-800">✓</span>}
-            </button>
-          );
-        })}
-      </div>
+      {tienIchList.length === 0 ? (
+        <p className="text-xs text-slate-400 italic">
+          Chưa có tiện ích nào đang hoạt động trong danh mục.
+        </p>
+      ) : (
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          {tienIchList.map((ti) => {
+            const checked = selectedIds.includes(ti.MaTI);
+            return (
+              <button
+                key={ti.MaTI}
+                type="button"
+                onClick={() => onToggle(ti.MaTI)}
+                className={`p-3 rounded-xl border text-left text-xs font-bold transition cursor-pointer flex items-center justify-between ${
+                  checked
+                    ? 'bg-[#00FFCC]/30 border-teal-500 text-slate-900'
+                    : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                }`}
+              >
+                <span>{ti.TenTI}</span>
+                {checked && <span className="text-teal-800">✓</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

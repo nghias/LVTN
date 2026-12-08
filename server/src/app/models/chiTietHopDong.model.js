@@ -1,7 +1,14 @@
 // server/src/app/models/chiTietHopDong.model.js
 const db = require('../../database/db');
-const { getTodayVN, isTamTruConHieuLuc } = require('../../utils/tamTru.util');
+const TamTruModel = require('./tamTru.model');
+const { getTodayVN } = require('../../utils/tamTru.util');
 const { decryptAES } = require('../../utils/crypto.util');
+
+function createBusinessError(message, statusCode = 400) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  return err;
+}
 
 const safeDecrypt = (value) => {
   if (value === null || value === undefined || value === '') return value;
@@ -25,34 +32,96 @@ const decryptMemberRow = (row) => {
   return out;
 };
 
+// Subquery chuẩn V2 lấy HoSoTamTru mới nhất (ưu tiên hồ sơ đang mở) cho từng MaCTHDT
+const LATEST_HSTT_JOIN = `
+  LEFT JOIN (
+    SELECT
+      MaHSTT,
+      MaCTHDT,
+      TrangThai,
+      HinhThuc,
+      NgayBD,
+      NgayKT,
+      GhiChu,
+      UpdatedAt,
+      SoDotTamTru
+    FROM (
+      SELECT
+        h.*,
+        COUNT(*) OVER (PARTITION BY h.MaCTHDT) AS SoDotTamTru,
+        ROW_NUMBER() OVER (
+          PARTITION BY h.MaCTHDT
+          ORDER BY
+            CASE WHEN h.HoSoMoKey IS NOT NULL THEN 0 ELSE 1 END ASC,
+            h.MaHSTT DESC
+        ) AS rn
+      FROM HoSoTamTru h
+    ) ranked
+    WHERE ranked.rn = 1
+  ) hstt ON hstt.MaCTHDT = ct.MaCTHDT
+`;
+
 const ChiTietHopDongModel = {
-  // 1. Lấy toàn bộ bản ghi trong bảng ChiTietHopDongThue
+  // 1. Lấy toàn bộ bản ghi trong ChiTietHopDongThue (kèm trạng thái tạm trú mới nhất từ HoSoTamTru)
   getAll: async () => {
     const [rows] = await db.execute(
-      `SELECT MaND, MaHDT,
-              DATE_FORMAT(NgayVao, '%Y-%m-%d') AS NgayVao,
-              DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi,
-              VaiTro, TamTru, HinhThucTamTru,
-              DATE_FORMAT(NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-              DATE_FORMAT(NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru
-       FROM ChiTietHopDongThue
-       ORDER BY MaHDT DESC, CASE WHEN VaiTro = 'DaiDien' THEN 0 ELSE 1 END`
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro,
+         hstt.MaHSTT,
+         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+         hstt.HinhThuc AS HinhThucTamTru,
+         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru
+       FROM ChiTietHopDongThue ct
+       ${LATEST_HSTT_JOIN}
+       ORDER BY ct.MaHDT DESC, CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END, ct.MaCTHDT ASC`
     );
     return rows;
+  },
+
+  // 1b. Lấy 1 dòng ChiTietHopDongThue theo khóa chính MaCTHDT
+  getById: async (maCTHDT, conn = db, { forUpdate = false } = {}) => {
+    const lockSql = forUpdate ? 'FOR UPDATE' : '';
+    const [rows] = await conn.execute(
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro
+       FROM ChiTietHopDongThue ct
+       WHERE ct.MaCTHDT = ?
+       LIMIT 1 ${lockSql}`,
+      [Number(maCTHDT)]
+    );
+    return rows[0] || null;
   },
 
   getByMaHDTList: async (maHDTIds = []) => {
     if (!Array.isArray(maHDTIds) || maHDTIds.length === 0) return [];
     const placeholders = maHDTIds.map(() => '?').join(',');
     const [rows] = await db.execute(
-      `SELECT MaND, MaHDT,
-              DATE_FORMAT(NgayVao, '%Y-%m-%d') AS NgayVao,
-              DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi,
-              VaiTro, TamTru, HinhThucTamTru,
-              DATE_FORMAT(NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-              DATE_FORMAT(NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru
-       FROM ChiTietHopDongThue
-       WHERE MaHDT IN (${placeholders})`,
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro,
+         hstt.MaHSTT,
+         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+         hstt.HinhThuc AS HinhThucTamTru,
+         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru
+       FROM ChiTietHopDongThue ct
+       ${LATEST_HSTT_JOIN}
+       WHERE ct.MaHDT IN (${placeholders})`,
       maHDTIds.map(Number)
     );
     return rows;
@@ -63,9 +132,14 @@ const ChiTietHopDongModel = {
     if (!Array.isArray(maHDTIds) || maHDTIds.length === 0) return [];
     const placeholders = maHDTIds.map(() => '?').join(',');
     const [rows] = await db.execute(
-      `SELECT ct.MaHDT, ct.MaND, nd.TenTK,
-              COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
-              ttcn.SDT, ttcn.CCCD
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaHDT,
+         ct.MaND,
+         nd.TenTK,
+         COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
+         ttcn.SDT,
+         ttcn.CCCD
        FROM ChiTietHopDongThue ct
        INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
        LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
@@ -75,51 +149,109 @@ const ChiTietHopDongModel = {
     return rows.map(decryptMemberRow);
   },
 
-  // 2. Lấy các dòng chi tiết hợp đồng cơ bản theo MaHDT
+  // 2. Lấy các dòng chi tiết hợp đồng cơ bản theo MaHDT (kèm HoSoTamTru mới nhất)
   getByMaHDT: async (maHDT, conn = db) => {
     const [rows] = await conn.execute(
-      `SELECT MaND, MaHDT,
-              DATE_FORMAT(NgayVao, '%Y-%m-%d') AS NgayVao,
-              DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi,
-              VaiTro, TamTru, HinhThucTamTru,
-              DATE_FORMAT(NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-              DATE_FORMAT(NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru
-       FROM ChiTietHopDongThue
-       WHERE MaHDT = ?
-       ORDER BY CASE WHEN VaiTro = 'DaiDien' THEN 0 ELSE 1 END, NgayVao ASC`,
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro,
+         hstt.MaHSTT,
+         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+         hstt.HinhThuc AS HinhThucTamTru,
+         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
+         hstt.GhiChu AS GhiChuTamTru
+       FROM ChiTietHopDongThue ct
+       ${LATEST_HSTT_JOIN}
+       WHERE ct.MaHDT = ?
+       ORDER BY
+         (ct.NgayDi IS NULL) DESC,
+         CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END,
+         ct.NgayVao ASC,
+         ct.MaCTHDT ASC`,
       [Number(maHDT)]
     );
     return rows;
   },
 
+  // 2b. Lấy các thành viên đang cư trú (chưa rời đi) của 1 hợp đồng
+  getActiveByMaHDT: async (maHDT, todayVN = getTodayVN(), conn = db) => {
+    const [rows] = await conn.execute(
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro
+       FROM ChiTietHopDongThue ct
+       WHERE ct.MaHDT = ?
+         AND (ct.NgayDi IS NULL OR ct.NgayDi > ?)
+       ORDER BY CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END, ct.NgayVao ASC, ct.MaCTHDT ASC`,
+      [Number(maHDT), todayVN]
+    );
+    return rows;
+  },
+
+  // 2c. Đếm số thành viên đang ở (NgayDi IS NULL) để kiểm soát Phong.SoNguoiToiDa
+  countCurrentlyStayingByMaHDT: async (maHDT, conn = db) => {
+    const [rows] = await conn.execute(
+      `SELECT COUNT(*) AS cnt
+       FROM ChiTietHopDongThue
+       WHERE MaHDT = ? AND NgayDi IS NULL`,
+      [Number(maHDT)]
+    );
+    return Number(rows[0]?.cnt || 0);
+  },
+
   // 3. Lấy các dòng chi tiết hợp đồng theo MaND (Khách thuê)
   getByMaND: async (maND) => {
     const [rows] = await db.execute(
-      `SELECT MaND, MaHDT,
-              DATE_FORMAT(NgayVao, '%Y-%m-%d') AS NgayVao,
-              DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi,
-              VaiTro, TamTru, HinhThucTamTru,
-              DATE_FORMAT(NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-              DATE_FORMAT(NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru
-       FROM ChiTietHopDongThue
-       WHERE MaND = ?
-       ORDER BY MaHDT DESC`,
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.MaHDT,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         ct.VaiTro,
+         hstt.MaHSTT,
+         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+         hstt.HinhThuc AS HinhThucTamTru,
+         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru
+       FROM ChiTietHopDongThue ct
+       ${LATEST_HSTT_JOIN}
+       WHERE ct.MaND = ?
+       ORDER BY ct.MaHDT DESC, ct.MaCTHDT DESC`,
       [Number(maND)]
     );
     return rows;
   },
 
-  // 4. Lấy danh sách thành viên chi tiết của 1 hợp đồng (Kèm hồ sơ cá nhân, tạm trú & thẻ ra vào)
+  // 4. Lấy danh sách thành viên chi tiết của 1 hợp đồng (Kèm hồ sơ cá nhân, HoSoTamTru & số thẻ RFID V2)
   getThanhVienByMaHDT: async (maHDT) => {
     const sqlThanhVien = `
-      SELECT 
-        ct.MaND, ct.MaHDT,
+      SELECT
+        ct.MaCTHDT,
+        ct.MaND,
+        ct.MaHDT,
         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
-        ct.VaiTro, ct.TamTru, ct.HinhThucTamTru,
-        DATE_FORMAT(ct.NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-        DATE_FORMAT(ct.NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru,
+        ct.VaiTro,
+        hstt.MaHSTT,
+        COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+        COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TrangThaiTamTru,
+        hstt.HinhThuc AS HinhThucTamTru,
+        DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+        DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
+        hstt.GhiChu AS GhiChuTamTru,
+        COALESCE(hstt.SoDotTamTru, 0) AS SoDotTamTru,
         COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
+        nd.TenTK,
         ttcn.GioiTinh,
         ttcn.CCCD,
         DATE_FORMAT(ttcn.NgayCap, '%Y-%m-%d') AS NgayCap,
@@ -129,34 +261,47 @@ const ChiTietHopDongModel = {
         ttcn.Email,
         ttcn.DiaChi,
         ttcn.NgheNghiep,
-        GROUP_CONCAT(trv.GiaTri SEPARATOR ', ') AS DanhSachMaThe,
-        COUNT(trv.MaThe) AS SoLuongThe
+        COALESCE(theCount.SoLuongThe, 0) AS SoLuongThe,
+        theCount.DanhSachMaThe
       FROM ChiTietHopDongThue ct
       INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
       LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
-      LEFT JOIN TheRaVao trv ON nd.MaND = trv.MaND AND trv.TrangThai = 'HoatDong'
+      ${LATEST_HSTT_JOIN}
+      LEFT JOIN (
+        SELECT
+          MaND,
+          COUNT(*) AS SoLuongThe,
+          GROUP_CONCAT(CONCAT('#', MaThe) ORDER BY MaThe ASC SEPARATOR ', ') AS DanhSachMaThe
+        FROM TheRaVao
+        WHERE TrangThai = 'HoatDong' AND DeletedAt IS NULL
+        GROUP BY MaND
+      ) theCount ON theCount.MaND = ct.MaND
       WHERE ct.MaHDT = ?
-      GROUP BY 
-        ct.MaND, ct.MaHDT, ct.NgayVao, ct.NgayDi, ct.VaiTro, ct.TamTru,
-        ct.HinhThucTamTru, ct.NgayBDTamTru, ct.NgayKTTamTru,
-        nd.TenTK, ttcn.HoTen, ttcn.GioiTinh, ttcn.CCCD, ttcn.NgayCap, ttcn.NoiCap,
-        ttcn.NamSinh, ttcn.SDT, ttcn.Email, ttcn.DiaChi, ttcn.NgheNghiep
-      ORDER BY CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END, ct.NgayVao ASC
+      ORDER BY
+        (ct.NgayDi IS NULL) DESC,
+        CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END,
+        ct.NgayVao ASC,
+        ct.MaCTHDT ASC
     `;
     const [rows] = await db.execute(sqlThanhVien, [Number(maHDT)]);
     return rows.map(decryptMemberRow);
   },
 
-  // 5. Lấy danh sách thành viên đang cư trú cùng phòng (Thuộc các HĐ còn hiệu lực & chưa rời đi tính đến hôm nay)
+  // 5. Lấy danh sách thành viên đang cư trú cùng phòng (HĐ ConHieuLuc & chưa rời đi)
   getThanhVienCungPhong: async (maPhong, todayVN = getTodayVN()) => {
     const sqlThanhVienCungPhong = `
-      SELECT DISTINCT
-        ct.MaND, ct.MaHDT,
+      SELECT
+        ct.MaCTHDT,
+        ct.MaND,
+        ct.MaHDT,
         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
-        ct.VaiTro, ct.TamTru, ct.HinhThucTamTru,
-        DATE_FORMAT(ct.NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-        DATE_FORMAT(ct.NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru,
+        ct.VaiTro,
+        hstt.MaHSTT,
+        COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+        hstt.HinhThuc AS HinhThucTamTru,
+        DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
+        DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
         COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
         ttcn.GioiTinh,
         ttcn.CCCD,
@@ -171,10 +316,11 @@ const ChiTietHopDongModel = {
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
       LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
+      ${LATEST_HSTT_JOIN}
       WHERE hdt.MaPhong = ?
         AND hdt.TrangThai = 'ConHieuLuc'
         AND (ct.NgayDi IS NULL OR ct.NgayDi > ?)
-      ORDER BY ct.MaHDT ASC, CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END
+      ORDER BY CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END, ct.NgayVao ASC, ct.MaCTHDT ASC
     `;
     const [rows] = await db.execute(sqlThanhVienCungPhong, [
       Number(maPhong),
@@ -183,88 +329,112 @@ const ChiTietHopDongModel = {
     return rows.map(decryptMemberRow);
   },
 
-  // 6. Chuẩn hóa & lọc trùng danh sách thành viên theo MaND trước khi lưu
+  // 6. Chuẩn hóa & lọc trùng danh sách thành viên (theo MaCTHDT nếu sửa hoặc theo MaND khi đang ở)
   filterUniqueMembers: (danhSachThanhVien = []) => {
     const danhSachTVDuyNhat = [];
-    const tapMaND = new Set();
+    const activeMaNDSet = new Set();
     for (const tv of danhSachThanhVien) {
       const idND = Number(tv?.MaND);
-      if (idND > 0 && !tapMaND.has(idND)) {
-        tapMaND.add(idND);
-        danhSachTVDuyNhat.push(tv);
+      if (!Number.isInteger(idND) || idND <= 0) continue;
+      const isLeavingOrPast = Boolean(tv?.NgayDi);
+      if (!isLeavingOrPast) {
+        if (activeMaNDSet.has(idND)) continue;
+        activeMaNDSet.add(idND);
       }
+      danhSachTVDuyNhat.push(tv);
     }
     return danhSachTVDuyNhat;
   },
 
-  // 7. Thêm 1 thành viên vào hợp đồng (Hỗ trợ đầy đủ 4 cột tạm trú để kế thừa khi gia hạn)
+  // 7. Thêm 1 thành viên vào ChiTietHopDongThue (PK tự tăng MaCTHDT) & trả về MaCTHDT
   create: async (
-    {
-      MaND,
-      MaHDT,
-      NgayVao,
-      NgayDi = null,
-      VaiTro = 'ThanhVien',
-      TamTru = 'ChuaDangKy',
-      HinhThucTamTru = null,
-      NgayBDTamTru = null,
-      NgayKTTamTru = null,
-    },
+    { MaND, MaHDT, NgayVao, NgayDi = null, VaiTro = 'ThanhVien' },
     conn = db
   ) => {
+    if (NgayDi && String(NgayDi) < String(NgayVao)) {
+      throw createBusinessError(
+        'Ngày rời đi của thành viên không được nhỏ hơn Ngày vào ở.',
+        400
+      );
+    }
     const [result] = await conn.execute(
-      `INSERT INTO ChiTietHopDongThue
-       (MaND, MaHDT, NgayVao, NgayDi, VaiTro, TamTru, HinhThucTamTru, NgayBDTamTru, NgayKTTamTru)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO ChiTietHopDongThue (MaND, MaHDT, NgayVao, NgayDi, VaiTro)
+       VALUES (?, ?, ?, ?, ?)`,
       [
         Number(MaND),
         Number(MaHDT),
         NgayVao,
         NgayDi || null,
-        VaiTro || 'ThanhVien',
-        TamTru || 'ChuaDangKy',
-        HinhThucTamTru || null,
-        NgayBDTamTru || null,
-        NgayKTTamTru || null,
+        VaiTro === 'DaiDien' ? 'DaiDien' : 'ThanhVien',
       ]
     );
-    return result.affectedRows > 0;
+    return result.insertId;
   },
 
-  // 8. Thêm danh sách nhiều thành viên vào 1 hợp đồng (Dùng cho chế độ DaiDienChung)
+  // 8. Thêm nhiều thành viên vào 1 hợp đồng (trả về mảng { MaCTHDT, MaND, VaiTro, ... })
   insertManyForHopDong: async (
     maHDT,
     danhSachThanhVien = [],
     ngayBDMacDinh = null,
-    conn = db
+    conn = db,
+    { taoHoSoTamTruMacDinh = true } = {}
   ) => {
-    const danhSachTVDuyNhat = ChiTietHopDongModel.filterUniqueMembers(danhSachThanhVien);
+    const danhSachTVDuyNhat =
+      ChiTietHopDongModel.filterUniqueMembers(danhSachThanhVien);
+
+    const insertedList = [];
+    let hasDaiDien = danhSachTVDuyNhat.some(
+      (tv) => tv.VaiTro === 'DaiDien' && !tv.NgayDi
+    );
 
     for (let i = 0; i < danhSachTVDuyNhat.length; i++) {
       const tv = danhSachTVDuyNhat[i];
-      const vaiTro = tv.VaiTro || (i === 0 ? 'DaiDien' : 'ThanhVien');
-      await ChiTietHopDongModel.create(
+      let vaiTro = tv.VaiTro === 'DaiDien' ? 'DaiDien' : 'ThanhVien';
+      if (!hasDaiDien && !tv.NgayDi) {
+        vaiTro = 'DaiDien';
+        hasDaiDien = true;
+      }
+
+      const maCTHDT = await ChiTietHopDongModel.create(
         {
           MaND: tv.MaND,
           MaHDT: maHDT,
           NgayVao: tv.NgayVao || ngayBDMacDinh,
           NgayDi: tv.NgayDi || null,
           VaiTro: vaiTro,
-          TamTru: tv.TamTru || 'ChuaDangKy',
-          HinhThucTamTru: tv.HinhThucTamTru || null,
-          NgayBDTamTru: tv.NgayBDTamTru || null,
-          NgayKTTamTru: tv.NgayKTTamTru || null,
         },
         conn
       );
+
+      if (taoHoSoTamTruMacDinh) {
+        await TamTruModel.createHoSo(
+          {
+            MaCTHDT: maCTHDT,
+            TrangThai: tv.TamTru || 'ChuaDangKy',
+            HinhThuc: tv.HinhThucTamTru || null,
+            NgayBD: tv.NgayBDTamTru || null,
+            NgayKT: tv.NgayKTTamTru || null,
+          },
+          conn
+        );
+      }
+
+      insertedList.push({
+        MaCTHDT: maCTHDT,
+        MaND: Number(tv.MaND),
+        VaiTro: vaiTro,
+        NgayVao: tv.NgayVao || ngayBDMacDinh,
+        NgayDi: tv.NgayDi || null,
+      });
     }
-    return danhSachTVDuyNhat.length;
+
+    return insertedList;
   },
 
-  // 9. Đồng bộ thành viên an toàn (Diff/Upsert) khi Sửa hợp đồng:
-  // - Người cũ giữ lại: UPDATE NgayVao, NgayDi, VaiTro -> bảo toàn tuyệt đối 4 cột tạm trú
-  // - Người cũ bị gỡ khỏi form: CHẶN xóa cứng nếu đang có tạm trú còn hạn (yêu cầu nhập NgayDi)
-  // - Người mới thêm vào: INSERT mới với TamTru = 'ChuaDangKy'
+  // 9. Đồng bộ thành viên an toàn (Diff/Upsert theo MaCTHDT hoặc MaND đang ở) khi Sửa hợp đồng:
+  // - Bảo toàn 100% lịch sử HoSoTamTru của người cũ
+  // - Chặn xóa cứng nếu người bị gỡ đã phát sinh tạm trú (yêu cầu dùng luồng Rời phòng / điền NgayDi)
+  // - Tự bật CanXoaTamTru trên HoSoTamTru nếu người cũ mới được điền NgayDi
   replaceByMaHDT: async (
     maHDT,
     danhSachThanhVien = [],
@@ -273,79 +443,174 @@ const ChiTietHopDongModel = {
   ) => {
     const todayVN = getTodayVN();
     const dsMoi = ChiTietHopDongModel.filterUniqueMembers(danhSachThanhVien);
-    const newIdSet = new Set(dsMoi.map((tv) => Number(tv.MaND)));
 
     const [existingRows] = await conn.execute(
-      `SELECT ct.MaND, ct.VaiTro, ct.TamTru, ct.HinhThucTamTru,
-              DATE_FORMAT(ct.NgayBDTamTru, '%Y-%m-%d') AS NgayBDTamTru,
-              DATE_FORMAT(ct.NgayKTTamTru, '%Y-%m-%d') AS NgayKTTamTru,
-              COALESCE(tt.HoTen, nd.TenTK) AS HoTen
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaND,
+         ct.VaiTro,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         COALESCE(tt.HoTen, nd.TenTK) AS HoTen,
+         hstt.MaHSTT,
+         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
+         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru
        FROM ChiTietHopDongThue ct
        INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
        LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
-       WHERE ct.MaHDT = ?`,
+       ${LATEST_HSTT_JOIN}
+       WHERE ct.MaHDT = ?
+       ORDER BY ct.MaCTHDT ASC`,
       [Number(maHDT)]
     );
 
-    const existingMap = new Map(existingRows.map((r) => [Number(r.MaND), r]));
-    const oldDaiDien = existingRows.find((r) => r.VaiTro === 'DaiDien');
-    const newDaiDien = dsMoi.find((r) => r.VaiTro === 'DaiDien');
-    const daiDienDaThayDoi = Boolean(
-      oldDaiDien &&
-        newDaiDien &&
-        Number(oldDaiDien.MaND) !== Number(newDaiDien.MaND)
+    const existingByCTId = new Map(
+      existingRows.map((r) => [Number(r.MaCTHDT), r])
     );
+    const existingActiveByND = new Map(
+      existingRows
+        .filter((r) => !r.NgayDi)
+        .map((r) => [Number(r.MaND), r])
+    );
+    const existingAnyByND = new Map();
+    for (const r of existingRows) {
+      existingAnyByND.set(Number(r.MaND), r);
+    }
 
-    // Kiểm tra các thành viên bị bấm xóa khỏi danh sách
-    for (const oldRow of existingRows) {
-      const maND = Number(oldRow.MaND);
-      if (newIdSet.has(maND)) continue;
+    const matchedCTIds = new Set();
+    const resolvedOps = [];
 
-      const dangCoTamTruConHan =
-        isTamTruConHieuLuc(oldRow.TamTru) &&
-        (!oldRow.NgayKTTamTru || oldRow.NgayKTTamTru >= todayVN);
-
-      if (dangCoTamTruConHan) {
-        const err = new Error(
-          `Không thể xóa cứng thành viên "${oldRow.HoTen}" vì đang có tạm trú còn hiệu lực (đến ${
-            oldRow.NgayKTTamTru || 'chưa rõ'
-          }). Vui lòng giữ lại thành viên này và nhập "Ngày chuyển đi" để hệ thống nhắc hủy tạm trú!`
-        );
-        err.statusCode = 400;
-        throw err;
+    for (const tv of dsMoi) {
+      const maND = Number(tv.MaND);
+      let matched = null;
+      if (tv.MaCTHDT && existingByCTId.has(Number(tv.MaCTHDT))) {
+        matched = existingByCTId.get(Number(tv.MaCTHDT));
+      } else if (existingActiveByND.has(maND)) {
+        matched = existingActiveByND.get(maND);
+      } else if (
+        existingAnyByND.has(maND) &&
+        !matchedCTIds.has(Number(existingAnyByND.get(maND).MaCTHDT))
+      ) {
+        // Nếu người này đã rời phòng trước đó và payload gửi lại với NgayDi mới = null -> INSERT lượt cư trú mới (tính năng V2 của PK MaCTHDT!)
+        const prevRow = existingAnyByND.get(maND);
+        if (prevRow.NgayDi && !tv.NgayDi) {
+          matched = null;
+        } else {
+          matched = prevRow;
+        }
       }
 
+      if (matched) {
+        matchedCTIds.add(Number(matched.MaCTHDT));
+        resolvedOps.push({ type: 'update', existing: matched, payload: tv });
+      } else {
+        resolvedOps.push({ type: 'insert', payload: tv });
+      }
+    }
+
+    const oldDaiDien = existingRows.find(
+      (r) => r.VaiTro === 'DaiDien' && !r.NgayDi
+    );
+    const newDaiDienOp = resolvedOps.find(
+      (op) => op.payload.VaiTro === 'DaiDien' && !op.payload.NgayDi
+    );
+    const daiDienDaThayDoi = Boolean(
+      oldDaiDien &&
+        newDaiDienOp &&
+        Number(oldDaiDien.MaND) !== Number(newDaiDienOp.payload.MaND)
+    );
+
+    // 1. Xử lý các thành viên bị gỡ khỏi form
+    for (const oldRow of existingRows) {
+      if (matchedCTIds.has(Number(oldRow.MaCTHDT))) continue;
+
+      const daPhatSinhTamTru =
+        ['DaDangKy', 'DaGiaHan', 'CanXoaTamTru', 'DaHuyTamTru'].includes(
+          oldRow.TamTru
+        );
+
+      if (daPhatSinhTamTru) {
+        throw createBusinessError(
+          `Không thể xóa cứng thành viên "${oldRow.HoTen}" vì đã phát sinh hồ sơ tạm trú (${oldRow.TamTru}). Vui lòng dùng thao tác "Rời phòng" hoặc nhập "Ngày chuyển đi" để giữ lịch sử pháp lý!`,
+          400
+        );
+      }
+
+      await conn.execute(`DELETE FROM HoSoTamTru WHERE MaCTHDT = ?`, [
+        Number(oldRow.MaCTHDT),
+      ]);
+      await conn.execute(`DELETE FROM ChiTietHopDongThue WHERE MaCTHDT = ?`, [
+        Number(oldRow.MaCTHDT),
+      ]);
+    }
+
+    // Nếu có đổi đại diện trên bản ghi ChoHieuLuc/sửa nhầm, hạ tạm VaiTro cũ về ThanhVien trước để không đụng UK(MaHDT, DaiDienKey)
+    if (daiDienDaThayDoi && oldDaiDien) {
       await conn.execute(
-        `DELETE FROM ChiTietHopDongThue WHERE MaHDT = ? AND MaND = ?`,
-        [Number(maHDT), maND]
+        `UPDATE ChiTietHopDongThue SET VaiTro = 'ThanhVien' WHERE MaCTHDT = ?`,
+        [Number(oldDaiDien.MaCTHDT)]
       );
     }
 
-    // Cập nhật người giữ lại & thêm người mới
-    for (const tv of dsMoi) {
-      const maND = Number(tv.MaND);
-      if (existingMap.has(maND)) {
+    const danhSachCanXoaTamTru = [];
+
+    // 2. Cập nhật người giữ lại & thêm người mới
+    for (const op of resolvedOps) {
+      if (op.type === 'update') {
+        const { existing, payload: tv } = op;
+        const ngayVao = tv.NgayVao || existing.NgayVao || defaultNgayVao;
+        const ngayDi = tv.NgayDi || null;
+        if (ngayDi && String(ngayDi) < String(ngayVao)) {
+          throw createBusinessError(
+            `Ngày rời đi của "${existing.HoTen}" không được nhỏ hơn Ngày vào ở.`,
+            400
+          );
+        }
+
         await conn.execute(
           `UPDATE ChiTietHopDongThue
            SET NgayVao = ?, NgayDi = ?, VaiTro = ?
-           WHERE MaHDT = ? AND MaND = ?`,
+           WHERE MaCTHDT = ?`,
           [
-            tv.NgayVao || defaultNgayVao,
-            tv.NgayDi || null,
-            tv.VaiTro || 'ThanhVien',
-            Number(maHDT),
-            maND,
+            ngayVao,
+            ngayDi,
+            tv.VaiTro === 'DaiDien' ? 'DaiDien' : 'ThanhVien',
+            Number(existing.MaCTHDT),
           ]
         );
+
+        // Nếu thành viên vừa được điền NgayDi <= hôm nay -> tự xử lý trạng thái HoSoTamTru
+        if (!existing.NgayDi && ngayDi && ngayDi <= todayVN) {
+          const ttRes = await TamTruModel.xuLySauKhiRoiPhong(
+            existing.MaCTHDT,
+            { ngayDi, todayVN },
+            conn
+          );
+          if (ttRes.needCancelNotice) {
+            danhSachCanXoaTamTru.push({
+              MaCTHDT: Number(existing.MaCTHDT),
+              MaND: Number(existing.MaND),
+              HoTen: existing.HoTen,
+              NgayKTTamTru: ttRes.ngayKT || existing.NgayKTTamTru,
+            });
+          }
+        }
       } else {
-        await ChiTietHopDongModel.create(
+        const tv = op.payload;
+        const newMaCTHDT = await ChiTietHopDongModel.create(
           {
-            MaND: maND,
+            MaND: tv.MaND,
             MaHDT: Number(maHDT),
             NgayVao: tv.NgayVao || defaultNgayVao,
             NgayDi: tv.NgayDi || null,
-            VaiTro: tv.VaiTro || 'ThanhVien',
-            TamTru: 'ChuaDangKy',
+            VaiTro: tv.VaiTro === 'DaiDien' ? 'DaiDien' : 'ThanhVien',
+          },
+          conn
+        );
+        await TamTruModel.createHoSo(
+          {
+            MaCTHDT: newMaCTHDT,
+            TrangThai: 'ChuaDangKy',
           },
           conn
         );
@@ -353,50 +618,44 @@ const ChiTietHopDongModel = {
     }
 
     return {
-      soLuong: dsMoi.length,
+      soLuong: resolvedOps.length,
       daiDienDaThayDoi,
       oldDaiDienMaND: oldDaiDien ? Number(oldDaiDien.MaND) : null,
-      newDaiDienMaND: newDaiDien ? Number(newDaiDien.MaND) : null,
+      newDaiDienMaND: newDaiDienOp ? Number(newDaiDienOp.payload.MaND) : null,
+      danhSachCanXoaTamTru,
     };
   },
 
-  // 10. Xóa toàn bộ chi tiết hợp đồng theo MaHDT (Chỉ dùng trong deleteHopDong đã kiểm tra điều kiện)
+  // 10. Đánh dấu rời phòng cho 1 bản ghi MaCTHDT
+  markMemberLeft: async (maCTHDT, ngayDi, conn = db) => {
+    const [result] = await conn.execute(
+      `UPDATE ChiTietHopDongThue
+       SET NgayDi = ?
+       WHERE MaCTHDT = ? AND NgayDi IS NULL`,
+      [ngayDi, Number(maCTHDT)]
+    );
+    return result.affectedRows > 0;
+  },
+
+  // 11. Xóa toàn bộ chi tiết hợp đồng & HoSoTamTru nháp theo MaHDT (chỉ dùng trong deleteHopDong)
   deleteByMaHDT: async (maHDT, conn = db) => {
+    const [ctRows] = await conn.execute(
+      `SELECT MaCTHDT FROM ChiTietHopDongThue WHERE MaHDT = ?`,
+      [Number(maHDT)]
+    );
+    if (ctRows.length > 0) {
+      const ctIds = ctRows.map((r) => Number(r.MaCTHDT));
+      const placeholders = ctIds.map(() => '?').join(',');
+      await conn.execute(
+        `DELETE FROM HoSoTamTru WHERE MaCTHDT IN (${placeholders})`,
+        ctIds
+      );
+    }
     const [result] = await conn.execute(
       `DELETE FROM ChiTietHopDongThue WHERE MaHDT = ?`,
       [Number(maHDT)]
     );
     return result.affectedRows;
-  },
-
-  // 11. Cập nhật ngày chuyển đi, tạm trú hoặc vai trò của 1 thành viên
-  updateThanhVien: async (maHDT, maND, { NgayDi, TamTru, VaiTro }, conn = db) => {
-    const fields = [];
-    const params = [];
-
-    if (NgayDi !== undefined) {
-      fields.push('NgayDi = ?');
-      params.push(NgayDi || null);
-    }
-    if (TamTru !== undefined) {
-      fields.push('TamTru = ?');
-      params.push(TamTru);
-    }
-    if (VaiTro !== undefined) {
-      fields.push('VaiTro = ?');
-      params.push(VaiTro);
-    }
-
-    if (fields.length === 0) return false;
-
-    params.push(Number(maHDT), Number(maND));
-    const [result] = await conn.execute(
-      `UPDATE ChiTietHopDongThue
-       SET ${fields.join(', ')}
-       WHERE MaHDT = ? AND MaND = ?`,
-      params
-    );
-    return result.affectedRows > 0;
   },
 };
 

@@ -1,3 +1,4 @@
+// client/src/app/taiKhoan/quenMatKhau/page.tsx
 'use client';
 
 import { useState, useEffect, FormEvent } from 'react';
@@ -6,7 +7,11 @@ import Link from 'next/link';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { AuthService } from '@/services/auth.service';
+import {
+  AuthService,
+  clearClientAuthToken,
+  getClientAuthToken,
+} from '@/services/auth.service';
 import { UserProfile } from '@/types/auth.type';
 import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 
@@ -49,7 +54,7 @@ export default function QuenMatKhauPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (typeof document !== 'undefined' && document.cookie.includes('accessToken')) {
+    if (typeof window !== 'undefined' && getClientAuthToken()) {
       AuthService.getMe()
         .then((res) => {
           if (res?.data?.user) {
@@ -147,7 +152,7 @@ export default function QuenMatKhauPage() {
     }
   };
 
-  // Bước 3: Lưu mật khẩu mới
+  // Bước 3: Lưu mật khẩu mới (Backend tăng TokenVersion -> xóa phiên cũ & chuyển về /auth)
   const handleResetPassword = async (e: FormEvent) => {
     e.preventDefault();
     if (!STRONG_PASSWORD_REGEX.test(newPass)) {
@@ -161,26 +166,28 @@ export default function QuenMatKhauPage() {
 
     try {
       setSubmitting(true);
-      await AuthService.resetPasswordWithOtp({
+      const res = await AuthService.resetPasswordWithOtp({
         email: email.trim(),
         otp: otp.trim(),
         matKhauMoi: newPass,
       });
 
       clearRememberedCredentials();
+      clearClientAuthToken();
+      setUser(null);
       setOtp('');
       setNewPass('');
       setConfirmPass('');
       setStep(1);
 
       showSuccess(
-        'Đã cập nhật mật khẩu mới thành công!',
+        res?.message
+          ? `${res.message} Vui lòng đăng nhập lại bằng mật khẩu mới.`
+          : 'Đã cập nhật mật khẩu mới thành công! Vui lòng đăng nhập lại bằng mật khẩu mới.',
         'Hoàn tất',
         2,
         () => {
-          if (!user) {
-            router.replace('/auth');
-          }
+          router.replace('/auth');
         }
       );
     } catch (err: unknown) {
@@ -243,7 +250,7 @@ export default function QuenMatKhauPage() {
               Khôi Phục Mật Khẩu Qua Email
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Nhận mã xác thực OTP qua Email cá nhân trong hồ sơ để đặt lại mật khẩu mới
+              Nhận mã xác thực OTP qua Email cá nhân trong hồ sơ để đặt lại mật khẩu mới. Sau khi đặt lại mật khẩu, mọi phiên đăng nhập cũ sẽ tự động đăng xuất.
             </p>
           </div>
 

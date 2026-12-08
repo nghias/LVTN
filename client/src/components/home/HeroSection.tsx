@@ -88,7 +88,7 @@ export default function HeroSection({
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => onScrollToSection("tin-dang")}
+              onClick={() => onScrollToSection("danh-sach-phong")}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
             >
               <Search className="w-4 h-4 shrink-0" />

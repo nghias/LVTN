@@ -1,13 +1,15 @@
-// src/components/home/home.data.ts
+// client/src/components/home/home.data.ts
 import { KhuTroSummary } from "@/services/home.service";
 
 const RAW_ENV_URL =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
 const API_ROOT = RAW_ENV_URL.replace(/\/auth\/?$/, "").replace(/\/$/, "");
 
-export const PUBLIC_TIN_DANG_URL = API_ROOT.endsWith("/api")
-  ? `${API_ROOT}/tin-dang/public`
-  : `${API_ROOT}/api/tin-dang/public`;
+export const PUBLIC_PHONG_URL = API_ROOT.endsWith("/api")
+  ? `${API_ROOT}/phong-tro/public/phong`
+  : `${API_ROOT}/api/phong-tro/public/phong`;
+
+export const PUBLIC_TIN_DANG_URL = PUBLIC_PHONG_URL;
 
 export type TrangThaiTin = "DangHienThi" | "DaAn" | "HetHan";
 
@@ -24,6 +26,7 @@ export interface TinDangItem {
   TenPhong: string;
   DienTich: number;
   Gia: number;
+  SoNguoiToiDa?: number;
   TrangThaiPhong: string;
   MaKhu: number;
   TenKhu: string;

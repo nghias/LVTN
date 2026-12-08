@@ -3,7 +3,12 @@
 
 import React, { useState, useEffect, useMemo, FormEvent } from 'react';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
-import { KhuTroOption, PhongOption } from '@/services/tienIch.service';
+import {
+  KhuTroOption,
+  PhongTienIchOption,
+  TienIchPayload,
+} from '@/services/tienIch.service';
+import { TienIchStatus } from '@/types/phongTro.type';
 import {
   Validators,
   useFormValidation,
@@ -19,20 +24,17 @@ interface TienIchFormProps {
   initialData?: {
     tenTI?: string;
     moTa?: string;
+    trangThai?: TienIchStatus;
     selectedRoomIds?: number[];
   };
   khuTroList: KhuTroOption[];
-  phongList: PhongOption[];
+  phongList: PhongTienIchOption[];
   loadingRooms?: boolean;
   userRole?: string;
   submitting: boolean;
   submitLabel: string;
   submittingLabel?: string;
-  onSubmit: (payload: {
-    TenTI: string;
-    MoTa: string;
-    PhongApDung: number[];
-  }) => Promise<void>;
+  onSubmit: (payload: TienIchPayload) => Promise<void>;
 }
 
 export default function TienIchForm({
@@ -48,6 +50,9 @@ export default function TienIchForm({
 }: TienIchFormProps) {
   const [tenTI, setTenTI] = useState<string>(initialData?.tenTI || '');
   const [moTa, setMoTa] = useState<string>(initialData?.moTa || '');
+  const [trangThai, setTrangThai] = useState<TienIchStatus>(
+    initialData?.trangThai || 'DangSuDung'
+  );
   const [selectedRoomIds, setSelectedRoomIds] = useState<number[]>(
     initialData?.selectedRoomIds || []
   );
@@ -63,12 +68,12 @@ export default function TienIchForm({
     if (!initialData) return;
     if (initialData.tenTI !== undefined) setTenTI(initialData.tenTI);
     if (initialData.moTa !== undefined) setMoTa(initialData.moTa);
+    if (initialData.trangThai !== undefined) setTrangThai(initialData.trangThai);
     if (initialData.selectedRoomIds !== undefined) {
       setSelectedRoomIds(initialData.selectedRoomIds);
     }
   }, [initialData]);
 
-  // Khai báo bộ luật validation cho Tên tiện ích & Mô tả
   const validationRules = useMemo(
     () => ({
       tenTI: [
@@ -112,17 +117,43 @@ export default function TienIchForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-
-    // Kiểm tra toàn bộ các trường input và hiện thẻ <small> dưới từng ô bị lỗi
-    if (!validateAll({ tenTI, moTa })) {
-      return;
-    }
+    if (!validateAll({ tenTI, moTa })) return;
 
     await onSubmit({
       TenTI: tenTI.trim(),
       MoTa: moTa.trim(),
+      TrangThai: trangThai,
       PhongApDung: selectedRoomIds,
     });
+  };
+
+  const renderRoomBadge = (status: PhongTienIchOption['TrangThai']) => {
+    if (status === 'Trong') {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-emerald-100 text-emerald-700">
+          Trống
+        </span>
+      );
+    }
+    if (status === 'DaDatCoc') {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-orange-100 text-orange-700">
+          Đang cọc
+        </span>
+      );
+    }
+    if (status === 'DangThue') {
+      return (
+        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-sky-100 text-sky-700">
+          Đang thuê
+        </span>
+      );
+    }
+    return (
+      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 bg-amber-100 text-amber-700">
+        Bảo trì
+      </span>
+    );
   };
 
   return (
@@ -131,22 +162,37 @@ export default function TienIchForm({
       noValidate
       className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
     >
-      <FormField label="Tên tiện ích" required error={errors.tenTI}>
-        <input
-          type="text"
-          value={tenTI}
-          onChange={(e) => {
-            const val = e.target.value;
-            setTenTI(val);
-            if (errors.tenTI) validateField('tenTI', val);
-          }}
-          onBlur={() => validateField('tenTI', tenTI)}
-          placeholder="VD: Gác lửng, Máy lạnh, Tủ lạnh mini, Giờ giấc tự do..."
-          className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none transition ${inputErrorClass(
-            errors.tenTI
-          )}`}
-        />
-      </FormField>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="sm:col-span-2">
+          <FormField label="Tên tiện ích" required error={errors.tenTI}>
+            <input
+              type="text"
+              value={tenTI}
+              onChange={(e) => {
+                const val = e.target.value;
+                setTenTI(val);
+                if (errors.tenTI) validateField('tenTI', val);
+              }}
+              onBlur={() => validateField('tenTI', tenTI)}
+              placeholder="VD: Gác lửng, Máy lạnh, Tủ lạnh mini, Giờ giấc tự do..."
+              className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none transition ${inputErrorClass(
+                errors.tenTI
+              )}`}
+            />
+          </FormField>
+        </div>
+
+        <FormField label="Trạng thái áp dụng">
+          <select
+            value={trangThai}
+            onChange={(e) => setTrangThai(e.target.value as TienIchStatus)}
+            className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+          >
+            <option value="DangSuDung">Đang sử dụng</option>
+            <option value="NgungSuDung">Ngừng sử dụng (Ẩn chọn mới)</option>
+          </select>
+        </FormField>
+      </div>
 
       <FormField
         label="Mô tả chi tiết"
@@ -272,8 +318,8 @@ export default function TienIchForm({
                     <input
                       type="checkbox"
                       checked={isChecked}
-                      onChange={() => {}}
-                      className="w-4 h-4 accent-teal-600 cursor-pointer shrink-0"
+                      readOnly
+                      className="w-4 h-4 accent-teal-600 pointer-events-none shrink-0"
                     />
                     <div className="min-w-0">
                       <p className="text-xs font-bold text-slate-900 truncate">
@@ -285,21 +331,7 @@ export default function TienIchForm({
                     </div>
                   </div>
 
-                  <span
-                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                      room.TrangThai === 'Trong'
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : room.TrangThai === 'DangThue'
-                        ? 'bg-sky-100 text-sky-700'
-                        : 'bg-amber-100 text-amber-700'
-                    }`}
-                  >
-                    {room.TrangThai === 'Trong'
-                      ? 'Trống'
-                      : room.TrangThai === 'DangThue'
-                      ? 'Đang thuê'
-                      : 'Bảo trì'}
-                  </span>
+                  {renderRoomBadge(room.TrangThai)}
                 </div>
               );
             })}

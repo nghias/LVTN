@@ -8,32 +8,46 @@ import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
 import {
   dienNuocService,
-  ChiSoDienNuocItem,
+  DienNuocKhuOption,
   GiaDienNuocItem,
-  KhuTroOption,
+  ChiSoDienNuocItem,
   PhongDienNuocOption,
 } from '@/services/dienNuoc.service';
+
+const getCurrentMonthLocal = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+};
+
+const DEFAULT_GIA_HIEN_TAI: GiaDienNuocItem = {
+  MaGia: 1,
+  MaKhu: null,
+  TenKhu: null,
+  GiaDien: 3800,
+  GiaNuoc: 18000,
+  NgayApDung: '2026-08-01',
+  GhiChu: null,
+  DeletedAt: null,
+  PhamViApDung: 'ToanHeThong',
+  TenPhamVi: 'Toàn hệ thống',
+};
 
 export default function QuanLyDienNuocPage() {
   const router = useRouter();
   const { showConfirm, showSuccess, showError } = useAlertModal();
 
-  const getCurrentMonth = () => new Date().toISOString().slice(0, 7);
-
   const [danhSach, setDanhSach] = useState<ChiSoDienNuocItem[]>([]);
   const [latestMonthFromDB, setLatestMonthFromDB] = useState<string>('');
-  const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
+  const [khuTroList, setKhuTroList] = useState<DienNuocKhuOption[]>([]);
   const [phongList, setPhongList] = useState<PhongDienNuocOption[]>([]);
-  const [giaHienTai, setGiaHienTai] = useState<GiaDienNuocItem>({
-    MaGia: 1,
-    GiaDien: 3800,
-    GiaNuoc: 18000,
-    NgayApDung: '2026-08-01',
-  });
+  const [giaHienTai, setGiaHienTai] =
+    useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<string>('');
   const [selectedMaPhong, setSelectedMaPhong] = useState<string>('');
-  const [thangNam, setThangNam] = useState<string>(() => getCurrentMonth());
+  const [thangNam, setThangNam] = useState<string>(() => getCurrentMonthLocal());
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -44,7 +58,7 @@ export default function QuanLyDienNuocPage() {
 
   const formatDateVN = (dateStr: string) => {
     if (!dateStr) return '';
-    const parts = dateStr.split('-');
+    const parts = dateStr.slice(0, 10).split('-');
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
     return dateStr;
   };
@@ -71,7 +85,7 @@ export default function QuanLyDienNuocPage() {
         if (res.phongList) setPhongList(res.phongList);
         if (res.giaHienTai) setGiaHienTai(res.giaHienTai);
       } else {
-        showError('Không thể tải danh sách chỉ số điện nước.');
+        showError(res.message || 'Không thể tải danh sách chỉ số điện nước.');
       }
     } catch {
       showError('Lỗi kết nối máy chủ.');
@@ -100,7 +114,7 @@ export default function QuanLyDienNuocPage() {
         if (allRows.length > 0) {
           const newestMonth = allRows[0].NgayGhi
             ? allRows[0].NgayGhi.slice(0, 7)
-            : getCurrentMonth();
+            : getCurrentMonthLocal();
 
           setLatestMonthFromDB(newestMonth);
           setThangNam(newestMonth);
@@ -113,7 +127,7 @@ export default function QuanLyDienNuocPage() {
           setDanhSach([]);
         }
       } else {
-        showError('Không thể tải danh sách chỉ số điện nước.');
+        showError(res.message || 'Không thể tải danh sách chỉ số điện nước.');
       }
     } catch {
       showError('Lỗi kết nối máy chủ.');
@@ -167,10 +181,10 @@ export default function QuanLyDienNuocPage() {
         try {
           const res = await dienNuocService.deleteChiSo(item.MaCS);
           if (res.success) {
-            showSuccess('Đã xóa chỉ số điện nước thành công!');
+            showSuccess(res.message || 'Đã xóa chỉ số điện nước thành công!');
             fetchDanhSach();
           } else {
-            showError('Không thể xóa chỉ số điện nước.');
+            showError(res.message || 'Không thể xóa chỉ số điện nước.');
           }
         } catch {
           showError('Lỗi kết nối khi xóa chỉ số điện nước.');
@@ -199,7 +213,7 @@ export default function QuanLyDienNuocPage() {
                   Quản Lý Chỉ Số & Đơn Giá Điện Nước
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Ghi nhận, tra cứu lịch sử chỉ số tiêu thụ điện, nước và quản lý đơn giá điện nước.
+                  Ghi nhận, tra cứu lịch sử chỉ số tiêu thụ điện, nước và quản lý đơn giá điện nước đa cơ sở.
                 </p>
               </div>
 
@@ -253,19 +267,22 @@ export default function QuanLyDienNuocPage() {
                 </span>
               </div>
 
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between">
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
                 <div>
                   <span className="text-xs font-bold text-slate-600 uppercase">
-                    Ngày bắt đầu áp dụng
+                    Mốc giá áp dụng
                   </span>
                   <p className="text-base sm:text-lg font-bold text-slate-900 mt-1">
                     {formatDateVN(giaHienTai.NgayApDung)}
+                  </p>
+                  <p className="text-[11px] font-semibold text-slate-500 mt-0.5">
+                    Phạm vi: {giaHienTai.TenPhamVi || 'Toàn hệ thống'}
                   </p>
                 </div>
                 <button
                   type="button"
                   onClick={() => router.push('/chuTro/dienNuoc/giaDienNuoc')}
-                  className="text-xs font-bold text-teal-700 hover:underline cursor-pointer"
+                  className="text-xs font-bold text-teal-700 hover:underline cursor-pointer shrink-0"
                 >
                   Đổi đơn giá →
                 </button>
@@ -345,18 +362,14 @@ export default function QuanLyDienNuocPage() {
                     onChange={(e) => {
                       const val = e.target.value;
                       const safeMonth =
-                        val || latestMonthFromDB || getCurrentMonth();
+                        val || latestMonthFromDB || getCurrentMonthLocal();
                       setThangNam(safeMonth);
-                      try {
-                        fetchDanhSach({
-                          maKhu: selectedMaKhu,
-                          maPhong: selectedMaPhong,
-                          thangNam: safeMonth,
-                          search,
-                        });
-                      } catch {
-                        showError('Không thể tải dữ liệu theo kỳ ghi đã chọn.');
-                      }
+                      fetchDanhSach({
+                        maKhu: selectedMaKhu,
+                        maPhong: selectedMaPhong,
+                        thangNam: safeMonth,
+                        search,
+                      });
                     }}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                   />

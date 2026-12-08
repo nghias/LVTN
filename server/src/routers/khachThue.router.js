@@ -17,7 +17,7 @@ const {
 router.use(verifyToken);
 router.use(authorizeRoles('ChuTro', 'QuanLy'));
 
-// Danh sách & Chi tiết khách thuê
+// Danh sách (hỗ trợ ?status=active|archived|all) & Chi tiết khách thuê
 router.get('/danh-sach', KhachThueController.getList);
 router.get('/:maND', KhachThueController.getDetail);
 
@@ -27,10 +27,13 @@ router.post('/', KhachThueController.create);
 // Sửa thông tin tài khoản khách thuê
 router.put('/:maND', KhachThueController.update);
 
-// Cấp lại mật khẩu cho khách thuê
+// Cấp lại mật khẩu cho khách thuê (tự thu hồi JWT cũ)
 router.put('/:maND/cap-lai-mat-khau', KhachThueController.resetPassword);
 
-// Xóa tài khoản khách thuê
+// Xóa mềm (nếu có dữ liệu liên kết) hoặc Xóa cứng (nếu tài khoản trắng)
 router.delete('/:maND', KhachThueController.delete);
+
+// Khôi phục tài khoản khách thuê từ mục Lưu trữ
+router.patch('/:maND/restore', KhachThueController.restore);
 
 module.exports = router;

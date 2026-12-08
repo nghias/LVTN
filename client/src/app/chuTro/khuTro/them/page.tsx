@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import KhuTroForm from '@/components/phongTro/khuTro/KhuTroForm';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { PhongTroService } from '@/services/phongTro.service';
+import { KhuTroService } from '@/services/khuTro.service';
 import { QuanLyUserItem } from '@/types/phongTro.type';
 
 export default function ThemKhuTroPage() {
@@ -15,10 +15,12 @@ export default function ThemKhuTroPage() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    PhongTroService.getDanhSachQuanLy()
+    KhuTroService.getDanhSachQuanLy()
       .then((res) => setQuanLyList(res.data || []))
-      .catch(() => {});
-  }, []);
+      .catch((err: unknown) => {
+        if (err instanceof Error) showError(err.message);
+      });
+  }, [showError]);
 
   return (
     <FormPageLayout
@@ -29,17 +31,28 @@ export default function ThemKhuTroPage() {
     >
       {() => (
         <KhuTroForm
-          initialData={{ maND: quanLyList[0]?.MaND || 2 }}
+          initialData={{
+            maND: quanLyList[0]?.MaND || 0,
+            trangThai: 'HoatDong',
+          }}
           quanLyList={quanLyList}
+          canChangeManager
+          canChangeStatus
+          cancelHref="/chuTro/khuTro"
           submitting={submitting}
           submitLabel="Lưu Cơ Sở"
           onSubmit={async (payload) => {
             try {
               setSubmitting(true);
-              await PhongTroService.createKhuTro(payload);
-              showSuccess('Thêm cơ sở mới thành công!', 'Thành công', 1.5, () => {
-                router.push('/chuTro/khuTro');
-              });
+              await KhuTroService.create(payload);
+              showSuccess(
+                'Thêm cơ sở mới thành công!',
+                'Thành công',
+                1.5,
+                () => {
+                  router.push('/chuTro/khuTro');
+                }
+              );
             } catch (err: unknown) {
               if (err instanceof Error) showError(err.message);
             } finally {

@@ -1,3 +1,4 @@
+// client/src/app/taiKhoan/doiMatKhau/page.tsx
 'use client';
 
 import { useState, FormEvent } from 'react';
@@ -62,7 +63,7 @@ export default function DoiMatKhauPage() {
 
     try {
       setSubmitting(true);
-      await AuthService.changePassword({
+      const res = await AuthService.changePassword({
         matKhauCu: oldPass,
         matKhauMoi: newPass,
       });
@@ -72,7 +73,16 @@ export default function DoiMatKhauPage() {
       setOldPass('');
       setNewPass('');
       setConfirmPass('');
-      showSuccess('Cập nhật mật khẩu mới thành công!', 'Thành công', 2);
+
+      showSuccess(
+        res?.message ||
+          'Đổi mật khẩu thành công! Vui lòng đăng nhập lại bằng mật khẩu mới.',
+        'Thành công',
+        2,
+        () => {
+          router.replace('/auth');
+        }
+      );
     } catch (err: unknown) {
       const safeMsg =
         err instanceof Error
@@ -145,6 +155,7 @@ export default function DoiMatKhauPage() {
                 <p className="text-xs text-slate-500 mt-1">
                   Cập nhật mật khẩu định kỳ cho tài khoản{' '}
                   <span className="font-bold text-slate-700">{user.TenTK}</span>.
+                  Sau khi đổi mật khẩu, hệ thống sẽ đăng xuất toàn bộ phiên cũ để bảo mật.
                 </p>
               </div>
 

@@ -7,11 +7,19 @@ const getApiBaseUrl = () => {
 
 const API_URL = getApiBaseUrl();
 
+export type KhachThueListStatus = 'active' | 'archived' | 'all';
+export type KhachThueAccountStatus = 'HoatDong' | 'BiKhoa' | 'NgungHoatDong';
+
 export interface KhachThueItem {
   MaND: number;
   TenTK: string;
   Quyen: string;
-  MaTT?: number | null;
+  TrangThai?: KhachThueAccountStatus | string;
+  TokenVersion?: number;
+  CreatedAt?: string | null;
+  UpdatedAt?: string | null;
+  DeletedAt?: string | null;
+  MaTTCN?: number | null;
   HoTen: string;
   GioiTinh?: string | null;
   NamSinh?: number | string | null;
@@ -28,8 +36,11 @@ export interface KhachThueItem {
   TenKhu?: string | null;
   MaHDT?: number | null;
   TrangThaiHD?: string | null;
+  MaCTHDT?: number | null;
   VaiTro?: string | number | null;
+  MaHSTT?: number | null;
   TamTru?: string | null;
+  TrangThaiTamTru?: string | null;
   NgayVao?: string | null;
   NgayDi?: string | null;
 }
@@ -48,6 +59,7 @@ export interface KhachThuePayload {
   NgheNghiep?: string;
   MatKhau?: string;
   Quyen?: 'KhachThue' | 'QuanLy' | string;
+  TrangThai?: KhachThueAccountStatus;
 }
 
 export interface CreateKhachThueResponse {
@@ -60,16 +72,35 @@ export interface CreateKhachThueResponse {
   };
 }
 
+export interface DeleteKhachThueResponse {
+  success: boolean;
+  message: string;
+  data?: {
+    mode: 'soft' | 'hard';
+    MaND: number;
+    linkedDetails?: Record<string, boolean>;
+  };
+}
+
+export interface RestoreKhachThueResponse {
+  success: boolean;
+  message: string;
+  data?: {
+    MaND: number;
+  };
+}
+
 const getAuthHeaders = (): HeadersInit => {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
   };
   if (typeof window !== 'undefined') {
     const token =
-      localStorage.getItem('token') ||
       localStorage.getItem('accessToken') ||
+      localStorage.getItem('token') ||
+      sessionStorage.getItem('accessToken') ||
       sessionStorage.getItem('token');
-    if (token) {
+    if (token && token !== 'undefined' && token !== 'null') {
       headers['Authorization'] = `Bearer ${token}`;
     }
   }
@@ -81,11 +112,15 @@ export const KhachThueService = {
     maKhu?: string | number;
     trangThaiPhong?: string;
     keyword?: string;
+    status?: KhachThueListStatus;
   }): Promise<KhachThueItem[]> => {
     const query = new URLSearchParams();
     if (params?.maKhu) query.set('maKhu', String(params.maKhu));
-    if (params?.trangThaiPhong) query.set('trangThaiPhong', params.trangThaiPhong);
+    if (params?.trangThaiPhong) {
+      query.set('trangThaiPhong', params.trangThaiPhong);
+    }
     if (params?.keyword) query.set('keyword', params.keyword);
+    if (params?.status) query.set('status', params.status);
 
     const qs = query.toString();
     const url = `${API_URL}/khach-thue/danh-sach${qs ? `?${qs}` : ''}`;
@@ -94,12 +129,17 @@ export const KhachThueService = {
       method: 'GET',
       headers: getAuthHeaders(),
       credentials: 'include',
+      cache: 'no-store',
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.message || 'Không thể tải danh sách khách thuê');
     }
-    return Array.isArray(data.data) ? data.data : Array.isArray(data) ? data : [];
+    return Array.isArray(data.data)
+      ? data.data
+      : Array.isArray(data)
+      ? data
+      : [];
   },
 
   getDetail: async (maND: number | string): Promise<KhachThueItem> => {
@@ -107,6 +147,7 @@ export const KhachThueService = {
       method: 'GET',
       headers: getAuthHeaders(),
       credentials: 'include',
+      cache: 'no-store',
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -115,7 +156,9 @@ export const KhachThueService = {
     return data.data || data;
   },
 
-  create: async (payload: KhachThuePayload): Promise<CreateKhachThueResponse> => {
+  create: async (
+    payload: KhachThuePayload
+  ): Promise<CreateKhachThueResponse> => {
     const res = await fetch(`${API_URL}/khach-thue`, {
       method: 'POST',
       headers: getAuthHeaders(),
@@ -157,7 +200,7 @@ export const KhachThueService = {
     return data;
   },
 
-  delete: async (maND: number | string) => {
+  delete: async (maND: number | string): Promise<DeleteKhachThueResponse> => {
     const res = await fetch(`${API_URL}/khach-thue/${maND}`, {
       method: 'DELETE',
       headers: getAuthHeaders(),
@@ -166,6 +209,21 @@ export const KhachThueService = {
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
       throw new Error(data.message || 'Xóa khách thuê thất bại');
+    }
+    return data;
+  },
+
+  restore: async (
+    maND: number | string
+  ): Promise<RestoreKhachThueResponse> => {
+    const res = await fetch(`${API_URL}/khach-thue/${maND}/restore`, {
+      method: 'PATCH',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(data.message || 'Khôi phục tài khoản khách thuê thất bại');
     }
     return data;
   },

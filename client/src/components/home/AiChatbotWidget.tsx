@@ -1,4 +1,4 @@
-// src/components/home/AiChatbotWidget.tsx
+// client/src/components/home/AiChatbotWidget.tsx
 "use client";
 
 import { useState, useEffect, useRef, useMemo } from "react";
@@ -48,7 +48,7 @@ export default function AiChatbotWidget({
     return unsubscribe;
   }, []);
 
-  // Nếu từ nút "Nhờ AI tư vấn chọn phòng" ở HeroSection truyền isOpen=true xuống thì đồng bộ mở luôn
+  // Nếu từ nút "Nhờ AI chọn phòng" ở HeroSection truyền isOpen=true xuống thì đồng bộ mở luôn
   useEffect(() => {
     if (externalIsOpen === true && !chatState.isOpen) {
       aiChatService.setOpen(true);
@@ -81,7 +81,7 @@ export default function AiChatbotWidget({
       "Hiện có những phòng nào đang trống?",
       "Các tiện ích đi kèm trong phòng gồm những gì?",
       "Bảng phí dịch vụ (Wifi, rác, giữ xe) tính thế nào?",
-      "Đơn giá điện nước IoT tính như thế nào?",
+      "Đơn giá điện nước hiện tại tính như thế nào?",
       "Phòng nào hiện có Máy lạnh và Gác lửng?",
     ];
 
@@ -132,21 +132,26 @@ export default function AiChatbotWidget({
     }
   }, [chatMessages, isChatVisible, isAiTyping]);
 
-  // Chuyển sang trang chi tiết tin đăng mà VẪN GIỮ NGUYÊN lịch sử & khung chat
+  // Chuyển thẳng sang trang chi tiết phòng (/phong/[MaPhong]) và giữ nguyên lịch sử chat
   const handleViewRoomDetail = (roomFromAi: TinDangItem) => {
     const matchedInHome = tinDangList.find(
       (t) =>
         Number(t.MaPhong) === Number(roomFromAi.MaPhong) ||
-        Number(t.MaTin) === Number(roomFromAi.MaTin)
+        (roomFromAi.MaTin && Number(t.MaTin) === Number(roomFromAi.MaTin))
     );
 
-    const maTin = matchedInHome?.MaTin || roomFromAi.MaTin;
-    if (maTin) {
+    const roomId =
+      matchedInHome?.MaPhong ||
+      roomFromAi.MaPhong ||
+      matchedInHome?.MaTin ||
+      roomFromAi.MaTin;
+
+    if (roomId) {
       aiChatService.setOpen(true);
-      router.push(`/tinDang/${maTin}`);
+      router.push(`/phong/${roomId}`);
     } else {
       document
-        .getElementById("tin-dang")
+        .getElementById("danh-sach-phong")
         ?.scrollIntoView({ behavior: "smooth" });
     }
   };
@@ -219,13 +224,13 @@ export default function AiChatbotWidget({
                 >
                   {msg.text}
 
-                  {/* Nút mở Trang chi tiết tin đăng của phòng */}
+                  {/* Nút mở Trang chi tiết phòng */}
                   {msg.sender === "ai" &&
                     msg.suggestedRooms &&
                     msg.suggestedRooms.length > 0 && (
                       <div className="mt-3 pt-2.5 border-t border-slate-100 flex flex-col gap-2">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-teal-700">
-                          Phòng trống gợi ý (Bấm để xem chi tiết tin đăng):
+                          Phòng trống gợi ý (Bấm để xem chi tiết & đặt cọc):
                         </span>
                         {msg.suggestedRooms.map((room) => (
                           <button
@@ -244,7 +249,7 @@ export default function AiChatbotWidget({
                               </div>
                             </div>
                             <span className="px-2.5 py-1 rounded-full bg-[#00FFCC] group-hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-[10px] font-bold shrink-0 transition">
-                              Xem tin đăng →
+                              Xem phòng →
                             </span>
                           </button>
                         ))}
@@ -258,7 +263,6 @@ export default function AiChatbotWidget({
               </div>
             ))}
 
-            {/* Chỉ hiển thị 1 dòng ngắn gọn khi AI đang tìm câu trả lời */}
             {isAiTyping && (
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-white border border-teal-200 w-fit max-w-full shadow-2xs">
                 <span className="w-2 h-2 rounded-full bg-teal-500 animate-ping shrink-0" />

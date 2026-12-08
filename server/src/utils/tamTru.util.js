@@ -2,7 +2,13 @@
 const { decryptAES } = require('./crypto.util');
 
 const TRANG_THAI_TAM_TRU_CON_HIEU_LUC = ['DaDangKy', 'DaGiaHan'];
-const TRANG_THAI_TAM_TRU_DA_HUY = ['DaHuy', 'DaHuyTamTru'];
+const TRANG_THAI_TAM_TRU_DA_HUY = ['DaHuyTamTru', 'DaHuy'];
+const TRANG_THAI_HOP_DONG_DA_DONG = [
+  'HetHan',
+  'DaThanhLy',
+  'DaChuyenPhong',
+  'DaHuy',
+];
 
 // Giải mã AES-256 an toàn (nếu dữ liệu cũ chưa mã hóa thì giữ nguyên)
 function safeDecrypt(val) {
@@ -56,7 +62,6 @@ function tinhSoNgayConLaiVN(ngayKT, todayVN = getTodayVN()) {
 function vuotQua24Thang(ngayBD, ngayKT) {
   if (!isValidDateStr(ngayBD) || !isValidDateStr(ngayKT)) return false;
   const [y, m, d] = ngayBD.split('-').map(Number);
-  // Cộng đúng 24 tháng (xử lý an toàn ngày 29/02 năm nhuận)
   const maxDate = new Date(Date.UTC(y + 2, m - 1, d));
   if (maxDate.getUTCMonth() !== m - 1) {
     maxDate.setUTCDate(0);
@@ -73,16 +78,25 @@ function isTamTruDaHuy(tamTru) {
   return TRANG_THAI_TAM_TRU_DA_HUY.includes(tamTru);
 }
 
-// Chỉ bật "Cần hủy tạm trú" khi thỏa ĐỒNG THỜI 4 điều kiện:
-// 1. Đang có tạm trú hợp lệ (DaDangKy / DaGiaHan)
-// 2. Chưa nối tiếp sang hợp đồng mới tại cùng phòng (!MaHDTKeTiep)
-// 3. Hợp đồng đã kết thúc/quá hạn HOẶC khách đã chuyển đi thực tế (NgayDi <= todayVN)
-// 4. Thời hạn tạm trú vẫn còn hiệu lực (NgayKTTamTru IS NULL hoặc NgayKTTamTru >= todayVN)
+// Xác định bản ghi có đang cần xóa tạm trú trên VNeID/DVC hay không
 function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
-  if (!row || !isTamTruConHieuLuc(row.TamTru)) return false;
+  if (!row) return false;
+
+  // Chuẩn V2: nghiệp vụ Thanh lý / Rời phòng / Chuyển khác cơ sở đã bật cờ CanXoaTamTru trong HoSoTamTru
+  if (row.TamTru === 'CanXoaTamTru') {
+    if (row.NgayKTTamTru && String(row.NgayKTTamTru).slice(0, 10) < todayVN) {
+      return false;
+    }
+    return true;
+  }
+
+  // Fallback tính động cho các HĐ tự động hết hạn theo lịch nhưng vẫn còn hạn tạm trú dài hơn HĐ
+  if (!isTamTruConHieuLuc(row.TamTru)) return false;
   if (row.MaHDTKeTiep) return false;
 
-  const hopDongDaKetThuc = ['HetHan', 'DaHuy'].includes(row.TrangThaiHopDong);
+  const hopDongDaKetThuc = TRANG_THAI_HOP_DONG_DA_DONG.includes(
+    row.TrangThaiHopDong
+  );
   const hopDongQuaHan = Boolean(
     row.NgayKTHopDong && String(row.NgayKTHopDong).slice(0, 10) < todayVN
   );
@@ -90,7 +104,6 @@ function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
 
   if (!hopDongDaKetThuc && !hopDongQuaHan && !daChuyenDi) return false;
 
-  // Tạm trú đã quá NgayKTTamTru thì đã tự chấm dứt hiệu lực pháp lý -> không bắt hủy nữa
   if (row.NgayKTTamTru && String(row.NgayKTTamTru).slice(0, 10) < todayVN) {
     return false;
   }
@@ -98,11 +111,14 @@ function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
   return true;
 }
 
-// Tính đầy đủ các cờ trạng thái phục vụ cả Backend và Frontend
+// Tính đầy đủ các cờ trạng thái phục vụ cả Backend và Frontend (tương thích V2)
 function computeTamTruDerived(row, todayVN = getTodayVN()) {
   const soNgayConLai = tinhSoNgayConLaiVN(row.NgayKTTamTru, todayVN);
-  const daChuyenTiep = Boolean(row.MaHDTKeTiep);
+  const daChuyenTiep =
+    row.TamTru === 'DaChuyenTiep' || Boolean(row.MaHDTKeTiep);
+  const daKetThuc = row.TamTru === 'DaKetThuc';
   const daChuyenDi = isMemberMovedOut(row.NgayDi, todayVN);
+
   const hopDongDangHieuLuc =
     row.TrangThaiHopDong === 'ConHieuLuc' &&
     (!row.NgayKTHopDong || String(row.NgayKTHopDong).slice(0, 10) >= todayVN) &&
@@ -111,7 +127,12 @@ function computeTamTruDerived(row, todayVN = getTodayVN()) {
   const dangCoTamTru = isTamTruConHieuLuc(row.TamTru);
   const daHuy = isTamTruDaHuy(row.TamTru);
   const daHetHanTamTru =
-    dangCoTamTru && soNgayConLai !== null && soNgayConLai < 0;
+    !daChuyenTiep &&
+    !daHuy &&
+    !daKetThuc &&
+    ((dangCoTamTru && soNgayConLai !== null && soNgayConLai < 0) ||
+      row.TamTru === 'HetHan');
+
   const sapHetHanTamTru =
     hopDongDangHieuLuc &&
     dangCoTamTru &&
@@ -119,34 +140,44 @@ function computeTamTruDerived(row, todayVN = getTodayVN()) {
     soNgayConLai !== null &&
     soNgayConLai >= 0 &&
     soNgayConLai <= 30;
+
   const canHuyTamTru = checkCanHuyTamTru(row, todayVN);
+
   const canCapNhatChuHo = Boolean(
-    hopDongDangHieuLuc && row.DaDoiDaiDien && row.TamTru === 'ChuaDangKy'
+    hopDongDangHieuLuc &&
+      !daChuyenTiep &&
+      (row.TamTru === 'CanCapNhat' ||
+        (row.DaDoiDaiDien && row.TamTru === 'ChuaDangKy'))
   );
+
   const canGiaHanTamTru = Boolean(
     hopDongDangHieuLuc &&
       !daChuyenTiep &&
-      (daHetHanTamTru || sapHetHanTamTru || row.TamTru === 'HetHan')
+      (daHetHanTamTru || sapHetHanTamTru)
   );
 
   let trangThaiHienThi = row.TamTru || 'ChuaDangKy';
   if (daChuyenTiep) {
     trangThaiHienThi = 'DaChuyenTiep';
   } else if (daHuy) {
-    trangThaiHienThi = 'DaHuy';
+    trangThaiHienThi = 'DaHuyTamTru';
+  } else if (daKetThuc) {
+    trangThaiHienThi = 'DaKetThuc';
   } else if (canHuyTamTru) {
-    trangThaiHienThi = 'CanHuy';
-  } else if (daHetHanTamTru || row.TamTru === 'HetHan') {
+    trangThaiHienThi = 'CanXoaTamTru';
+  } else if (canCapNhatChuHo) {
+    trangThaiHienThi = 'CanCapNhat';
+  } else if (daHetHanTamTru) {
     trangThaiHienThi = 'HetHan';
   } else if (sapHetHanTamTru) {
     trangThaiHienThi = 'SapHetHan';
-  } else if (canCapNhatChuHo) {
-    trangThaiHienThi = 'CanCapNhat';
   }
 
   return {
     DaChuyenTiep: daChuyenTiep,
+    DaKetThuc: daKetThuc,
     CanHuyTamTru: canHuyTamTru,
+    CanXoaTamTru: canHuyTamTru,
     DaHetHanTamTru: daHetHanTamTru,
     SapHetHanTamTru: sapHetHanTamTru,
     CanGiaHanTamTru: canGiaHanTamTru,
@@ -160,6 +191,7 @@ function computeTamTruDerived(row, todayVN = getTodayVN()) {
 module.exports = {
   TRANG_THAI_TAM_TRU_CON_HIEU_LUC,
   TRANG_THAI_TAM_TRU_DA_HUY,
+  TRANG_THAI_HOP_DONG_DA_DONG,
   safeDecrypt,
   getTodayVN,
   isValidDateStr,

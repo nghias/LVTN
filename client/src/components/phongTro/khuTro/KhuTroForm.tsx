@@ -1,8 +1,7 @@
-// client/src/components/phongTro/KhuTroForm.tsx
 'use client';
 
 import React, { useState, useEffect, useMemo, FormEvent } from 'react';
-import { QuanLyUserItem } from '@/types/phongTro.type';
+import { KhuTroStatus, QuanLyUserItem } from '@/types/phongTro.type';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
 import {
   Validators,
@@ -15,12 +14,15 @@ export interface KhuTroFormValues {
   diaChi: string;
   maND: number;
   moTa: string;
+  trangThai: KhuTroStatus;
 }
 
 interface KhuTroFormProps {
   initialData?: Partial<KhuTroFormValues>;
   quanLyList: QuanLyUserItem[];
   canChangeManager?: boolean;
+  canChangeStatus?: boolean;
+  cancelHref?: string;
   submitting: boolean;
   submitLabel: string;
   onSubmit: (values: {
@@ -28,6 +30,7 @@ interface KhuTroFormProps {
     DiaChi: string;
     MoTa: string;
     MaND: number;
+    TrangThai?: KhuTroStatus;
   }) => Promise<void>;
 }
 
@@ -35,6 +38,8 @@ export default function KhuTroForm({
   initialData,
   quanLyList,
   canChangeManager = true,
+  canChangeStatus = false,
+  cancelHref = '/chuTro/khuTro',
   submitting,
   submitLabel,
   onSubmit,
@@ -42,25 +47,36 @@ export default function KhuTroForm({
   const [tenKhu, setTenKhu] = useState(initialData?.tenKhu || '');
   const [diaChi, setDiaChi] = useState(initialData?.diaChi || '');
   const [moTa, setMoTa] = useState(initialData?.moTa || '');
-  const [maND, setMaND] = useState<number>(initialData?.maND || 2);
+  const [maND, setMaND] = useState<number>(initialData?.maND || 0);
+  const [trangThai, setTrangThai] = useState<KhuTroStatus>(
+    initialData?.trangThai || 'HoatDong'
+  );
 
   useEffect(() => {
-    if (initialData) {
-      if (initialData.tenKhu !== undefined) setTenKhu(initialData.tenKhu);
-      if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
-      if (initialData.moTa !== undefined) setMoTa(initialData.moTa);
-      if (initialData.maND !== undefined && initialData.maND > 0) {
-        setMaND(initialData.maND);
-      }
+    if (!initialData) return;
+    if (initialData.tenKhu !== undefined) setTenKhu(initialData.tenKhu);
+    if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
+    if (initialData.moTa !== undefined) setMoTa(initialData.moTa);
+    if (initialData.maND !== undefined && initialData.maND > 0) {
+      setMaND(initialData.maND);
+    }
+    if (initialData.trangThai !== undefined) {
+      setTrangThai(initialData.trangThai);
     }
   }, [initialData]);
+
+  useEffect(() => {
+    if (maND <= 0 && quanLyList.length > 0) {
+      setMaND(quanLyList[0].MaND);
+    }
+  }, [maND, quanLyList]);
 
   const rules = useMemo(
     () => ({
       tenKhu: [
         Validators.required('tên khu trọ / cơ sở'),
         Validators.minLength('Tên khu trọ', 3),
-        Validators.maxLength('Tên khu trọ', 100),
+        Validators.maxLength('Tên khu trọ', 150),
       ],
       diaChi: [
         Validators.required('địa chỉ chi tiết của khu trọ'),
@@ -69,6 +85,7 @@ export default function KhuTroForm({
       ],
       maND: [Validators.positiveNumber('Người quản lý phụ trách', 1)],
       moTa: [Validators.maxLength('Mô tả khu trọ', 500)],
+      trangThai: [],
     }),
     []
   );
@@ -78,13 +95,17 @@ export default function KhuTroForm({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!validateAll({ tenKhu, diaChi, maND: maND || 1, moTa })) return;
+    const resolvedMaND = maND > 0 ? maND : quanLyList[0]?.MaND || 1;
+    if (!validateAll({ tenKhu, diaChi, maND: resolvedMaND, moTa, trangThai })) {
+      return;
+    }
 
     await onSubmit({
       TenKhu: tenKhu.trim(),
       DiaChi: diaChi.trim(),
       MoTa: moTa.trim(),
-      MaND: maND,
+      MaND: resolvedMaND,
+      ...(canChangeStatus ? { TrangThai: trangThai } : {}),
     });
   };
 
@@ -139,7 +160,7 @@ export default function KhuTroForm({
               setMaND(val);
               validateField('maND', val);
             }}
-            className={`w-full px-4 py-3 border rounded-xl text-sm focus:outline-none transition ${inputErrorClass(
+            className={`w-full px-4 py-3 border rounded-xl text-sm bg-white focus:outline-none transition ${inputErrorClass(
               errors.maND
             )}`}
           >
@@ -148,6 +169,21 @@ export default function KhuTroForm({
                 {ql.HoTen} ({ql.Email})
               </option>
             ))}
+          </select>
+        </FormField>
+      )}
+
+      {canChangeStatus && (
+        <FormField label="Trạng thái hoạt động">
+          <select
+            value={trangThai}
+            onChange={(e) => setTrangThai(e.target.value as KhuTroStatus)}
+            className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+          >
+            <option value="HoatDong">Đang hoạt động (Hiển thị công khai)</option>
+            <option value="NgungHoatDong">
+              Tạm ngừng hoạt động (Ẩn khỏi trang chủ)
+            </option>
           </select>
         </FormField>
       )}
@@ -175,7 +211,7 @@ export default function KhuTroForm({
       </FormField>
 
       <FormActions
-        cancelHref="/chuTro/phongTro"
+        cancelHref={cancelHref}
         submitLabel={submitLabel}
         submitting={submitting}
       />

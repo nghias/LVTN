@@ -39,7 +39,7 @@ const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
   time: "Bây giờ",
 };
 
-// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/tinDang/[id])
+// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/phong/[id])
 let sharedState: SharedChatState = {
   messages: [DEFAULT_WELCOME_MESSAGE],
   dynamicQuestions: [],
@@ -216,7 +216,7 @@ export const aiChatService = {
           : res?.message ||
             "Hiện tại hệ thống tư vấn đang bận, bạn vui lòng thử lại sau giây lát nhé!";
 
-      // Đảm bảo luôn có MaTin = MaPhong để route /tinDang/[MaPhong] hoạt động ổn định
+      // Đảm bảo luôn có MaTin = MaPhong để route /phong/[MaPhong] hoạt động ổn định
       const suggestedRooms =
         res?.success && Array.isArray(res?.data?.suggestedRooms)
           ? res.data.suggestedRooms.map((room) => ({

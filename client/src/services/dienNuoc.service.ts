@@ -1,4 +1,11 @@
 // client/src/services/dienNuoc.service.ts
+import {
+  ArchiveStatusFilter,
+  DeleteModeResult,
+  PhamViApDung,
+} from '../types/phongTro.type';
+import { clearClientAuthToken, getClientAuthToken } from './auth.service';
+
 export interface ChiSoDienNuocItem {
   MaCS: number;
   MaPhong: number;
@@ -8,7 +15,7 @@ export interface ChiSoDienNuocItem {
   SoNuocMoi: number;
   NgayGhi: string;
   TenPhong: string;
-  MaKhu: number;
+  MaKhu: number | null;
   TenKhu: string;
   SoDienTieuThu: number;
   SoNuocTieuThu: number;
@@ -21,12 +28,20 @@ export interface ChiSoDienNuocItem {
 
 export interface GiaDienNuocItem {
   MaGia: number;
-  GiaDien: number | string;
-  GiaNuoc: number | string;
+  MaKhu: number | null;
+  TenKhu: string | null;
+  GiaDien: number;
+  GiaNuoc: number;
   NgayApDung: string;
+  GhiChu: string | null;
+  CreatedAt?: string;
+  DeletedAt: string | null;
+  PhamViApDung: PhamViApDung;
+  TenPhamVi: string;
+  CoTheChinhSua?: boolean;
 }
 
-export interface KhuTroOption {
+export interface DienNuocKhuOption {
   MaKhu: number;
   TenKhu: string;
 }
@@ -37,11 +52,11 @@ export interface PhongDienNuocOption {
   TenPhong: string;
   TrangThai: string;
   TenKhu: string;
-  SoDienGoiY?: number;
-  SoNuocGoiY?: number;
-  NgayGhiGanNhat?: string | null;
-  DaGhiThangNay?: boolean;
-  ChiSoThangNay?: {
+  SoDienGoiY: number;
+  SoNuocGoiY: number;
+  NgayGhiGanNhat: string | null;
+  DaGhiThangNay: boolean;
+  ChiSoThangNay: {
     MaCS: number;
     SoDienCu: number;
     SoDienMoi: number;
@@ -53,9 +68,7 @@ export interface PhongDienNuocOption {
 
 export interface ChiSoPayload {
   MaPhong: number;
-  SoDienCu?: number;
   SoDienMoi: number;
-  SoNuocCu?: number;
   SoNuocMoi: number;
   NgayGhi: string;
 }
@@ -67,207 +80,193 @@ export interface BulkChiSoItemPayload {
 }
 
 export interface GiaDienNuocPayload {
+  MaKhu: number | null;
   GiaDien: number;
   GiaNuoc: number;
   NgayApDung: string;
+  GhiChu?: string | null;
+}
+
+export interface GiaListParams {
+  status?: ArchiveStatusFilter;
+  maKhu?: 'ALL' | 'GLOBAL' | number | string;
 }
 
 export interface DienNuocListResponse {
   success: boolean;
   message?: string;
   data: ChiSoDienNuocItem[];
-  giaHienTai?: GiaDienNuocItem;
-  khuTroList?: KhuTroOption[];
+  giaHienTai?: GiaDienNuocItem | null;
+  khuTroList?: DienNuocKhuOption[];
   phongList?: PhongDienNuocOption[];
 }
 
-const RAW_ENV_URL =
-  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const API_ROOT = RAW_ENV_URL.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
-const DIEN_NUOC_API = API_ROOT.endsWith('/api')
-  ? `${API_ROOT}/dien-nuoc`
-  : `${API_ROOT}/api/dien-nuoc`;
-
-function buildHeaders(): HeadersInit {
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+export interface GiaListResponse {
+  success: boolean;
+  message?: string;
+  data?: {
+    giaHienTai: GiaDienNuocItem | null;
+    lichSuGia: GiaDienNuocItem[];
+    khuTroList?: DienNuocKhuOption[];
   };
-  if (typeof window !== 'undefined') {
-    const token =
-      localStorage.getItem('accessToken') ||
-      localStorage.getItem('token') ||
-      localStorage.getItem('jwt');
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
-  }
-  return headers;
 }
 
-async function parseJsonSafe(res: Response) {
+export interface DienNuocSingleResponse<T> {
+  success: boolean;
+  message?: string;
+  data?: T;
+}
+
+const RAW_API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
+)
+  .replace(/\/auth\/?$/, '')
+  .replace(/\/+$/, '');
+const API_BASE_URL = RAW_API_URL.endsWith('/api')
+  ? RAW_API_URL
+  : `${RAW_API_URL}/api`;
+const DIEN_NUOC_API = `${API_BASE_URL}/dien-nuoc`;
+
+async function requestDienNuoc<T>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const token = getClientAuthToken();
+  const res = await fetch(`${DIEN_NUOC_API}${endpoint}`, {
+    ...options,
+    credentials: 'include',
+    cache: 'no-store',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
+    },
+  });
+
+  if (res.status === 401) {
+    clearClientAuthToken();
+  }
+
   return res.json().catch(() => ({
     success: false,
     message: 'Phản hồi từ máy chủ không hợp lệ.',
-  }));
+  })) as Promise<T>;
 }
 
 export const dienNuocService = {
-  // 1. Lấy danh sách Khu trọ, Phòng (kèm chỉ số cũ khóa cứng & trạng thái ghi theo tháng)
-  getOptions: async (thangNam: string = '') => {
+  getOptions: (thangNam = '') => {
     const qs = thangNam ? `?thangNam=${encodeURIComponent(thangNam)}` : '';
-    const res = await fetch(`${DIEN_NUOC_API}/options${qs}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: buildHeaders(),
-      cache: 'no-store',
-    });
-    return parseJsonSafe(res);
+    return requestDienNuoc<
+      DienNuocSingleResponse<{
+        khuTroList: DienNuocKhuOption[];
+        phongList: PhongDienNuocOption[];
+        giaHienTai: GiaDienNuocItem | null;
+      }>
+    >(`/options${qs}`, { method: 'GET' });
   },
 
-  // 2. Lấy danh sách & lọc chỉ số điện nước (Chủ trọ / Quản lý)
-  getList: async (params?: {
+  getList: (params?: {
     maKhu?: string | number;
     maPhong?: string | number;
     thangNam?: string;
     search?: string;
-  }): Promise<DienNuocListResponse> => {
+  }) => {
     const query = new URLSearchParams();
     if (params?.maKhu) query.set('maKhu', String(params.maKhu));
     if (params?.maPhong) query.set('maPhong', String(params.maPhong));
     if (params?.thangNam) query.set('thangNam', params.thangNam);
     if (params?.search?.trim()) query.set('search', params.search.trim());
-
     const qs = query.toString() ? `?${query.toString()}` : '';
-    const res = await fetch(`${DIEN_NUOC_API}${qs}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: buildHeaders(),
-      cache: 'no-store',
-    });
-    return parseJsonSafe(res);
+    return requestDienNuoc<DienNuocListResponse>(qs, { method: 'GET' });
   },
 
-  // 3. Lấy chi tiết 1 bản ghi chỉ số
-  getById: async (maCS: number | string) => {
-    const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: buildHeaders(),
-      cache: 'no-store',
-    });
-    return parseJsonSafe(res);
-  },
+  getById: (maCS: number | string) =>
+    requestDienNuoc<DienNuocSingleResponse<ChiSoDienNuocItem>>(
+      `/chi-so/${maCS}`,
+      { method: 'GET' }
+    ),
 
-  // 4. Thêm chỉ số điện nước cho 1 phòng
-  createChiSo: async (payload: ChiSoPayload) => {
-    const res = await fetch(`${DIEN_NUOC_API}/chi-so`, {
+  createChiSo: (payload: ChiSoPayload) =>
+    requestDienNuoc<DienNuocSingleResponse<{ MaCS: number }>>('/chi-so', {
       method: 'POST',
-      credentials: 'include',
-      headers: buildHeaders(),
       body: JSON.stringify(payload),
-    });
-    return parseJsonSafe(res);
-  },
+    }),
 
-  // 5. Thêm chỉ số điện nước hàng loạt cho nhiều phòng
-  createBulkChiSo: async (payload: {
+  createBulkChiSo: (payload: {
     NgayGhi: string;
     DanhSachChiSo: BulkChiSoItemPayload[];
-  }) => {
-    const res = await fetch(`${DIEN_NUOC_API}/chi-so/hang-loat`, {
-      method: 'POST',
-      credentials: 'include',
-      headers: buildHeaders(),
-      body: JSON.stringify(payload),
-    });
-    return parseJsonSafe(res);
-  },
+  }) =>
+    requestDienNuoc<DienNuocSingleResponse<{ SoPhongDaLuu: number }>>(
+      '/chi-so/hang-loat',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 
-  // 6. Sửa chỉ số điện nước
-  updateChiSo: async (
+  updateChiSo: (
     maCS: number | string,
     payload: { SoDienMoi: number; SoNuocMoi: number; NgayGhi: string }
-  ) => {
-    const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
+  ) =>
+    requestDienNuoc<DienNuocSingleResponse<null>>(`/chi-so/${maCS}`, {
       method: 'PUT',
-      credentials: 'include',
-      headers: buildHeaders(),
       body: JSON.stringify(payload),
-    });
-    return parseJsonSafe(res);
-  },
+    }),
 
-  // 7. Xóa chỉ số điện nước
-  deleteChiSo: async (maCS: number | string) => {
-    const res = await fetch(`${DIEN_NUOC_API}/chi-so/${maCS}`, {
+  deleteChiSo: (maCS: number | string) =>
+    requestDienNuoc<DienNuocSingleResponse<null>>(`/chi-so/${maCS}`, {
       method: 'DELETE',
-      credentials: 'include',
-      headers: buildHeaders(),
-    });
-    return parseJsonSafe(res);
+    }),
+
+  getGiaList: (params?: GiaListParams) => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set('status', params.status);
+    if (
+      params?.maKhu !== undefined &&
+      params.maKhu !== '' &&
+      params.maKhu !== 'ALL'
+    ) {
+      query.set('maKhu', String(params.maKhu));
+    }
+    const qs = query.toString() ? `?${query.toString()}` : '';
+    return requestDienNuoc<GiaListResponse>(`/gia${qs}`, { method: 'GET' });
   },
 
-  // 8. Lấy đơn giá hiện hành và lịch sử giá điện nước
-  getGiaList: async () => {
-    const res = await fetch(`${DIEN_NUOC_API}/gia`, {
-      method: 'GET',
-      credentials: 'include',
-      headers: buildHeaders(),
-      cache: 'no-store',
-    });
-    return parseJsonSafe(res);
-  },
-
-  // 9. Cập nhật (thêm mốc mới) đơn giá điện nước
-  createGia: async (payload: GiaDienNuocPayload) => {
-    const res = await fetch(`${DIEN_NUOC_API}/gia`, {
+  createGia: (payload: GiaDienNuocPayload) =>
+    requestDienNuoc<DienNuocSingleResponse<GiaDienNuocItem>>('/gia', {
       method: 'POST',
-      credentials: 'include',
-      headers: buildHeaders(),
       body: JSON.stringify(payload),
-    });
-    return parseJsonSafe(res);
-  },
+    }),
 
-  // 10. Sửa mốc đơn giá điện nước
-  updateGia: async (maGia: number | string, payload: GiaDienNuocPayload) => {
-    const res = await fetch(`${DIEN_NUOC_API}/gia/${maGia}`, {
+  updateGia: (maGia: number | string, payload: GiaDienNuocPayload) =>
+    requestDienNuoc<DienNuocSingleResponse<GiaDienNuocItem>>(`/gia/${maGia}`, {
       method: 'PUT',
-      credentials: 'include',
-      headers: buildHeaders(),
       body: JSON.stringify(payload),
-    });
-    return parseJsonSafe(res);
-  },
+    }),
 
-  // 11. Xóa mốc đơn giá điện nước
-  deleteGia: async (maGia: number | string) => {
-    const res = await fetch(`${DIEN_NUOC_API}/gia/${maGia}`, {
+  deleteGia: (maGia: number | string) =>
+    requestDienNuoc<DienNuocSingleResponse<DeleteModeResult>>(`/gia/${maGia}`, {
       method: 'DELETE',
-      credentials: 'include',
-      headers: buildHeaders(),
-    });
-    return parseJsonSafe(res);
-  },
+    }),
 
-  // 12. Lấy danh sách chỉ số điện nước dành riêng cho Người thuê (KhachThue)
-  getMyList: async (params?: {
+  restoreGia: (maGia: number | string) =>
+    requestDienNuoc<DienNuocSingleResponse<GiaDienNuocItem>>(
+      `/gia/${maGia}/restore`,
+      { method: 'PATCH' }
+    ),
+
+  getMyList: (params?: {
     maPhong?: string | number;
     thangNam?: string;
     search?: string;
-  }): Promise<DienNuocListResponse> => {
+  }) => {
     const query = new URLSearchParams();
     if (params?.maPhong) query.set('maPhong', String(params.maPhong));
     if (params?.thangNam) query.set('thangNam', params.thangNam);
     if (params?.search?.trim()) query.set('search', params.search.trim());
-
     const qs = query.toString() ? `?${query.toString()}` : '';
-    const res = await fetch(`${DIEN_NUOC_API}/nguoi-thue${qs}`, {
+    return requestDienNuoc<DienNuocListResponse>(`/nguoi-thue${qs}`, {
       method: 'GET',
-      credentials: 'include',
-      headers: buildHeaders(),
-      cache: 'no-store',
     });
-    return parseJsonSafe(res);
   },
 };

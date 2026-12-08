@@ -4,9 +4,10 @@ const env = require('../app/config/env.config');
 
 const TEN_TK_DOMAIN = '@thexomtro.com.vn';
 const PII_ENCRYPTED_FIELDS = ['CCCD', 'SDT', 'Email', 'NoiCap', 'DiaChi'];
+const PAYOS_ENCRYPTED_FIELDS = ['PayosClientId', 'PayosApiKey', 'PayosChecksumKey'];
 
 // ============================================================================
-// 1. MÃ HÓA 2 CHIỀU AES-256-CBC CHO THÔNG TIN CÁ NHÂN (ThongTinCaNhan)
+// 1. MÃ HÓA 2 CHIỀU AES-256-CBC CHO THÔNG TIN CÁ NHÂN & 3 KHÓA PAYOS
 // ============================================================================
 const ALGORITHM = 'aes-256-cbc';
 
@@ -54,6 +55,29 @@ const decryptAES = (cipherText) => {
     return cipherText;
   }
 };
+
+// Chuẩn hóa & mã hóa 1 khóa PayOS trước khi ghi xuống ThongTinThanhToan
+const encryptPayosValue = (rawValue) => {
+  if (rawValue === null || rawValue === undefined) return null;
+  const trimmed = String(rawValue).trim();
+  if (!trimmed) return null;
+  return encryptAES(trimmed);
+};
+
+// Giải mã tập trung 3 khóa PayOS của 1 bản ghi hoặc danh sách bản ghi
+const decryptPayosRow = (row) => {
+  if (!row || typeof row !== 'object') return row;
+  const cloned = { ...row };
+  for (const field of PAYOS_ENCRYPTED_FIELDS) {
+    if (cloned[field]) {
+      cloned[field] = decryptAES(cloned[field]);
+    }
+  }
+  return cloned;
+};
+
+const decryptPayosList = (rows) =>
+  Array.isArray(rows) ? rows.map(decryptPayosRow) : decryptPayosRow(rows);
 
 // ============================================================================
 // 2. BLIND INDEX (HMAC-SHA256) CHO CCCD, SDT, EMAIL
@@ -150,7 +174,7 @@ const comparePassword = async (plainPassword, hashedPassword) => {
 };
 
 // ============================================================================
-// 5. HMAC-SHA256 CHO MaMoCua (NFC) & TheRaVao.GiaTri (RFID)
+// 5. HMAC-SHA256 CHO MaMoCua (NFC) & TheRaVao (RFID)
 // ============================================================================
 const getAccessHmacSecret = () => {
   const secret = process.env.ACCESS_HMAC_SECRET || env.aesSecretKey;
@@ -198,9 +222,13 @@ const isBcryptHash = (value) =>
 module.exports = {
   TEN_TK_DOMAIN,
   PII_ENCRYPTED_FIELDS,
+  PAYOS_ENCRYPTED_FIELDS,
   isAesEncrypted,
   encryptAES,
   decryptAES,
+  encryptPayosValue,
+  decryptPayosRow,
+  decryptPayosList,
   normalizePiiValue,
   hashPII,
   decryptPiiRow,

@@ -1,4 +1,4 @@
-// client/src/components/home/TinDangSection.tsx
+// client/src/components/home/PhongSection.tsx
 "use client";
 
 import { useMemo, useState, SyntheticEvent } from "react";
@@ -60,7 +60,7 @@ export interface RoomImageObject {
   AnhChinh: number;
 }
 
-interface TinDangSectionProps {
+interface PhongSectionProps {
   tinDangList: TinDangItem[];
   filteredTinDangList: TinDangItem[];
   khuTroList: KhuTroWithContact[];
@@ -103,7 +103,7 @@ const ALL_AREA_OPTIONS = [
   { value: "TREN_30", label: "Trên 30 m²" },
 ];
 
-// Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho TinDangSection & ChiTietTinDangClient)
+// Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho PhongSection & ChiTietPhongClient)
 export function renderTienIchIcon(
   tenTI?: string,
   sizeClass: string = "w-3.5 h-3.5",
@@ -335,7 +335,7 @@ export function extractRoomImageList(tin: TinDangItem): RoomImageObject[] {
   return uniqueList;
 }
 
-export default function TinDangSection({
+export default function PhongSection({
   tinDangList,
   filteredTinDangList,
   khuTroList,
@@ -350,7 +350,7 @@ export default function TinDangSection({
   onResetFilters,
   onSelectContactRoom,
   onSelectDetailRoom,
-}: TinDangSectionProps) {
+}: PhongSectionProps) {
   const [selectedTrangThai, setSelectedTrangThai] = useState<
     "ALL" | "Trong" | "DaDatCoc"
   >("ALL");
@@ -430,7 +430,7 @@ export default function TinDangSection({
     selectedTrangThai !== "ALL";
 
   return (
-    <section id="tin-dang" className="space-y-6">
+    <section id="danh-sach-phong" className="space-y-6">
       {/* Tiêu đề & thống kê trạng thái phòng */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
@@ -624,7 +624,7 @@ export default function TinDangSection({
                   ? (tin as any).DanhSachTienIch
                   : [];
 
-            const detailHref = `/tinDang/${tin.MaPhong || tin.MaTin}`;
+            const detailHref = `/phong/${tin.MaPhong || tin.MaTin}`;
 
             return (
               <article

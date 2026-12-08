@@ -1,82 +1,71 @@
 // server/src/app/models/thongTinThanhToan.model.js
 const db = require('../../database/db');
+const {
+  encryptPayosValue,
+  decryptPayosRow,
+  decryptPayosList,
+} = require('../../utils/crypto.util');
 
-let isSchemaChecked = false;
-
-// Tự động bổ sung 3 cột cấu hình PayOS nếu bảng ThongTinThanhToan chưa có
-async function ensurePayOSColumns() {
-  if (isSchemaChecked) return;
-  isSchemaChecked = true;
-  const alterQueries = [
-    `ALTER TABLE ThongTinThanhToan ADD COLUMN PayosClientId VARCHAR(255) NULL DEFAULT NULL`,
-    `ALTER TABLE ThongTinThanhToan ADD COLUMN PayosApiKey VARCHAR(255) NULL DEFAULT NULL`,
-    `ALTER TABLE ThongTinThanhToan ADD COLUMN PayosChecksumKey VARCHAR(255) NULL DEFAULT NULL`,
-  ];
-  for (const sql of alterQueries) {
-    try {
-      await db.execute(sql);
-    } catch {
-      // Bỏ qua nếu cột đã tồn tại
-    }
-  }
-}
+const SELECT_COLUMNS = `
+  MaTTTT,
+  MaTTTT AS MaTT,
+  MaND,
+  TenNganHang,
+  STK,
+  ChuTaiKhoan,
+  PayosClientId,
+  PayosApiKey,
+  PayosChecksumKey,
+  UpdatedAt
+`;
 
 const ThongTinThanhToanModel = {
-  // 1. Lấy tất cả bản ghi thông tin thanh toán (Mặc định lấy bản ghi của Chủ trọ MaTT = 1 lên đầu)
+  // 1. Lấy tất cả bản ghi thông tin thanh toán (tự giải mã 3 khóa PayOS)
   getAll: async () => {
-    await ensurePayOSColumns();
     const [rows] = await db.execute(
-      `SELECT MaTT, MaND, TenNganHang, STK, ChuTaiKhoan,
-              PayosClientId, PayosApiKey, PayosChecksumKey
+      `SELECT ${SELECT_COLUMNS}
        FROM ThongTinThanhToan
-       ORDER BY MaTT ASC`
+       ORDER BY MaTTTT ASC`
     );
-    return rows;
+    return decryptPayosList(rows);
   },
 
   // 2. Lấy bản ghi thông tin thanh toán chính của hệ thống (của Chủ trọ)
   getPrimary: async () => {
-    await ensurePayOSColumns();
     const [rows] = await db.execute(
-      `SELECT MaTT, MaND, TenNganHang, STK, ChuTaiKhoan,
-              PayosClientId, PayosApiKey, PayosChecksumKey
+      `SELECT ${SELECT_COLUMNS}
        FROM ThongTinThanhToan
-       ORDER BY MaTT ASC
+       ORDER BY MaTTTT ASC
        LIMIT 1`
     );
-    return rows[0] || null;
+    return rows[0] ? decryptPayosRow(rows[0]) : null;
   },
 
-  // 3. Lấy theo MaND
+  // 3. Lấy theo MaND (MaND là UNIQUE trong qltro_v2)
   getByMaND: async (maND) => {
-    await ensurePayOSColumns();
     const [rows] = await db.execute(
-      `SELECT MaTT, MaND, TenNganHang, STK, ChuTaiKhoan,
-              PayosClientId, PayosApiKey, PayosChecksumKey
+      `SELECT ${SELECT_COLUMNS}
        FROM ThongTinThanhToan
        WHERE MaND = ?
-       ORDER BY MaTT ASC
        LIMIT 1`,
       [Number(maND)]
     );
-    return rows[0] || null;
+    return rows[0] ? decryptPayosRow(rows[0]) : null;
   },
 
-  // 4. Lấy theo MaTT
-  getById: async (maTT) => {
-    await ensurePayOSColumns();
+  // 4. Lấy theo MaTTTT
+  getById: async (maTTTT) => {
     const [rows] = await db.execute(
-      `SELECT MaTT, MaND, TenNganHang, STK, ChuTaiKhoan,
-              PayosClientId, PayosApiKey, PayosChecksumKey
+      `SELECT ${SELECT_COLUMNS}
        FROM ThongTinThanhToan
-       WHERE MaTT = ?
+       WHERE MaTTTT = ?
        LIMIT 1`,
-      [Number(maTT)]
+      [Number(maTTTT)]
     );
-    return rows[0] || null;
+    return rows[0] ? decryptPayosRow(rows[0]) : null;
   },
 
-  // 5. Thêm mới thông tin thanh toán
+  // 5. Thêm mới thông tin thanh toán (tự động mã hóa AES-256 cho 3 khóa PayOS)
   create: async ({
     MaND,
     TenNganHang,
@@ -86,7 +75,6 @@ const ThongTinThanhToanModel = {
     PayosApiKey = null,
     PayosChecksumKey = null,
   }) => {
-    await ensurePayOSColumns();
     const [result] = await db.execute(
       `INSERT INTO ThongTinThanhToan 
         (MaND, TenNganHang, STK, ChuTaiKhoan, PayosClientId, PayosApiKey, PayosChecksumKey)
@@ -96,17 +84,17 @@ const ThongTinThanhToanModel = {
         String(TenNganHang).trim(),
         String(STK).trim(),
         String(ChuTaiKhoan).trim().toUpperCase(),
-        PayosClientId ? String(PayosClientId).trim() : null,
-        PayosApiKey ? String(PayosApiKey).trim() : null,
-        PayosChecksumKey ? String(PayosChecksumKey).trim() : null,
+        encryptPayosValue(PayosClientId),
+        encryptPayosValue(PayosApiKey),
+        encryptPayosValue(PayosChecksumKey),
       ]
     );
     return result.insertId;
   },
 
-  // 6. Cập nhật thông tin thanh toán theo MaTT
+  // 6. Cập nhật thông tin thanh toán theo MaTTTT (chỉ mã hóa & ghi đè những khóa PayOS có truyền lên)
   update: async (
-    maTT,
+    maTTTT,
     {
       TenNganHang,
       STK,
@@ -116,8 +104,6 @@ const ThongTinThanhToanModel = {
       PayosChecksumKey,
     }
   ) => {
-    await ensurePayOSColumns();
-
     const fields = ['TenNganHang = ?', 'STK = ?', 'ChuTaiKhoan = ?'];
     const params = [
       String(TenNganHang).trim(),
@@ -127,23 +113,23 @@ const ThongTinThanhToanModel = {
 
     if (PayosClientId !== undefined) {
       fields.push('PayosClientId = ?');
-      params.push(PayosClientId ? String(PayosClientId).trim() : null);
+      params.push(encryptPayosValue(PayosClientId));
     }
     if (PayosApiKey !== undefined) {
       fields.push('PayosApiKey = ?');
-      params.push(PayosApiKey ? String(PayosApiKey).trim() : null);
+      params.push(encryptPayosValue(PayosApiKey));
     }
     if (PayosChecksumKey !== undefined) {
       fields.push('PayosChecksumKey = ?');
-      params.push(PayosChecksumKey ? String(PayosChecksumKey).trim() : null);
+      params.push(encryptPayosValue(PayosChecksumKey));
     }
 
-    params.push(Number(maTT));
+    params.push(Number(maTTTT));
 
     const [result] = await db.execute(
       `UPDATE ThongTinThanhToan
        SET ${fields.join(', ')}
-       WHERE MaTT = ?`,
+       WHERE MaTTTT = ?`,
       params
     );
     return result.affectedRows > 0;

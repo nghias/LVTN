@@ -12,8 +12,8 @@ const getAuthApiUrl = () => {
 
 const API_URL = getAuthApiUrl();
 
-// 1. Lưu Token vào Cookie của tên miền Frontend (Vercel) & localStorage
-function setClientAuthToken(token?: string) {
+// 1. Lưu Token vào Cookie của tên miền Frontend & localStorage
+export function setClientAuthToken(token?: string) {
   if (!token || typeof window === 'undefined') return;
 
   localStorage.setItem('accessToken', token);
@@ -26,8 +26,8 @@ function setClientAuthToken(token?: string) {
   )}; path=/; max-age=${maxAge}; SameSite=Lax${isHttps ? '; Secure' : ''}`;
 }
 
-// 2. Xóa Token khỏi Cookie và storage khi đăng xuất
-function clearClientAuthToken() {
+// 2. Xóa sạch Token khỏi Cookie và storage khi đăng xuất / bị thu hồi phiên
+export function clearClientAuthToken() {
   if (typeof window === 'undefined') return;
 
   localStorage.removeItem('accessToken');
@@ -45,7 +45,7 @@ function clearClientAuthToken() {
 }
 
 // 3. Lấy Token từ storage hoặc Cookie để đính kèm vào Header Authorization
-function getClientAuthToken(): string | null {
+export function getClientAuthToken(): string | null {
   if (typeof window === 'undefined') return null;
 
   const storageToken =
@@ -54,7 +54,13 @@ function getClientAuthToken(): string | null {
     sessionStorage.getItem('accessToken') ||
     sessionStorage.getItem('token');
 
-  if (storageToken) return storageToken;
+  if (
+    storageToken &&
+    storageToken !== 'undefined' &&
+    storageToken !== 'null'
+  ) {
+    return storageToken;
+  }
 
   const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
   return match ? decodeURIComponent(match[1]) : null;
@@ -74,11 +80,16 @@ function getAuthHeaders(includeJsonContentType = true): HeadersInit {
   return headers;
 }
 
-// Hàm đọc JSON an toàn, chặn lỗi "Unexpected token '<', <!DOCTYPE..." khi gặp 404/500
+// Hàm đọc JSON an toàn, tự dọn phiên phía Client nếu gặp 401 khi clearOn401 = true
 async function parseJsonResponse<T>(
   res: Response,
-  defaultErrorMsg: string
+  defaultErrorMsg: string,
+  { clearOn401 = false }: { clearOn401?: boolean } = {}
 ): Promise<T> {
+  if (clearOn401 && res.status === 401) {
+    clearClientAuthToken();
+  }
+
   const contentType = res.headers.get('content-type') || '';
   if (!contentType.includes('application/json')) {
     throw new Error(
@@ -111,7 +122,6 @@ export const AuthService = {
       ApiResponse<{ user: UserProfile; accessToken?: string; token?: string }>
     >(res, 'Đăng nhập thất bại!');
 
-    // Lưu ngay token (hỗ trợ cả accessToken lẫn token) vào Cookie & localStorage
     const rawResult = result as unknown as {
       accessToken?: string;
       token?: string;
@@ -133,7 +143,7 @@ export const AuthService = {
     return result;
   },
 
-  // 2. Đăng xuất
+  // 2. Đăng xuất (Backend tăng TokenVersion để thu hồi ngay JWT cũ + xóa Cookie)
   async logout(): Promise<ApiResponse<null>> {
     try {
       const res = await fetch(`${API_URL}/logout`, {
@@ -151,7 +161,31 @@ export const AuthService = {
     }
   },
 
-  // 3. Lấy thông tin phiên đăng nhập hiện tại
+  // 3. Làm mới Access Token (/api/auth/refresh-token)
+  async refreshToken(): Promise<
+    ApiResponse<{ user: UserProfile; accessToken: string }>
+  > {
+    const res = await fetch(`${API_URL}/refresh-token`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+    });
+
+    const result = await parseJsonResponse<
+      ApiResponse<{ user: UserProfile; accessToken: string }>
+    >(res, 'Phiên đăng nhập đã hết hạn!', { clearOn401: true });
+
+    if (result?.data?.accessToken) {
+      setClientAuthToken(result.data.accessToken);
+    }
+    if (typeof window !== 'undefined' && result?.data?.user) {
+      localStorage.setItem('user', JSON.stringify(result.data.user));
+    }
+
+    return result;
+  },
+
+  // 4. Lấy thông tin phiên đăng nhập hiện tại
   async getMe(): Promise<ApiResponse<{ user: UserProfile }>> {
     const res = await fetch(`${API_URL}/me`, {
       method: 'GET',
@@ -160,13 +194,20 @@ export const AuthService = {
       cache: 'no-store',
     });
 
-    return parseJsonResponse<ApiResponse<{ user: UserProfile }>>(
+    const result = await parseJsonResponse<ApiResponse<{ user: UserProfile }>>(
       res,
-      'Phiên đăng nhập đã hết hạn!'
+      'Phiên đăng nhập đã hết hạn!',
+      { clearOn401: true }
     );
+
+    if (typeof window !== 'undefined' && result?.data?.user) {
+      localStorage.setItem('user', JSON.stringify(result.data.user));
+    }
+
+    return result;
   },
 
-  // 4. Lấy thông tin cá nhân mới nhất từ Backend (/api/auth/profile)
+  // 5. Lấy thông tin cá nhân mới nhất từ Backend (/api/auth/profile)
   async getProfile(): Promise<ApiResponse<{ user: UserProfile }>> {
     const res = await fetch(`${API_URL}/profile`, {
       method: 'GET',
@@ -177,22 +218,23 @@ export const AuthService = {
 
     return parseJsonResponse<ApiResponse<{ user: UserProfile }>>(
       res,
-      'Không thể tải thông tin tài khoản!'
+      'Không thể tải thông tin tài khoản!',
+      { clearOn401: true }
     );
   },
 
-  // 5. Gửi dữ liệu cập nhật thông tin cá nhân về Backend (/api/auth/profile)
+  // 6. Gửi dữ liệu cập nhật thông tin cá nhân về Backend (/api/auth/profile)
   async updateProfile(payload: {
     HoTen: string;
-    CCCD: string;
+    CCCD?: string | null;
     SDT: string;
-    NamSinh: number | null;
-    Email: string;
-    DiaChi: string;
+    NamSinh?: number | null;
+    Email?: string | null;
+    DiaChi?: string | null;
     GioiTinh?: string;
     NgayCap?: string | null;
-    NoiCap?: string;
-    NgheNghiep?: string;
+    NoiCap?: string | null;
+    NgheNghiep?: string | null;
   }): Promise<ApiResponse<{ user: UserProfile }>> {
     const res = await fetch(`${API_URL}/profile`, {
       method: 'PUT',
@@ -201,17 +243,24 @@ export const AuthService = {
       body: JSON.stringify(payload),
     });
 
-    return parseJsonResponse<ApiResponse<{ user: UserProfile }>>(
+    const result = await parseJsonResponse<ApiResponse<{ user: UserProfile }>>(
       res,
-      'Cập nhật thông tin thất bại!'
+      'Cập nhật thông tin thất bại!',
+      { clearOn401: true }
     );
+
+    if (typeof window !== 'undefined' && result?.data?.user) {
+      localStorage.setItem('user', JSON.stringify(result.data.user));
+    }
+
+    return result;
   },
 
-  // 6. Đổi mật khẩu tài khoản (/api/auth/change-password)
+  // 7. Đổi mật khẩu tài khoản (Backend tăng TokenVersion -> xóa phiên cũ phía Client)
   async changePassword(payload: {
     matKhauCu: string;
     matKhauMoi: string;
-  }): Promise<ApiResponse<null>> {
+  }): Promise<ApiResponse<{ requireRelogin?: boolean } | null>> {
     let res: Response;
     try {
       res = await fetch(`${API_URL}/change-password`, {
@@ -224,36 +273,31 @@ export const AuthService = {
       throw new Error('Không thể kết nối đến hệ thống, vui lòng thử lại sau!');
     }
 
-    const contentType = res.headers.get('content-type') || '';
-    if (!contentType.includes('application/json')) {
-      throw new Error('Không thể thực hiện đổi mật khẩu lúc này!');
-    }
+    const result = await parseJsonResponse<
+      ApiResponse<{ requireRelogin?: boolean } | null>
+    >(res, 'Đổi mật khẩu không thành công, vui lòng kiểm tra lại!', {
+      clearOn401: true,
+    });
 
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(
-        data.message || 'Đổi mật khẩu không thành công, vui lòng kiểm tra lại!'
-      );
-    }
-
-    return data;
+    // Token cũ đã bị thu hồi qua TokenVersion trên Backend -> dọn sạch ở trình duyệt
+    clearClientAuthToken();
+    return result;
   },
 
-  // 7. Gửi mã OTP khôi phục mật khẩu về Email thật
+  // 8. Gửi mã OTP khôi phục mật khẩu về Email thật
   async sendForgotPasswordOtp(email: string): Promise<ApiResponse<null>> {
     const res = await fetch(`${API_URL}/forgot-password/send-otp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Không thể gửi mã xác thực!');
-    }
-    return data;
+    return parseJsonResponse<ApiResponse<null>>(
+      res,
+      'Không thể gửi mã xác thực!'
+    );
   },
 
-  // 8. Kiểm tra mã OTP người dùng nhập
+  // 9. Kiểm tra mã OTP người dùng nhập
   async verifyForgotPasswordOtp(
     email: string,
     otp: string
@@ -263,14 +307,13 @@ export const AuthService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, otp }),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Mã xác thực không chính xác!');
-    }
-    return data;
+    return parseJsonResponse<ApiResponse<null>>(
+      res,
+      'Mã xác thực không chính xác!'
+    );
   },
 
-  // 9. Đặt lại mật khẩu mới sau khi xác thực OTP đúng
+  // 10. Đặt lại mật khẩu mới sau khi xác thực OTP đúng
   async resetPasswordWithOtp(payload: {
     email: string;
     otp: string;
@@ -281,10 +324,9 @@ export const AuthService = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
-    const data = await res.json();
-    if (!res.ok || !data.success) {
-      throw new Error(data.message || 'Không thể đặt lại mật khẩu mới!');
-    }
-    return data;
+    return parseJsonResponse<ApiResponse<null>>(
+      res,
+      'Không thể đặt lại mật khẩu mới!'
+    );
   },
 };

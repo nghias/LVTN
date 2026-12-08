@@ -6,29 +6,36 @@ const {
   hashPassword,
   normalizeLoginTenTK,
 } = require('../utils/crypto.util');
-const { generateAccessToken, generateRefreshToken } = require('../utils/jwt.util');
+const {
+  buildAccessTokenPayload,
+  buildRefreshTokenPayload,
+  generateAccessToken,
+  generateRefreshToken,
+} = require('../utils/jwt.util');
 
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
 
-// Ghép thông tin tài khoản (TenTK) và hồ sơ cá nhân (Email riêng biệt, đã giải mã sẵn từ Model)
+// Ghép thông tin tài khoản (TenTK) và hồ sơ cá nhân (đã giải mã sẵn từ Model)
 const mergeAccountAndProfile = (account, profile) => {
   if (!account) return null;
+  const maTTCN = profile?.MaTTCN ?? account.MaTTCN ?? null;
   return {
     MaND: account.MaND,
     TenTK: account.TenTK,
     Quyen: account.Quyen,
-    MaTT: profile?.MaTT || null,
-    HoTen: profile?.HoTen || account.TenTK,
-    GioiTinh: profile?.GioiTinh || 'Nam',
-    NamSinh: profile?.NamSinh || null,
-    CCCD: profile?.CCCD || '',
-    NgayCap: profile?.NgayCap || null,
-    NoiCap: profile?.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
-    SDT: profile?.SDT || '',
-    Email: profile?.Email || '',
-    DiaChi: profile?.DiaChi || '',
-    NgheNghiep: profile?.NgheNghiep || '',
+    TrangThai: account.TrangThai || 'HoatDong',
+    MaTTCN: maTTCN,
+    HoTen: profile?.HoTen || account.HoTen || account.TenTK,
+    GioiTinh: profile?.GioiTinh || account.GioiTinh || 'Nam',
+    NamSinh: profile?.NamSinh || account.NamSinh || null,
+    CCCD: profile?.CCCD || account.CCCD || '',
+    NgayCap: profile?.NgayCap || account.NgayCap || null,
+    NoiCap: profile?.NoiCap || account.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
+    SDT: profile?.SDT || account.SDT || '',
+    Email: profile?.Email || account.Email || '',
+    DiaChi: profile?.DiaChi || account.DiaChi || '',
+    NgheNghiep: profile?.NgheNghiep || account.NgheNghiep || '',
   };
 };
 
@@ -53,18 +60,25 @@ const AuthService = {
       throw error;
     }
 
+    // Chặn tài khoản đã xóa mềm hoặc bị khóa/ngừng hoạt động
+    if (account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
+      const error = new Error(
+        'Tài khoản đã bị khóa hoặc ngừng hoạt động. Vui lòng liên hệ Chủ trọ!'
+      );
+      error.statusCode = 403;
+      throw error;
+    }
+
     const profile = await ThongTinCaNhanModel.getByMaND(account.MaND);
     const userProfile = mergeAccountAndProfile(account, profile);
+    const tokenVersion = Number(account.TokenVersion || 1);
 
-    const tokenPayload = {
-      maND: userProfile.MaND,
-      tenTK: userProfile.TenTK,
-      hoTen: userProfile.HoTen,
-      quyen: userProfile.Quyen,
-    };
-
-    const accessToken = generateAccessToken(tokenPayload);
-    const refreshToken = generateRefreshToken({ maND: userProfile.MaND });
+    const accessToken = generateAccessToken(
+      buildAccessTokenPayload(userProfile, tokenVersion)
+    );
+    const refreshToken = generateRefreshToken(
+      buildRefreshTokenPayload(userProfile.MaND, tokenVersion)
+    );
 
     return {
       user: userProfile,
@@ -82,7 +96,7 @@ const AuthService = {
     }
 
     const account = await NguoiDungModel.findById(maND);
-    if (!account) {
+    if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
       const error = new Error('Tài khoản không tồn tại hoặc đã bị thu hồi!');
       error.statusCode = 401;
       throw error;
@@ -92,7 +106,7 @@ const AuthService = {
     return mergeAccountAndProfile(account, profile);
   },
 
-  // 3. Đổi mật khẩu (kiểm tra độ mạnh mật khẩu ngay tại Backend)
+  // 3. Đổi mật khẩu (tự động tăng TokenVersion +1 trong NguoiDungModel.updatePassword)
   changePassword: async (maND, matKhauCu, matKhauMoi) => {
     if (!STRONG_PASSWORD_REGEX.test(String(matKhauMoi || ''))) {
       const error = new Error(
@@ -103,7 +117,7 @@ const AuthService = {
     }
 
     const account = await NguoiDungModel.findById(maND);
-    if (!account) {
+    if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
       const error = new Error('Phiên đăng nhập không hợp lệ!');
       error.statusCode = 401;
       throw error;
@@ -124,7 +138,9 @@ const AuthService = {
     }
 
     const hashedNewPass = await hashPassword(matKhauMoi);
-    await NguoiDungModel.updatePassword(maND, hashedNewPass);
+    await NguoiDungModel.updatePassword(maND, hashedNewPass, {
+      bumpTokenVersion: true,
+    });
     return true;
   },
 };

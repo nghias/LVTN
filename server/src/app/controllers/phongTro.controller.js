@@ -1,4 +1,5 @@
 // server/src/app/controllers/phongTro.controller.js
+const db = require('../../database/db');
 const KhuTroModel = require('../models/khuTro.model');
 const PhongTroModel = require('../models/phongTro.model');
 const ChiTietTienIchModel = require('../models/chiTietTienIch.model');
@@ -17,6 +18,14 @@ const GENERIC_KHU_ACCESS_ERROR =
   'Không tìm thấy khu trọ hoặc bạn không có quyền thao tác!';
 const GENERIC_ROOM_ACCESS_ERROR =
   'Không tìm thấy phòng trọ hoặc bạn không có quyền thao tác!';
+
+const MANUAL_ALLOWED_STATUSES = ['Trong', 'BaoTri'];
+const SYSTEM_MANAGED_STATUSES = ['DangThue', 'DaDatCoc'];
+
+function normalizeStatusQuery(raw) {
+  if (raw === 'archived' || raw === 'all') return raw;
+  return 'active';
+}
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -71,8 +80,16 @@ function safeParseJsonArray(rawValue) {
   }
 }
 
+async function cleanupUploadedFiles(files = []) {
+  if (!Array.isArray(files) || files.length === 0) return;
+  await Promise.allSettled(
+    files
+      .filter((f) => f && f.path)
+      .map((f) => deleteImageFromCloudinary(f.path))
+  );
+}
+
 class PhongTroController {
-  // Hàm nội bộ: Giải mã SĐT an toàn
   safeDecryptPhone(encryptedPhone) {
     if (!encryptedPhone) return null;
     try {
@@ -82,7 +99,19 @@ class PhongTroController {
     }
   }
 
-  // Hàm nội bộ: Chuẩn hóa trạng thái phòng để hiển thị trên Trang chủ
+  // Trích xuất đúng thông tin Chủ trọ (Quyen === 'ChuTro') từ danh sách quản trị
+  extractOwnerContact(quanLyList = []) {
+    const chuTroUser = (quanLyList || []).find((u) => u.Quyen === 'ChuTro') || null;
+    const tenChuTro = chuTroUser
+      ? chuTroUser.HoTen || chuTroUser.TenTK || 'Chủ trọ'
+      : '';
+    const sdtChuTro =
+      chuTroUser && chuTroUser.SDT
+        ? this.safeDecryptPhone(chuTroUser.SDT)
+        : '';
+    return { tenChuTro, sdtChuTro };
+  }
+
   resolveRoomStatusMeta(rawTrangThai) {
     const normalized = String(rawTrangThai || 'Trong')
       .trim()
@@ -133,8 +162,13 @@ class PhongTroController {
     };
   }
 
-  // Hàm nội bộ: Kiểm tra quyền sở hữu Khu trọ (Fail-closed + gộp 404/403)
-  async checkKhuTroPermission(maKhu, user, req = null) {
+  // Kiểm tra quyền sở hữu Khu trọ (Fail-closed + gộp 404/403)
+  async checkKhuTroPermission(
+    maKhu,
+    user,
+    req = null,
+    { allowArchived = false } = {}
+  ) {
     const quyen = user?.quyen || user?.Quyen || '';
     const maND = Number(user?.maND || user?.MaND || 0);
 
@@ -152,7 +186,7 @@ class PhongTroController {
       };
     }
 
-    const khuTro = await KhuTroModel.getById(maKhu);
+    const khuTro = await KhuTroModel.getById(maKhu, { includeDeleted: true });
     if (!khuTro) {
       logServerWarn(
         'PhongTroController.checkKhuTroPermission',
@@ -181,10 +215,19 @@ class PhongTroController {
       };
     }
 
+    if (!allowArchived && khuTro.DeletedAt !== null) {
+      return {
+        error:
+          'Cơ sở này đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
+        status: 400,
+        khuTro,
+      };
+    }
+
     return { error: null, status: 200, khuTro };
   }
 
-  // Hàm nội bộ: Chuẩn hóa toàn bộ danh sách phòng cho trang Home
+  // Chuẩn hóa toàn bộ danh sách phòng cho trang Home
   async buildHomeRoomList(
     rooms = [],
     khuList = [],
@@ -208,7 +251,7 @@ class PhongTroController {
         }),
         tienIchList
           ? Promise.resolve(tienIchList)
-          : TienIchModel.getAll().catch((err) => {
+          : TienIchModel.getAll({ status: 'active' }).catch((err) => {
               logServerError('PhongTroController.buildHomeRoomList.tienIch', req, err);
               return [];
             }),
@@ -219,6 +262,11 @@ class PhongTroController {
               return [];
             }),
       ]);
+
+    const activeTienIch = (fetchedTienIch || []).filter(
+      (ti) => ti.DeletedAt === null && ti.TrangThai !== 'NgungSuDung'
+    );
+    const { tenChuTro, sdtChuTro } = this.extractOwnerContact(fetchedQuanLy);
 
     const mapped = rooms.map((room) => {
       const khu = (khuList || []).find(
@@ -250,12 +298,12 @@ class PhongTroController {
         .filter((ct) => Number(ct.MaPhong) === Number(room.MaPhong))
         .map((ct) => Number(ct.MaTI));
 
-      const roomTienIch = (fetchedTienIch || []).filter((ti) =>
+      const roomTienIch = activeTienIch.filter((ti) =>
         roomMaTIs.includes(Number(ti.MaTI))
       );
 
       const tenQuanLy = ql
-        ? ql.HoTen || ql.TenND || ql.HoVaTen || ql.TenDangNhap || 'Ban quản lý'
+        ? ql.HoTen || ql.TenND || ql.HoVaTen || ql.TenTK || 'Ban quản lý'
         : 'Ban quản lý';
       const sdtQuanLy = ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null;
 
@@ -271,7 +319,7 @@ class PhongTroController {
         MaND: khu ? Number(khu.MaND) : 0,
         TieuDe: `Phòng ${room.TenPhong}${tenKhu ? ` - ${tenKhu}` : ''}`,
         MoTa: moTaKhu,
-        NgayDang: null,
+        NgayDang: room.CreatedAt || null,
         NgayHetHan: null,
         TrangThai: 'DangHienThi',
         TrangThaiPhong: statusMeta.TrangThaiPhong,
@@ -283,6 +331,7 @@ class PhongTroController {
         DiaChi: diaChi,
         Gia: Number(room.Gia),
         DienTich: Number(room.DienTich),
+        SoNguoiToiDa: Number(room.SoNguoiToiDa || 2),
         AnhDaiDien: mainImage,
         DanhSachAnh: roomImageObjs,
         AnhPhongList: roomImageObjs,
@@ -290,8 +339,8 @@ class PhongTroController {
         TienIch: roomTienIch,
         TenQuanLy: tenQuanLy,
         SDTQuanLy: sdtQuanLy,
-        TenChuTro: tenQuanLy,
-        SDTChuTro: sdtQuanLy || '',
+        TenChuTro: tenChuTro || tenQuanLy,
+        SDTChuTro: sdtChuTro || sdtQuanLy || '',
         _sortOrder: statusMeta.sortOrder,
       };
     });
@@ -306,7 +355,6 @@ class PhongTroController {
     return mapped.map(({ _sortOrder, ...item }) => item);
   }
 
-  // Hàm nội bộ: Lọc phòng theo query công khai (maKhu, mucGia, dienTich)
   filterPublicRooms(rooms = [], { maKhu, mucGia, dienTich } = {}) {
     return rooms.filter((room) => {
       if (maKhu && maKhu !== 'ALL' && Number(room.MaKhu) !== Number(maKhu)) {
@@ -329,32 +377,43 @@ class PhongTroController {
     });
   }
 
-  // 1. [GET] /api/phong-tro/tien-ich
+  // 1. [GET] /api/phong-tro/tien-ich (Danh mục tiện ích đang hoạt động cho form Thêm/Sửa phòng)
   async getAllTienIch(req, res) {
     try {
-      const list = await TienIchModel.getAll();
-      return successResponse(res, 'Lấy danh sách tiện ích thành công!', list);
+      const list = await TienIchModel.getAll({ status: 'active' });
+      const activeOnly = list.filter((ti) => ti.TrangThai !== 'NgungSuDung');
+      return successResponse(
+        res,
+        'Lấy danh sách tiện ích thành công!',
+        activeOnly
+      );
     } catch (error) {
       logServerError('PhongTroController.getAllTienIch', req, error);
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
 
-  // 2. [GET] /api/phong-tro/phong
+  // 2. [GET] /api/phong-tro/phong (?maKhu=&trangThai=&keyword=&status=active|archived|all)
   async getPhongList(req, res) {
     try {
       const quyen = req.user?.quyen || req.user?.Quyen || '';
       const maND = Number(req.user?.maND || req.user?.MaND || 0);
       const { maKhu, trangThai, keyword } = req.query || {};
+      const status = normalizeStatusQuery(req.query?.status);
 
       if (!['ChuTro', 'QuanLy'].includes(quyen)) {
-        return errorResponse(res, 'Bạn không có quyền xem danh sách phòng!', 403);
+        return errorResponse(
+          res,
+          'Bạn không có quyền xem danh sách phòng!',
+          403
+        );
       }
 
+      const khuQueryStatus = status === 'active' ? 'active' : 'all';
       const allowedKhus =
         quyen === 'QuanLy'
-          ? await KhuTroModel.getByMaND(maND)
-          : await KhuTroModel.getAll();
+          ? await KhuTroModel.getByMaND(maND, { status: khuQueryStatus })
+          : await KhuTroModel.getAll({ status: khuQueryStatus });
 
       if (allowedKhus.length === 0) {
         return successResponse(res, 'Lấy danh sách phòng thành công!', []);
@@ -380,18 +439,19 @@ class PhongTroController {
         maKhuIds: targetMaKhuIds,
         trangThai,
         keyword,
+        status,
       });
 
       if (rooms.length === 0) {
         return successResponse(res, 'Lấy danh sách phòng thành công!', []);
       }
 
-      const roomIds = rooms.map((r) => r.MaPhong);
+      const roomIds = rooms.map((r) => Number(r.MaPhong));
 
       const [allImages, allChiTietTI, allTienIch] = await Promise.all([
         PhongTroModel.getAnhByMaPhongList(roomIds),
         ChiTietTienIchModel.getByMaPhongList(roomIds),
-        TienIchModel.getAll(),
+        TienIchModel.getAll({ status: 'all' }),
       ]);
 
       const result = rooms.map((room) => {
@@ -414,9 +474,11 @@ class PhongTroController {
 
         return {
           ...room,
+          SoNguoiToiDa: Number(room.SoNguoiToiDa || 2),
           TenKhu: khu ? khu.TenKhu : '',
           DiaChi: khu ? khu.DiaChi : '',
           MaQuanLyKhu: khu ? khu.MaND : 0,
+          KhuDaLuuTru: Boolean(khu && khu.DeletedAt !== null),
           AnhDaiDien: mainImage,
           DanhSachAnh: roomImages,
           TienIch: roomTienIch,
@@ -438,7 +500,7 @@ class PhongTroController {
         return errorResponse(res, 'Thông tin phòng trọ không hợp lệ!', 400);
       }
 
-      const room = await PhongTroModel.getById(maPhong);
+      const room = await PhongTroModel.getById(maPhong, { includeDeleted: true });
       if (!room) {
         logServerWarn('PhongTroController.getPhongDetail', req, 'ROOM_NOT_FOUND', {
           maPhong,
@@ -449,7 +511,8 @@ class PhongTroController {
       const { error, status, khuTro } = await this.checkKhuTroPermission(
         room.MaKhu,
         req.user,
-        req
+        req,
+        { allowArchived: true }
       );
       if (error) {
         return errorResponse(
@@ -462,7 +525,7 @@ class PhongTroController {
       const [images, chiTietTI, allTienIch] = await Promise.all([
         AnhPhongModel.getByMaPhong(maPhong),
         ChiTietTienIchModel.getByMaPhong(maPhong),
-        TienIchModel.getAll(),
+        TienIchModel.getAll({ status: 'all' }),
       ]);
 
       const maTIList = chiTietTI.map((ct) => Number(ct.MaTI));
@@ -472,9 +535,11 @@ class PhongTroController {
 
       return successResponse(res, 'Lấy chi tiết phòng thành công!', {
         ...room,
+        SoNguoiToiDa: Number(room.SoNguoiToiDa || 2),
         TenKhu: khuTro.TenKhu,
         DiaChi: khuTro.DiaChi,
         MaQuanLyKhu: khuTro.MaND,
+        KhuDaLuuTru: khuTro.DeletedAt !== null,
         DanhSachAnh: images,
         TienIch: roomTienIch,
       });
@@ -484,20 +549,31 @@ class PhongTroController {
     }
   }
 
-  // 4. [POST] /api/phong-tro/phong
+  // 4. [POST] /api/phong-tro/phong (Transaction: Phong + ChiTietTienIch + AnhPhong)
   async createPhong(req, res) {
+    const uploadedFiles = req.files || [];
     try {
       const {
         MaKhu,
         TenPhong,
         DienTich,
         Gia,
+        SoNguoiToiDa,
         TrangThai,
         TienIchIds,
         MainImageIndex,
       } = req.body || {};
 
-      if (!MaKhu || !TenPhong || !String(TenPhong).trim() || !DienTich || !Gia) {
+      if (
+        !MaKhu ||
+        !TenPhong ||
+        !String(TenPhong).trim() ||
+        DienTich === undefined ||
+        DienTich === '' ||
+        Gia === undefined ||
+        Gia === ''
+      ) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
           'Vui lòng nhập đầy đủ thông tin phòng trọ!',
@@ -508,6 +584,12 @@ class PhongTroController {
       const maKhuNum = Number(MaKhu);
       const dienTichNum = Number(DienTich);
       const giaNum = Number(Gia);
+      const soNguoiRaw =
+        SoNguoiToiDa === undefined ||
+        SoNguoiToiDa === null ||
+        String(SoNguoiToiDa).trim() === ''
+          ? 2
+          : Number(SoNguoiToiDa);
 
       if (
         !Number.isInteger(maKhuNum) ||
@@ -517,15 +599,36 @@ class PhongTroController {
         !Number.isFinite(giaNum) ||
         giaNum < 0
       ) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
-          'Thông tin khu trọ, diện tích hoặc giá thuê không hợp lệ!',
+          'Thông tin khu trọ, diện tích (> 0) hoặc giá thuê (>= 0) không hợp lệ!',
+          400
+        );
+      }
+
+      if (!Number.isInteger(soNguoiRaw) || soNguoiRaw < 1) {
+        await cleanupUploadedFiles(uploadedFiles);
+        return errorResponse(
+          res,
+          'Số người tối đa phải là số nguyên lớn hơn hoặc bằng 1!',
+          400
+        );
+      }
+
+      const targetTrangThai = TrangThai ? String(TrangThai).trim() : 'Trong';
+      if (!MANUAL_ALLOWED_STATUSES.includes(targetTrangThai)) {
+        await cleanupUploadedFiles(uploadedFiles);
+        return errorResponse(
+          res,
+          'Khi tạo phòng mới chỉ được chọn trạng thái Còn trống (Trong) hoặc Bảo trì (BaoTri)!',
           400
         );
       }
 
       const parsedTI = safeParseJsonArray(TienIchIds);
       if (!parsedTI.valid) {
+        await cleanupUploadedFiles(uploadedFiles);
         logServerWarn('PhongTroController.createPhong', req, 'INVALID_TIENICH_JSON');
         return errorResponse(res, 'Danh sách tiện ích không hợp lệ!', 400);
       }
@@ -533,9 +636,13 @@ class PhongTroController {
       const { error, status } = await this.checkKhuTroPermission(
         maKhuNum,
         req.user,
-        req
+        req,
+        { allowArchived: false }
       );
-      if (error) return errorResponse(res, error, status);
+      if (error) {
+        await cleanupUploadedFiles(uploadedFiles);
+        return errorResponse(res, error, status);
+      }
 
       const cleanTenPhong = String(TenPhong).trim();
       const isDup = await PhongTroModel.checkDuplicateTenPhong(
@@ -543,6 +650,7 @@ class PhongTroController {
         cleanTenPhong
       );
       if (isDup) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
           `Phòng "${cleanTenPhong}" đã tồn tại trong khu trọ này!`,
@@ -550,31 +658,58 @@ class PhongTroController {
         );
       }
 
-      const newMaPhong = await PhongTroModel.create({
-        MaKhu: maKhuNum,
-        TenPhong: cleanTenPhong,
-        DienTich: dienTichNum,
-        Gia: giaNum,
-        TrangThai: TrangThai || 'Trong',
-      });
+      const conn = await db.getConnection();
+      let newMaPhong;
+      try {
+        await conn.beginTransaction();
 
-      if (parsedTI.data.length > 0) {
-        for (const maTI of parsedTI.data) {
-          const idTI = Number(maTI);
-          if (Number.isInteger(idTI) && idTI > 0) {
-            await ChiTietTienIchModel.create(newMaPhong, idTI);
+        newMaPhong = await PhongTroModel.create(
+          {
+            MaKhu: maKhuNum,
+            TenPhong: cleanTenPhong,
+            DienTich: dienTichNum,
+            Gia: giaNum,
+            SoNguoiToiDa: soNguoiRaw,
+            TrangThai: targetTrangThai,
+          },
+          conn
+        );
+
+        if (parsedTI.data.length > 0) {
+          await ChiTietTienIchModel.replaceByMaPhong(
+            newMaPhong,
+            parsedTI.data,
+            conn
+          );
+        }
+
+        if (uploadedFiles.length > 0) {
+          const rawIdx = Number(MainImageIndex);
+          const safeMainIdx =
+            Number.isInteger(rawIdx) &&
+            rawIdx >= 0 &&
+            rawIdx < uploadedFiles.length
+              ? rawIdx
+              : 0;
+
+          for (let i = 0; i < uploadedFiles.length; i++) {
+            await AnhPhongModel.create(
+              {
+                MaPhong: newMaPhong,
+                DuongDan: uploadedFiles[i].path,
+                AnhChinh: i === safeMainIdx ? 1 : 0,
+              },
+              conn
+            );
           }
         }
-      }
 
-      const files = req.files || [];
-      const mainIdx = Number(MainImageIndex || 0);
-      for (let i = 0; i < files.length; i++) {
-        await AnhPhongModel.create({
-          MaPhong: newMaPhong,
-          DuongDan: files[i].path,
-          AnhChinh: i === mainIdx ? 1 : 0,
-        });
+        await conn.commit();
+      } catch (txError) {
+        await conn.rollback();
+        throw txError;
+      } finally {
+        conn.release();
       }
 
       const createdRoom = await PhongTroModel.getById(newMaPhong);
@@ -585,24 +720,44 @@ class PhongTroController {
         201
       );
     } catch (error) {
+      await cleanupUploadedFiles(uploadedFiles);
       logServerError('PhongTroController.createPhong', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
-        return errorResponse(res, 'Tên phòng này đã tồn tại trong khu trọ!', 400);
+        return errorResponse(
+          res,
+          'Tên phòng này đã tồn tại trong khu trọ!',
+          400
+        );
+      }
+      if (
+        error &&
+        (error.code === 'ER_NO_REFERENCED_ROW_2' || error.errno === 1452)
+      ) {
+        return errorResponse(
+          res,
+          'Khu trọ hoặc tiện ích được chọn không tồn tại trong hệ thống!',
+          400
+        );
       }
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
 
-  // 5. [PUT] /api/phong-tro/phong/:maPhong
+  // 5. [PUT] /api/phong-tro/phong/:maPhong (Transaction + chỉ xóa Cloudinary sau commit)
   async updatePhong(req, res) {
+    const uploadedFiles = req.files || [];
     try {
       const maPhong = Number(req.params.maPhong);
       if (!Number.isInteger(maPhong) || maPhong <= 0) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(res, 'Thông tin phòng trọ không hợp lệ!', 400);
       }
 
-      const currentRoom = await PhongTroModel.getById(maPhong);
+      const currentRoom = await PhongTroModel.getById(maPhong, {
+        includeDeleted: true,
+      });
       if (!currentRoom) {
+        await cleanupUploadedFiles(uploadedFiles);
         logServerWarn('PhongTroController.updatePhong', req, 'ROOM_NOT_FOUND', {
           maPhong,
         });
@@ -612,28 +767,56 @@ class PhongTroController {
       const permCurrent = await this.checkKhuTroPermission(
         currentRoom.MaKhu,
         req.user,
-        req
+        req,
+        { allowArchived: true }
       );
       if (permCurrent.error) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
-          permCurrent.status === 404 ? GENERIC_ROOM_ACCESS_ERROR : permCurrent.error,
+          permCurrent.status === 404
+            ? GENERIC_ROOM_ACCESS_ERROR
+            : permCurrent.error,
           permCurrent.status
+        );
+      }
+
+      if (currentRoom.DeletedAt !== null) {
+        await cleanupUploadedFiles(uploadedFiles);
+        return errorResponse(
+          res,
+          'Phòng này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
+          400
         );
       }
 
       const body = req.body || {};
       const targetMaKhu = Number(body.MaKhu || currentRoom.MaKhu);
       if (!Number.isInteger(targetMaKhu) || targetMaKhu <= 0) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(res, 'Thông tin khu trọ không hợp lệ!', 400);
+      }
+
+      if (
+        targetMaKhu !== Number(currentRoom.MaKhu) &&
+        SYSTEM_MANAGED_STATUSES.includes(currentRoom.TrangThai)
+      ) {
+        await cleanupUploadedFiles(uploadedFiles);
+        return errorResponse(
+          res,
+          'Không thể chuyển cơ sở cho phòng đang có khách thuê hoặc đang giữ cọc!',
+          400
+        );
       }
 
       const permTarget = await this.checkKhuTroPermission(
         targetMaKhu,
         req.user,
-        req
+        req,
+        { allowArchived: false }
       );
       if (permTarget.error) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(res, permTarget.error, permTarget.status);
       }
 
@@ -641,6 +824,7 @@ class PhongTroController {
         TenPhong,
         DienTich,
         Gia,
+        SoNguoiToiDa,
         TrangThai,
         TienIchIds,
         DeletedMaAnhs,
@@ -648,7 +832,15 @@ class PhongTroController {
         NewMainIndex,
       } = body;
 
-      if (!TenPhong || !String(TenPhong).trim() || !DienTich || !Gia) {
+      if (
+        !TenPhong ||
+        !String(TenPhong).trim() ||
+        DienTich === undefined ||
+        DienTich === '' ||
+        Gia === undefined ||
+        Gia === ''
+      ) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
           'Vui lòng nhập đầy đủ tên phòng, diện tích và giá thuê!',
@@ -664,16 +856,62 @@ class PhongTroController {
         !Number.isFinite(giaNum) ||
         giaNum < 0
       ) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
-          'Diện tích hoặc giá thuê phòng không hợp lệ!',
+          'Diện tích (> 0) hoặc giá thuê (>= 0) phòng không hợp lệ!',
           400
         );
+      }
+
+      let soNguoiNum = undefined;
+      if (
+        SoNguoiToiDa !== undefined &&
+        SoNguoiToiDa !== null &&
+        String(SoNguoiToiDa).trim() !== ''
+      ) {
+        soNguoiNum = Number(SoNguoiToiDa);
+        if (!Number.isInteger(soNguoiNum) || soNguoiNum < 1) {
+          await cleanupUploadedFiles(uploadedFiles);
+          return errorResponse(
+            res,
+            'Số người tối đa phải là số nguyên lớn hơn hoặc bằng 1!',
+            400
+          );
+        }
+      }
+
+      const nextTrangThai = TrangThai
+        ? String(TrangThai).trim()
+        : currentRoom.TrangThai;
+
+      if (nextTrangThai !== currentRoom.TrangThai) {
+        if (SYSTEM_MANAGED_STATUSES.includes(currentRoom.TrangThai)) {
+          await cleanupUploadedFiles(uploadedFiles);
+          return errorResponse(
+            res,
+            'Phòng đang có khách thuê hoặc đang giữ cọc, không thể đổi trạng thái thủ công!',
+            400
+          );
+        }
+        if (SYSTEM_MANAGED_STATUSES.includes(nextTrangThai)) {
+          await cleanupUploadedFiles(uploadedFiles);
+          return errorResponse(
+            res,
+            'Không thể chuyển thủ công sang trạng thái Đang thuê hoặc Đã đặt cọc! Trạng thái này được hệ thống cập nhật tự động theo Hợp đồng / Đặt cọc.',
+            400
+          );
+        }
+        if (!MANUAL_ALLOWED_STATUSES.includes(nextTrangThai)) {
+          await cleanupUploadedFiles(uploadedFiles);
+          return errorResponse(res, 'Trạng thái phòng không hợp lệ!', 400);
+        }
       }
 
       const parsedTI = safeParseJsonArray(TienIchIds);
       const parsedDeleted = safeParseJsonArray(DeletedMaAnhs);
       if (!parsedTI.valid || !parsedDeleted.valid) {
+        await cleanupUploadedFiles(uploadedFiles);
         logServerWarn('PhongTroController.updatePhong', req, 'INVALID_JSON_ARRAY');
         return errorResponse(
           res,
@@ -689,6 +927,7 @@ class PhongTroController {
         maPhong
       );
       if (isDup) {
+        await cleanupUploadedFiles(uploadedFiles);
         return errorResponse(
           res,
           `Tên phòng "${cleanTenPhong}" đã tồn tại trong khu trọ này!`,
@@ -696,63 +935,91 @@ class PhongTroController {
         );
       }
 
-      await PhongTroModel.update(maPhong, {
-        MaKhu: targetMaKhu,
-        TenPhong: cleanTenPhong,
-        DienTich: dienTichNum,
-        Gia: giaNum,
-        TrangThai: TrangThai || currentRoom.TrangThai,
-      });
+      const cloudUrlsToDeleteAfterCommit = [];
+      const conn = await db.getConnection();
+      try {
+        await conn.beginTransaction();
 
-      await ChiTietTienIchModel.deleteByMaPhong(maPhong);
-      if (parsedTI.data.length > 0) {
-        for (const maTI of parsedTI.data) {
-          const idTI = Number(maTI);
-          if (Number.isInteger(idTI) && idTI > 0) {
-            await ChiTietTienIchModel.create(maPhong, idTI);
-          }
-        }
-      }
-
-      if (parsedDeleted.data.length > 0) {
-        for (const idAnh of parsedDeleted.data) {
-          const imgRecord = await AnhPhongModel.getById(Number(idAnh));
-          if (imgRecord && Number(imgRecord.MaPhong) === maPhong) {
-            await deleteImageFromCloudinary(imgRecord.DuongDan);
-            await AnhPhongModel.deleteById(Number(idAnh));
-          }
-        }
-      }
-
-      const files = req.files || [];
-      const insertedMaAnhs = [];
-      for (const file of files) {
-        const newMaAnh = await AnhPhongModel.create({
-          MaPhong: maPhong,
-          DuongDan: file.path,
-          AnhChinh: 0,
-        });
-        insertedMaAnhs.push(newMaAnh);
-      }
-
-      await AnhPhongModel.resetMainImageByRoom(maPhong);
-
-      if (MainMaAnh && Number(MainMaAnh) > 0) {
-        await AnhPhongModel.setMainImage(Number(MainMaAnh), maPhong);
-      } else if (
-        NewMainIndex !== undefined &&
-        Number(NewMainIndex) >= 0 &&
-        insertedMaAnhs[Number(NewMainIndex)]
-      ) {
-        await AnhPhongModel.setMainImage(
-          insertedMaAnhs[Number(NewMainIndex)],
-          maPhong
+        await PhongTroModel.update(
+          maPhong,
+          {
+            MaKhu: targetMaKhu,
+            TenPhong: cleanTenPhong,
+            DienTich: dienTichNum,
+            Gia: giaNum,
+            SoNguoiToiDa: soNguoiNum,
+            TrangThai: nextTrangThai,
+          },
+          conn
         );
-      } else {
-        const remainImgs = await AnhPhongModel.getByMaPhong(maPhong);
-        if (remainImgs.length > 0) {
-          await AnhPhongModel.setMainImage(remainImgs[0].MaAnh, maPhong);
+
+        await ChiTietTienIchModel.replaceByMaPhong(maPhong, parsedTI.data, conn);
+
+        for (const rawIdAnh of parsedDeleted.data) {
+          const idAnh = Number(rawIdAnh);
+          if (!Number.isInteger(idAnh) || idAnh <= 0) continue;
+          const imgRecord = await AnhPhongModel.getById(idAnh, conn);
+          if (imgRecord && Number(imgRecord.MaPhong) === maPhong) {
+            if (imgRecord.DuongDan) {
+              cloudUrlsToDeleteAfterCommit.push(imgRecord.DuongDan);
+            }
+            await AnhPhongModel.deleteById(idAnh, conn);
+          }
         }
+
+        const insertedMaAnhs = [];
+        for (const file of uploadedFiles) {
+          const newMaAnh = await AnhPhongModel.create(
+            {
+              MaPhong: maPhong,
+              DuongDan: file.path,
+              AnhChinh: 0,
+            },
+            conn
+          );
+          insertedMaAnhs.push(newMaAnh);
+        }
+
+        let mainSet = false;
+        const mainMaAnhNum = Number(MainMaAnh);
+        if (Number.isInteger(mainMaAnhNum) && mainMaAnhNum > 0) {
+          mainSet = await AnhPhongModel.setMainImageAtomic(
+            maPhong,
+            mainMaAnhNum,
+            conn
+          );
+        } else if (
+          NewMainIndex !== undefined &&
+          NewMainIndex !== null &&
+          String(NewMainIndex).trim() !== '' &&
+          Number(NewMainIndex) >= 0 &&
+          insertedMaAnhs[Number(NewMainIndex)]
+        ) {
+          mainSet = await AnhPhongModel.setMainImageAtomic(
+            maPhong,
+            insertedMaAnhs[Number(NewMainIndex)],
+            conn
+          );
+        }
+
+        if (!mainSet) {
+          await AnhPhongModel.ensureHasMainImage(maPhong, conn);
+        }
+
+        await conn.commit();
+      } catch (txError) {
+        await conn.rollback();
+        throw txError;
+      } finally {
+        conn.release();
+      }
+
+      if (cloudUrlsToDeleteAfterCommit.length > 0) {
+        await Promise.allSettled(
+          cloudUrlsToDeleteAfterCommit.map((url) =>
+            deleteImageFromCloudinary(url)
+          )
+        );
       }
 
       const updatedRoom = await PhongTroModel.getById(maPhong);
@@ -762,15 +1029,30 @@ class PhongTroController {
         updatedRoom
       );
     } catch (error) {
+      await cleanupUploadedFiles(uploadedFiles);
       logServerError('PhongTroController.updatePhong', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
-        return errorResponse(res, 'Tên phòng này đã tồn tại trong khu trọ!', 400);
+        return errorResponse(
+          res,
+          'Tên phòng này đã tồn tại trong khu trọ!',
+          400
+        );
+      }
+      if (
+        error &&
+        (error.code === 'ER_NO_REFERENCED_ROW_2' || error.errno === 1452)
+      ) {
+        return errorResponse(
+          res,
+          'Khu trọ hoặc tiện ích được chọn không tồn tại trong hệ thống!',
+          400
+        );
       }
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
 
-  // 6. [DELETE] /api/phong-tro/phong/:maPhong
+  // 6. [DELETE] /api/phong-tro/phong/:maPhong (Phân nhánh Xóa mềm vs Xóa cứng an toàn Cloudinary)
   async deletePhong(req, res) {
     try {
       const maPhong = Number(req.params.maPhong);
@@ -778,7 +1060,7 @@ class PhongTroController {
         return errorResponse(res, 'Thông tin phòng trọ không hợp lệ!', 400);
       }
 
-      const room = await PhongTroModel.getById(maPhong);
+      const room = await PhongTroModel.getById(maPhong, { includeDeleted: true });
       if (!room) {
         logServerWarn('PhongTroController.deletePhong', req, 'ROOM_NOT_FOUND', {
           maPhong,
@@ -789,7 +1071,8 @@ class PhongTroController {
       const { error, status } = await this.checkKhuTroPermission(
         room.MaKhu,
         req.user,
-        req
+        req,
+        { allowArchived: true }
       );
       if (error) {
         return errorResponse(
@@ -799,38 +1082,70 @@ class PhongTroController {
         );
       }
 
-      if (room.TrangThai === 'DangThue') {
+      if (room.DeletedAt !== null) {
+        return errorResponse(res, 'Phòng trọ này đã nằm trong mục Lưu trữ!', 400);
+      }
+
+      const activeState = await PhongTroModel.hasActiveContractOrBooking(maPhong);
+      if (
+        SYSTEM_MANAGED_STATUSES.includes(room.TrangThai) ||
+        activeState.hasActive
+      ) {
         return errorResponse(
           res,
-          'Không thể xóa phòng đang có khách thuê!',
+          'Không thể xóa phòng đang có khách thuê, hợp đồng chờ hiệu lực hoặc đơn đặt cọc đang xử lý!',
           400
         );
       }
 
-      let deleteResult;
-      try {
-        deleteResult = await PhongTroModel.delete(maPhong);
-      } catch (dbErr) {
-        if (
-          dbErr &&
-          (dbErr.errno === 1451 || dbErr.code === 'ER_ROW_IS_REFERENCED_2')
-        ) {
-          logServerWarn(
-            'PhongTroController.deletePhong',
-            req,
-            'ROOM_HAS_HISTORY_FK',
-            { maPhong }
-          );
-          return errorResponse(
-            res,
-            'Phòng này đã có lịch sử Hợp đồng, Điện nước, Hóa đơn hoặc Đặt phòng nên không thể xóa! Vui lòng chuyển trạng thái sang Bảo trì.',
-            400
-          );
+      const { hasLinked } = await PhongTroModel.hasAnyLinkedData(maPhong);
+
+      if (hasLinked) {
+        const softRes = await PhongTroModel.softDelete(maPhong);
+        if (!softRes.softDeleted) {
+          if (softRes.reason === 'ROOM_BUSY') {
+            return errorResponse(
+              res,
+              'Không thể lưu trữ phòng đang có hợp đồng hiệu lực hoặc đơn đặt cọc!',
+              400
+            );
+          }
+          return errorResponse(res, 'Không thể lưu trữ phòng trọ này!', 400);
         }
-        throw dbErr;
+
+        return successResponse(
+          res,
+          `Phòng "${room.TenPhong}" đã có lịch sử Hợp đồng, Điện nước hoặc Đặt phòng nên đã được chuyển sang mục Lưu trữ để bảo toàn dữ liệu!`,
+          { mode: 'soft', MaPhong: maPhong }
+        );
       }
 
-      const roomImages = deleteResult?.roomImages || [];
+      // Phòng trắng chưa có lịch sử -> Xóa cứng an toàn trong Transaction + FOR UPDATE
+      const hardRes = await PhongTroModel.hardDelete(maPhong);
+      if (hardRes.reason === 'ROOM_BUSY') {
+        return errorResponse(
+          res,
+          'Không thể xóa phòng đang có hợp đồng hiệu lực hoặc đơn đặt cọc!',
+          400
+        );
+      }
+      if (hardRes.hasLinked) {
+        const softRes = await PhongTroModel.softDelete(maPhong);
+        if (softRes.softDeleted) {
+          return successResponse(
+            res,
+            `Phòng "${room.TenPhong}" đã phát sinh lịch sử nên được chuyển sang mục Lưu trữ!`,
+            { mode: 'soft', MaPhong: maPhong }
+          );
+        }
+        return errorResponse(
+          res,
+          'Không thể xóa phòng vì đang có dữ liệu liên quan!',
+          400
+        );
+      }
+
+      const roomImages = hardRes?.roomImages || [];
       if (roomImages.length > 0) {
         await Promise.allSettled(
           roomImages.map((img) => deleteImageFromCloudinary(img.DuongDan))
@@ -839,30 +1154,114 @@ class PhongTroController {
 
       return successResponse(
         res,
-        'Đã xóa phòng trọ và hình ảnh trên Cloud thành công!'
+        'Đã xóa vĩnh viễn phòng trọ và hình ảnh trên Cloud thành công!',
+        { mode: 'hard', MaPhong: maPhong }
       );
     } catch (error) {
       logServerError('PhongTroController.deletePhong', req, error);
+      if (
+        error &&
+        (error.errno === 1451 || error.code === 'ER_ROW_IS_REFERENCED_2')
+      ) {
+        return errorResponse(
+          res,
+          'Phòng đang có dữ liệu ràng buộc lịch sử, vui lòng thử lại để chuyển vào mục Lưu trữ!',
+          400
+        );
+      }
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
 
-  // 7. [GET] /api/phong-tro/public/home-init
+  // 7. [PATCH] /api/phong-tro/phong/:maPhong/restore
+  async restorePhong(req, res) {
+    try {
+      const maPhong = Number(req.params.maPhong);
+      if (!Number.isInteger(maPhong) || maPhong <= 0) {
+        return errorResponse(res, 'Thông tin phòng trọ không hợp lệ!', 400);
+      }
+
+      const room = await PhongTroModel.getById(maPhong, { includeDeleted: true });
+      if (!room) {
+        return errorResponse(res, GENERIC_ROOM_ACCESS_ERROR, 404);
+      }
+
+      const { error, status } = await this.checkKhuTroPermission(
+        room.MaKhu,
+        req.user,
+        req,
+        { allowArchived: true }
+      );
+      if (error) {
+        return errorResponse(
+          res,
+          status === 404 ? GENERIC_ROOM_ACCESS_ERROR : error,
+          status
+        );
+      }
+
+      const restoreRes = await PhongTroModel.restore(maPhong);
+      if (!restoreRes.restored) {
+        if (restoreRes.reason === 'NOT_FOUND') {
+          return errorResponse(res, GENERIC_ROOM_ACCESS_ERROR, 404);
+        }
+        if (restoreRes.reason === 'NOT_ARCHIVED') {
+          return errorResponse(res, 'Phòng trọ này hiện đang hoạt động!', 400);
+        }
+        if (restoreRes.reason === 'PARENT_KHU_ARCHIVED') {
+          return errorResponse(
+            res,
+            'Cơ sở chứa phòng này đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
+            400
+          );
+        }
+        if (restoreRes.reason === 'DUPLICATE_NAME') {
+          return errorResponse(
+            res,
+            `Không thể khôi phục vì trong cơ sở đã có phòng đang hoạt động trùng tên "${restoreRes.TenPhong}"!`,
+            409
+          );
+        }
+        return errorResponse(res, 'Không thể khôi phục phòng trọ này!', 400);
+      }
+
+      const restored = await PhongTroModel.getById(maPhong);
+      return successResponse(
+        res,
+        'Đã khôi phục phòng trọ thành công!',
+        restored
+      );
+    } catch (error) {
+      logServerError('PhongTroController.restorePhong', req, error);
+      return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
+    }
+  }
+
+  // 8. [GET] /api/phong-tro/public/home-init
   async getPublicHomeInit(req, res) {
     try {
-      const [khuList, tienIchList, quanLyList] = await Promise.all([
-        KhuTroModel.getAll(),
-        TienIchModel.getAll(),
+      const [khuList, tienIchRaw, quanLyList] = await Promise.all([
+        KhuTroModel.getAll({ status: 'active', onlyHoatDong: true }),
+        TienIchModel.getAll({ status: 'active' }),
         NguoiDungModel.getDanhSachQuanLy(),
       ]);
 
-      const maKhuIds = khuList.map((k) => k.MaKhu);
+      const tienIchList = (tienIchRaw || []).filter(
+        (ti) => ti.TrangThai !== 'NgungSuDung'
+      );
+      const { tenChuTro, sdtChuTro } = this.extractOwnerContact(quanLyList);
+
+      const maKhuIds = khuList.map((k) => Number(k.MaKhu));
       const allRooms =
-        maKhuIds.length > 0 ? await PhongTroModel.getByMaKhuIds(maKhuIds) : [];
+        maKhuIds.length > 0
+          ? await PhongTroModel.getByMaKhuIds(maKhuIds, { status: 'active' })
+          : [];
 
       const formattedKhuTro = khuList.map((khu) => {
         const ql = quanLyList.find((u) => Number(u.MaND) === Number(khu.MaND));
-        const roomsInKhu = allRooms.filter((r) => r.MaKhu === khu.MaKhu);
+        const roomsInKhu = allRooms.filter(
+          (r) => Number(r.MaKhu) === Number(khu.MaKhu)
+        );
         const soPhongTrong = roomsInKhu.filter(
           (r) => r.TrangThai === 'Trong'
         ).length;
@@ -873,8 +1272,10 @@ class PhongTroController {
           TenKhu: khu.TenKhu,
           DiaChi: khu.DiaChi,
           MoTa: khu.MoTa || '',
-          TenQuanLy: ql ? ql.HoTen : 'Chủ trọ',
+          TenQuanLy: ql ? ql.HoTen : 'Ban quản lý',
           SDTQuanLy: ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null,
+          TenChuTro: tenChuTro || null,
+          SDTChuTro: sdtChuTro || null,
           TongSoPhong: roomsInKhu.length,
           SoPhongTrong: soPhongTrong,
         };
@@ -901,15 +1302,20 @@ class PhongTroController {
     }
   }
 
-  // 8. [GET] /api/phong-tro/public/phong
+  // 9. [GET] /api/phong-tro/public/phong
   async getPublicPhongList(req, res) {
     try {
       const { maKhu, mucGia, dienTich } = req.query || {};
 
-      const allKhus = await KhuTroModel.getAll();
-      const maKhuIds = allKhus.map((k) => k.MaKhu);
+      const allKhus = await KhuTroModel.getAll({
+        status: 'active',
+        onlyHoatDong: true,
+      });
+      const maKhuIds = allKhus.map((k) => Number(k.MaKhu));
       const allRooms =
-        maKhuIds.length > 0 ? await PhongTroModel.getByMaKhuIds(maKhuIds) : [];
+        maKhuIds.length > 0
+          ? await PhongTroModel.getByMaKhuIds(maKhuIds, { status: 'active' })
+          : [];
 
       const filteredRooms = this.filterPublicRooms(allRooms, {
         maKhu,
@@ -936,7 +1342,7 @@ class PhongTroController {
     }
   }
 
-  // 9. [GET] /api/phong-tro/public/phong/:maPhong
+  // 10. [GET] /api/phong-tro/public/phong/:maPhong
   async getPublicPhongDetail(req, res) {
     try {
       const maPhong = Number(req.params.maPhong);
@@ -944,46 +1350,77 @@ class PhongTroController {
         return errorResponse(res, 'Thông tin phòng trọ không hợp lệ!', 400);
       }
 
-      const room = await PhongTroModel.getById(maPhong);
+      const room = await PhongTroModel.getById(maPhong, {
+        includeDeleted: false,
+      });
       if (!room) {
         return errorResponse(res, 'Không tìm thấy phòng trọ này!', 404);
       }
 
-      const [khuTro, images, chiTietTI, allTienIch] = await Promise.all([
-        KhuTroModel.getById(room.MaKhu),
-        PhongTroModel.getAnhByMaPhongList([maPhong]),
-        ChiTietTienIchModel.getByMaPhong(maPhong),
-        TienIchModel.getAll(),
-      ]);
+      const khuTro = await KhuTroModel.getById(room.MaKhu, {
+        includeDeleted: false,
+      });
+      if (!khuTro || khuTro.TrangThai !== 'HoatDong') {
+        return errorResponse(res, 'Không tìm thấy phòng trọ này!', 404);
+      }
 
-      const ql = khuTro ? await NguoiDungModel.findById(khuTro.MaND) : null;
+      const [images, chiTietTI, allTienIch, giaDienNuoc, quanLyList] =
+        await Promise.all([
+          PhongTroModel.getAnhByMaPhongList([maPhong]),
+          ChiTietTienIchModel.getByMaPhong(maPhong),
+          TienIchModel.getAll({ status: 'active' }),
+          PhongTroModel.getLatestGiaDienNuoc(room.MaKhu),
+          NguoiDungModel.getDanhSachQuanLy(),
+        ]);
+
+      const ql =
+        (quanLyList || []).find((u) => Number(u.MaND) === Number(khuTro.MaND)) ||
+        (await NguoiDungModel.findById(khuTro.MaND));
+      const { tenChuTro, sdtChuTro } = this.extractOwnerContact(quanLyList);
+
       const maTIList = chiTietTI.map((ct) => Number(ct.MaTI));
-      const roomTienIch = allTienIch.filter((ti) =>
-        maTIList.includes(Number(ti.MaTI))
+      const roomTienIch = allTienIch.filter(
+        (ti) =>
+          ti.TrangThai !== 'NgungSuDung' && maTIList.includes(Number(ti.MaTI))
       );
       const mainImgObj =
         images.find((img) => Number(img.AnhChinh) === 1) || images[0];
       const statusMeta = this.resolveRoomStatusMeta(room.TrangThai);
+      const sdtQuanLy = ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null;
 
       return successResponse(res, 'Lấy chi tiết phòng thành công!', {
         ...room,
+        SoNguoiToiDa: Number(room.SoNguoiToiDa || 2),
         MaTin: Number(room.MaPhong),
         TrangThai: 'DangHienThi',
         TrangThaiPhong: statusMeta.TrangThaiPhong,
         NhanTrangThai: statusMeta.NhanTrangThai,
         MauTrangThai: statusMeta.MauTrangThai,
         CoTheDatCoc: statusMeta.CoTheDatCoc,
-        TenKhu: khuTro ? khuTro.TenKhu : '',
-        DiaChi: khuTro ? khuTro.DiaChi : '',
-        MoTaKhu: khuTro ? khuTro.MoTa : '',
+        TenKhu: khuTro.TenKhu,
+        DiaChi: khuTro.DiaChi,
+        MoTaKhu: khuTro.MoTa || '',
+        TenQuanLy: ql ? ql.HoTen : 'Ban quản lý',
+        SDTQuanLy: sdtQuanLy,
+        TenChuTro: tenChuTro || (ql ? ql.HoTen : 'Chủ trọ'),
+        SDTChuTro: sdtChuTro || sdtQuanLy || '',
         TenNguoiLienHe: ql ? ql.HoTen : 'Ban quản lý',
-        SDTLienHe: ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null,
+        SDTLienHe: sdtQuanLy,
         EmailLienHe: ql ? ql.Email : null,
         AnhDaiDien: mainImgObj ? mainImgObj.DuongDan : null,
         DanhSachAnh: images,
         AnhPhongList: images,
         TienIch: roomTienIch,
         DanhSachTienIch: roomTienIch,
+        GiaDienNuoc: giaDienNuoc
+          ? {
+              MaGia: giaDienNuoc.MaGia,
+              MaKhu: giaDienNuoc.MaKhu,
+              GiaDien: Number(giaDienNuoc.GiaDien),
+              GiaNuoc: Number(giaDienNuoc.GiaNuoc),
+              NgayApDung: giaDienNuoc.NgayApDung,
+            }
+          : null,
       });
     } catch (error) {
       logServerError('PhongTroController.getPublicPhongDetail', req, error);
@@ -991,30 +1428,30 @@ class PhongTroController {
     }
   }
 
-  // 10. [GET] /api/phong-tro/public/tin-dang
-  async getPublicTinDangHome(req, res) {
-    return this.getPublicPhongList(req, res);
-  }
-
   // 11. [GET] /api/phong-tro/public/home-data
   async getHomeData(req, res) {
     try {
       const [
         khuList,
-        tienIchList,
+        tienIchRaw,
         phiDichVuRows,
         giaDienNuocRow,
         quanLyList,
       ] = await Promise.all([
-        KhuTroModel.getAll().catch((err) => {
-          logServerError('PhongTroController.getHomeData.khuTro', req, err);
-          return [];
-        }),
-        TienIchModel.getAll().catch((err) => {
+        KhuTroModel.getAll({ status: 'active', onlyHoatDong: true }).catch(
+          (err) => {
+            logServerError('PhongTroController.getHomeData.khuTro', req, err);
+            return [];
+          }
+        ),
+        TienIchModel.getAll({ status: 'active' }).catch((err) => {
           logServerError('PhongTroController.getHomeData.tienIch', req, err);
           return [];
         }),
-        PhiDichVuModel.getAll().catch((err) => {
+        PhiDichVuModel.getAll({
+          status: 'active',
+          trangThai: 'DangApDung',
+        }).catch((err) => {
           logServerError('PhongTroController.getHomeData.phiDichVu', req, err);
           return [];
         }),
@@ -1028,9 +1465,16 @@ class PhongTroController {
         }),
       ]);
 
-      const maKhuIds = khuList.map((k) => k.MaKhu);
+      const tienIchList = (tienIchRaw || []).filter(
+        (ti) => ti.TrangThai !== 'NgungSuDung'
+      );
+      const { tenChuTro, sdtChuTro } = this.extractOwnerContact(quanLyList);
+
+      const maKhuIds = khuList.map((k) => Number(k.MaKhu));
       const allRooms =
-        maKhuIds.length > 0 ? await PhongTroModel.getByMaKhuIds(maKhuIds) : [];
+        maKhuIds.length > 0
+          ? await PhongTroModel.getByMaKhuIds(maKhuIds, { status: 'active' })
+          : [];
 
       const khuTro = khuList.map((khu) => {
         const ql = (quanLyList || []).find(
@@ -1044,7 +1488,7 @@ class PhongTroController {
         ).length;
         const sdtQuanLy = ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null;
         const tenQuanLy = ql
-          ? ql.HoTen || ql.TenND || ql.HoVaTen || ql.TenDangNhap || 'Ban quản lý'
+          ? ql.HoTen || ql.TenND || ql.HoVaTen || ql.TenTK || 'Ban quản lý'
           : 'Ban quản lý';
 
         return {
@@ -1055,12 +1499,14 @@ class PhongTroController {
           MoTa: khu.MoTa || '',
           TenQuanLy: tenQuanLy,
           SDTQuanLy: sdtQuanLy,
+          TenChuTro: tenChuTro || null,
+          SDTChuTro: sdtChuTro || null,
           TongSoPhong: roomsInKhu.length,
           SoPhongTrong: soPhongTrong,
         };
       });
 
-      const tinDang = await this.buildHomeRoomList(
+      const phongList = await this.buildHomeRoomList(
         allRooms,
         khuList,
         tienIchList,
@@ -1070,29 +1516,37 @@ class PhongTroController {
 
       const phiDichVu = (phiDichVuRows || []).map((dv) => ({
         MaDV: dv.MaDV,
+        MaKhu: dv.MaKhu,
+        TenKhu: dv.TenKhu || null,
         TenDV: dv.TenDV,
+        NhomDichVu: dv.NhomDichVu || 'Khac',
         DonGia: Number(dv.DonGia),
         DonViTinh: dv.DonViTinh || '',
+        CachTinh: dv.CachTinh || 'TheoPhong',
         MoTa: dv.MoTa || '',
       }));
 
       const giaDienNuoc = giaDienNuocRow
         ? {
             MaGia: giaDienNuocRow.MaGia,
+            MaKhu: giaDienNuocRow.MaKhu ?? null,
             GiaDien: Number(giaDienNuocRow.GiaDien),
             GiaNuoc: Number(giaDienNuocRow.GiaNuoc),
             NgayApDung: giaDienNuocRow.NgayApDung,
+            GhiChu: giaDienNuocRow.GhiChu || null,
           }
         : {
             MaGia: 1,
+            MaKhu: null,
             GiaDien: 3500,
             GiaNuoc: 15000,
             NgayApDung: new Date().toISOString().split('T')[0],
+            GhiChu: null,
           };
 
       return successResponse(res, 'Lấy dữ liệu trang chủ thành công!', {
-        tinDang,
-        phongList: tinDang,
+        tinDang: phongList,
+        phongList,
         tienIch: tienIchList,
         phiDichVu,
         khuTro,
@@ -1114,9 +1568,9 @@ module.exports = {
   createPhong: controller.createPhong.bind(controller),
   updatePhong: controller.updatePhong.bind(controller),
   deletePhong: controller.deletePhong.bind(controller),
+  restorePhong: controller.restorePhong.bind(controller),
   getPublicHomeInit: controller.getPublicHomeInit.bind(controller),
   getPublicPhongList: controller.getPublicPhongList.bind(controller),
   getPublicPhongDetail: controller.getPublicPhongDetail.bind(controller),
-  getPublicTinDangHome: controller.getPublicTinDangHome.bind(controller),
   getHomeData: controller.getHomeData.bind(controller),
 };

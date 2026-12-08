@@ -11,6 +11,30 @@ const GENERIC_SERVER_ERROR_MESSAGE =
   'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
 const GENERIC_NOT_FOUND_OR_FORBIDDEN =
   'Không tìm thấy bản ghi chỉ số hoặc bạn không có quyền truy cập.';
+const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+
+function normalizeStatusQuery(raw) {
+  if (raw === 'archived' || raw === 'all') return raw;
+  return 'active';
+}
+
+function parseMaKhuInput(raw) {
+  if (raw === undefined) {
+    return { provided: false, valid: true, value: null };
+  }
+  if (raw === null || raw === '' || raw === 'GLOBAL' || raw === 0 || raw === '0') {
+    return { provided: true, valid: true, value: null };
+  }
+  const num = Number(raw);
+  if (Number.isInteger(num) && num > 0) {
+    return { provided: true, valid: true, value: num };
+  }
+  return { provided: true, valid: false, value: null };
+}
+
+function sanitizeKhuList(list = []) {
+  return (list || []).map(({ MatKhau, MaMoCua, ...rest }) => rest);
+}
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -56,11 +80,118 @@ const toYmd = (val) => {
     const d = String(val.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
   }
-  return String(val).slice(0, 10);
+  return String(val).trim().slice(0, 10);
 };
 
+// Chọn mốc giá điện nước áp dụng cho (maKhu, ngayGhi):
+// Ưu tiên mốc giá riêng cơ sở có NgayApDung <= ngayGhi mới nhất -> fallback mốc giá chung (MaKhu IS NULL)
+const pickApplicablePrice = (dsGia = [], maKhu = null, ngayGhi = '', fallback = null) => {
+  const targetDate = toYmd(ngayGhi) || toYmd(new Date());
+  const targetKhu = maKhu !== null && maKhu !== undefined ? Number(maKhu) : null;
+
+  const activePrices = (dsGia || []).filter((g) => !g.DeletedAt);
+  const eligible = activePrices
+    .filter((g) => toYmd(g.NgayApDung) <= targetDate)
+    .sort((a, b) => {
+      const dateCmp = toYmd(b.NgayApDung).localeCompare(toYmd(a.NgayApDung));
+      if (dateCmp !== 0) return dateCmp;
+      return Number(b.MaGia) - Number(a.MaGia);
+    });
+
+  if (targetKhu !== null && Number.isInteger(targetKhu) && targetKhu > 0) {
+    const branchMatch = eligible.find(
+      (g) => g.MaKhu !== null && Number(g.MaKhu) === targetKhu
+    );
+    if (branchMatch) return branchMatch;
+  }
+
+  const globalMatch = eligible.find((g) => g.MaKhu === null);
+  if (globalMatch) return globalMatch;
+
+  return (
+    fallback ||
+    activePrices.find((g) => g.MaKhu === null) ||
+    activePrices[0] || {
+      MaGia: 0,
+      MaKhu: null,
+      GiaDien: 3800,
+      GiaNuoc: 18000,
+      NgayApDung: '2026-08-01',
+    }
+  );
+};
+
+// Helper kiểm tra quyền ghi cho GiaDienNuoc theo phạm vi cơ sở
+async function validateGiaBranchWriteScope(
+  targetMaKhu,
+  user,
+  req,
+  { requireActiveKhu = true } = {}
+) {
+  const quyen = user?.quyen || user?.Quyen || '';
+  const maND = Number(user?.maND || user?.MaND || 0);
+
+  if (!['ChuTro', 'QuanLy'].includes(quyen)) {
+    return {
+      error: 'Bạn không có quyền thực hiện thao tác này!',
+      status: 403,
+      khuTro: null,
+    };
+  }
+
+  if (targetMaKhu === null) {
+    if (quyen !== 'ChuTro') {
+      logServerWarn(
+        'DienNuocController.validateGiaBranchWriteScope',
+        req,
+        'FORBIDDEN_GLOBAL_PRICE'
+      );
+      return {
+        error:
+          'Chỉ Chủ trọ mới có quyền thêm, sửa hoặc xóa đơn giá chung toàn hệ thống!',
+        status: 403,
+        khuTro: null,
+      };
+    }
+    return { error: null, status: 200, khuTro: null };
+  }
+
+  const khuTro = await KhuTroModel.getById(targetMaKhu, { includeDeleted: true });
+  if (!khuTro) {
+    return {
+      error: 'Không tìm thấy cơ sở được chọn!',
+      status: 404,
+      khuTro: null,
+    };
+  }
+
+  if (quyen === 'QuanLy' && Number(khuTro.MaND) !== maND) {
+    logServerWarn(
+      'DienNuocController.validateGiaBranchWriteScope',
+      req,
+      'FORBIDDEN_OTHER_BRANCH_PRICE',
+      { targetMaKhu }
+    );
+    return {
+      error: 'Bạn chỉ có quyền quản lý đơn giá thuộc cơ sở mình phụ trách!',
+      status: 403,
+      khuTro: null,
+    };
+  }
+
+  if (requireActiveKhu && khuTro.DeletedAt !== null) {
+    return {
+      error:
+        'Cơ sở được chọn đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
+      status: 400,
+      khuTro,
+    };
+  }
+
+  return { error: null, status: 200, khuTro };
+}
+
 // Helper thuần JS: Nhận diện bản ghi chỉ số bàn giao hợp đồng đầu kỳ thuần túy
-// (Tiêu thụ = 0, trùng ngày NgayBD hợp đồng của phòng và chưa lập hóa đơn)
 const isHandoverOnlyReading = (cs, hdStartSet, billedCSSet) => {
   if (!cs) return false;
   if (billedCSSet.has(Number(cs.MaCS))) return false;
@@ -72,7 +203,6 @@ const isHandoverOnlyReading = (cs, hdStartSet, billedCSSet) => {
   return hdStartSet.has(`${Number(cs.MaPhong)}_${ngayGhi}`);
 };
 
-// Helper gọi HoaDonModel an toàn (ưu tiên hàm lọc theo phòng, tự fallback sang getAll)
 const getInvoicesByRoomId = async (maPhong) => {
   const roomId = Number(maPhong);
   if (typeof HoaDonModel.getByRoomIds === 'function') {
@@ -100,7 +230,6 @@ const getInvoiceByMaCS = async (maCS) => {
   return null;
 };
 
-// Kiểm tra các bản ghi chỉ số trong cùng tháng của 1 phòng (thông qua các Model độc lập)
 const inspectMonthlyReadings = async (maPhong, ngayGhi, excludeMaCS = null) => {
   const [csInMonth, roomContracts, roomInvoices] = await Promise.all([
     ChiSoDienNuocModel.getByPhongAndMonth(maPhong, ngayGhi, excludeMaCS),
@@ -135,12 +264,12 @@ const inspectMonthlyReadings = async (maPhong, ngayGhi, excludeMaCS = null) => {
   return { existingMonthly, sameDayHandover, sameDayAny };
 };
 
-// Lấy danh sách phòng và khung thời gian cư trú của Khách thuê thông qua các Model độc lập
+// Lấy danh sách phòng và khung thời gian cư trú của Khách thuê (bao gồm phòng/khu lịch sử)
 const getTenantRentalWindows = async (maND) => {
   const [dsChiTiet, dsHopDong, dsKhuTro] = await Promise.all([
     ChiTietHopDongModel.getByMaND(maND),
     HopDongModel.getAll(),
-    KhuTroModel.getAll(),
+    KhuTroModel.getAll({ status: 'all' }),
   ]);
 
   if (!dsChiTiet || dsChiTiet.length === 0) {
@@ -172,8 +301,8 @@ const getTenantRentalWindows = async (maND) => {
   const maKhuIds = (dsKhuTro || []).map((k) => Number(k.MaKhu));
   const allRooms =
     typeof PhongTroModel.getByMaKhuIds === 'function'
-      ? (await PhongTroModel.getByMaKhuIds(maKhuIds)) || []
-      : (await PhongTroModel.getAll()) || [];
+      ? (await PhongTroModel.getByMaKhuIds(maKhuIds, { status: 'all' })) || []
+      : [];
 
   const rooms = allRooms
     .filter((p) => roomIdSet.has(Number(p.MaPhong)))
@@ -216,16 +345,12 @@ const DienNuocController = {
         });
       }
 
-      const [dsChiSoAll, dsGia] = await Promise.all([
+      const primaryKhu = myRooms[0]?.MaKhu ?? null;
+      const [dsChiSoAll, dsGia, giaHienTai] = await Promise.all([
         ChiSoDienNuocModel.getByMaPhongList(allowedRoomIds),
-        GiaDienNuocModel.getAll(),
+        GiaDienNuocModel.getAll({ status: 'active' }),
+        GiaDienNuocModel.getCurrentPrice({ maKhu: primaryKhu }),
       ]);
-
-      const giaHienTai = dsGia[0] || {
-        GiaDien: 3800,
-        GiaNuoc: 18000,
-        NgayApDung: '2026-08-01',
-      };
 
       // Cô lập chỉ số điện nước trong đúng khoảng thời gian cư trú của khách thuê
       const dsChiSoHopLe = (dsChiSoAll || []).filter((cs) => {
@@ -243,9 +368,12 @@ const DienNuocController = {
         const room = myRooms.find(
           (r) => Number(r.MaPhong) === Number(cs.MaPhong)
         );
-        const matchedPrice =
-          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) ||
-          giaHienTai;
+        const matchedPrice = pickApplicablePrice(
+          dsGia,
+          room ? room.MaKhu : null,
+          cs.NgayGhi,
+          giaHienTai
+        );
 
         const soDienTieuThu = Math.max(
           0,
@@ -313,16 +441,16 @@ const DienNuocController = {
     }
   },
 
-  // Hàm nội bộ: Lấy Khu trọ & Phòng theo quyền (Fail-closed: chỉ ChuTro & QuanLy)
+  // Hàm nội bộ: Lấy Khu trọ & Phòng đang hoạt động theo quyền (Fail-closed: chỉ ChuTro & QuanLy)
   getAccessibleKhusAndRooms: async (user) => {
     const quyen = user?.quyen || user?.Quyen || '';
     const maND = Number(user?.maND || user?.MaND || 0);
 
     let allowedKhus = [];
     if (quyen === 'ChuTro') {
-      allowedKhus = await KhuTroModel.getAll();
-    } else if (quyen === 'QuanLy') {
-      allowedKhus = await KhuTroModel.getByMaND(maND);
+      allowedKhus = await KhuTroModel.getAll({ status: 'active' });
+    } else if (quyen === 'QuanLy' && maND > 0) {
+      allowedKhus = await KhuTroModel.getByMaND(maND, { status: 'active' });
     } else {
       return { allowedKhus: [], allowedRooms: [], allowedRoomIds: [] };
     }
@@ -332,10 +460,16 @@ const DienNuocController = {
     }
 
     const maKhuIds = allowedKhus.map((k) => Number(k.MaKhu));
-    const allowedRooms = await PhongTroModel.getByMaKhuIds(maKhuIds);
+    const allowedRooms = await PhongTroModel.getByMaKhuIds(maKhuIds, {
+      status: 'active',
+    });
     const allowedRoomIds = allowedRooms.map((r) => Number(r.MaPhong));
 
-    return { allowedKhus, allowedRooms, allowedRoomIds };
+    return {
+      allowedKhus: sanitizeKhuList(allowedKhus),
+      allowedRooms,
+      allowedRoomIds,
+    };
   },
 
   // 1. [GET] /api/dien-nuoc/options (?thangNam=YYYY-MM)
@@ -449,14 +583,17 @@ const DienNuocController = {
     try {
       const { maKhu = '', maPhong = '', thangNam = '', search = '' } = req.query;
 
-      const [{ allowedKhus, allowedRooms, allowedRoomIds }, dsChiSoAll, dsGia] =
-        await Promise.all([
-          DienNuocController.getAccessibleKhusAndRooms(req.user),
-          ChiSoDienNuocModel.getAll(),
-          GiaDienNuocModel.getAll(),
-        ]);
-
-      const giaHienTai = dsGia[0] || { GiaDien: 3800, GiaNuoc: 18000 };
+      const [
+        { allowedKhus, allowedRooms, allowedRoomIds },
+        dsChiSoAll,
+        dsGia,
+        giaHienTai,
+      ] = await Promise.all([
+        DienNuocController.getAccessibleKhusAndRooms(req.user),
+        ChiSoDienNuocModel.getAll(),
+        GiaDienNuocModel.getAll({ status: 'active' }),
+        GiaDienNuocModel.getCurrentPrice({ maKhu: maKhu || null }),
+      ]);
 
       const filtered = (dsChiSoAll || []).filter((cs) =>
         allowedRoomIds.includes(Number(cs.MaPhong))
@@ -470,9 +607,12 @@ const DienNuocController = {
           ? allowedKhus.find((k) => Number(k.MaKhu) === Number(room.MaKhu))
           : null;
 
-        const matchedPrice =
-          dsGia.find((g) => String(g.NgayApDung) <= String(cs.NgayGhi)) ||
-          giaHienTai;
+        const matchedPrice = pickApplicablePrice(
+          dsGia,
+          room ? room.MaKhu : null,
+          cs.NgayGhi,
+          giaHienTai
+        );
 
         const soDienTieuThu = Math.max(
           0,
@@ -1023,19 +1163,109 @@ const DienNuocController = {
     }
   },
 
-  // 8. [GET] /api/dien-nuoc/gia
+  // =========================================================================
+  // QUẢN LÝ ĐƠN GIÁ ĐIỆN NƯỚC ĐA CƠ SỞ + XÓA MỀM / KHÔI PHỤC (qltro_v2)
+  // =========================================================================
+
+  // 8. [GET] /api/dien-nuoc/gia (?status=active|archived|all&maKhu=ALL|GLOBAL|<id>)
+  //    & [GET] /api/dien-nuoc/gia/public (?maKhu=)
   getDanhSachGia: async (req, res) => {
     try {
+      const isPublic = !req.user;
+      const { maKhu = '' } = req.query || {};
+      const status = isPublic
+        ? 'active'
+        : normalizeStatusQuery(req.query?.status);
+
+      const quyen = req.user?.quyen || req.user?.Quyen || '';
+      const maND = Number(req.user?.maND || req.user?.MaND || 0);
+
+      let activeKhus = [];
+      let allAllowedKhuIds = null;
+
+      if (!isPublic) {
+        if (quyen === 'ChuTro') {
+          activeKhus = sanitizeKhuList(
+            await KhuTroModel.getAll({ status: 'active' })
+          );
+        } else if (quyen === 'QuanLy' && maND > 0) {
+          const [qlActiveKhus, qlAllKhus] = await Promise.all([
+            KhuTroModel.getByMaND(maND, { status: 'active' }),
+            KhuTroModel.getByMaND(maND, { status: 'all' }),
+          ]);
+          activeKhus = sanitizeKhuList(qlActiveKhus);
+          allAllowedKhuIds = qlAllKhus.map((k) => Number(k.MaKhu));
+
+          if (
+            maKhu &&
+            maKhu !== 'ALL' &&
+            maKhu !== 'GLOBAL' &&
+            Number(maKhu) > 0 &&
+            !allAllowedKhuIds.includes(Number(maKhu))
+          ) {
+            return res.status(403).json({
+              success: false,
+              message: 'Bạn không có quyền xem đơn giá của cơ sở này!',
+            });
+          }
+        }
+      }
+
+      const currentPriceMaKhu =
+        maKhu && maKhu !== 'ALL' && maKhu !== 'GLOBAL' && Number(maKhu) > 0
+          ? Number(maKhu)
+          : null;
+
       const [dsGia, giaHienTai] = await Promise.all([
-        GiaDienNuocModel.getAll(),
-        GiaDienNuocModel.getCurrentPrice(),
+        GiaDienNuocModel.getAll({
+          status,
+          maKhu,
+          allowedMaKhuIds: allAllowedKhuIds,
+        }),
+        GiaDienNuocModel.getCurrentPrice({ maKhu: currentPriceMaKhu }),
       ]);
+
+      const lichSuGia = dsGia.map((g) => {
+        const canEdit = isPublic
+          ? false
+          : quyen === 'ChuTro' ||
+            (g.MaKhu !== null &&
+              Array.isArray(allAllowedKhuIds) &&
+              allAllowedKhuIds.includes(Number(g.MaKhu)));
+
+        return {
+          ...g,
+          GiaDien: Number(g.GiaDien),
+          GiaNuoc: Number(g.GiaNuoc),
+          PhamViApDung: g.MaKhu === null ? 'ToanHeThong' : 'RiengCoSo',
+          TenPhamVi:
+            g.MaKhu === null
+              ? 'Toàn hệ thống'
+              : g.TenKhu || `Cơ sở #${g.MaKhu}`,
+          ...(isPublic ? {} : { CoTheChinhSua: canEdit }),
+        };
+      });
 
       return res.status(200).json({
         success: true,
         data: {
-          giaHienTai,
-          lichSuGia: dsGia,
+          giaHienTai: giaHienTai
+            ? {
+                ...giaHienTai,
+                GiaDien: Number(giaHienTai.GiaDien),
+                GiaNuoc: Number(giaHienTai.GiaNuoc),
+                PhamViApDung:
+                  giaHienTai.MaKhu === null || giaHienTai.MaKhu === undefined
+                    ? 'ToanHeThong'
+                    : 'RiengCoSo',
+                TenPhamVi:
+                  giaHienTai.MaKhu === null || giaHienTai.MaKhu === undefined
+                    ? 'Toàn hệ thống'
+                    : giaHienTai.TenKhu || `Cơ sở #${giaHienTai.MaKhu}`,
+              }
+            : null,
+          lichSuGia,
+          ...(isPublic ? {} : { khuTroList: activeKhus }),
         },
       });
     } catch (error) {
@@ -1050,7 +1280,7 @@ const DienNuocController = {
   // 9. [POST] /api/dien-nuoc/gia
   capNhatGiaDienNuoc: async (req, res) => {
     try {
-      const { GiaDien, GiaNuoc, NgayApDung } = req.body || {};
+      const { MaKhu, GiaDien, GiaNuoc, NgayApDung, GhiChu } = req.body || {};
 
       const giaDienNum = Number(GiaDien);
       const giaNuocNum = Number(GiaNuoc);
@@ -1073,30 +1303,72 @@ const DienNuocController = {
         });
       }
 
-      if (!NgayApDung) {
+      const ngayStr = toYmd(NgayApDung);
+      if (!ngayStr || !DATE_YMD_REGEX.test(ngayStr)) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng chọn ngày bắt đầu áp dụng đơn giá mới.',
+          message:
+            'Vui lòng chọn ngày bắt đầu áp dụng hợp lệ (định dạng YYYY-MM-DD).',
+        });
+      }
+
+      const parsedKhu = parseMaKhuInput(MaKhu);
+      if (!parsedKhu.valid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin cơ sở áp dụng không hợp lệ.',
+        });
+      }
+
+      const perm = await validateGiaBranchWriteScope(
+        parsedKhu.value,
+        req.user,
+        req,
+        { requireActiveKhu: true }
+      );
+      if (perm.error) {
+        return res.status(perm.status).json({
+          success: false,
+          message: perm.error,
+        });
+      }
+
+      const duplicate = await GiaDienNuocModel.checkDuplicate({
+        MaKhu: parsedKhu.value,
+        NgayApDung: ngayStr,
+      });
+      if (duplicate) {
+        const scopeLabel =
+          parsedKhu.value === null
+            ? 'phạm vi Toàn hệ thống'
+            : `cơ sở "${perm.khuTro?.TenKhu || `#${parsedKhu.value}`}"`;
+        return res.status(400).json({
+          success: false,
+          message: `Đã tồn tại mốc đơn giá áp dụng từ ngày ${ngayStr} cho ${scopeLabel}.`,
         });
       }
 
       const maGiaMoi = await GiaDienNuocModel.create({
+        MaKhu: parsedKhu.value,
         GiaDien: giaDienNum,
         GiaNuoc: giaNuocNum,
-        NgayApDung,
+        NgayApDung: ngayStr,
+        GhiChu,
       });
 
+      const created = await GiaDienNuocModel.getById(maGiaMoi);
       return res.status(201).json({
         success: true,
         message: 'Cập nhật đơn giá điện nước mới thành công!',
-        data: { MaGia: maGiaMoi },
+        data: created || { MaGia: maGiaMoi },
       });
     } catch (error) {
       logServerError('DienNuocController.capNhatGiaDienNuoc', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
-          message: 'Đã tồn tại mốc đơn giá áp dụng vào ngày này.',
+          message:
+            'Đã tồn tại mốc đơn giá áp dụng vào ngày này trong cùng phạm vi cơ sở.',
         });
       }
       return res.status(500).json({
@@ -1110,7 +1382,7 @@ const DienNuocController = {
   suaGiaDienNuoc: async (req, res) => {
     try {
       const maGia = Number(req.params.maGia);
-      const { GiaDien, GiaNuoc, NgayApDung } = req.body || {};
+      const { MaKhu, GiaDien, GiaNuoc, NgayApDung, GhiChu } = req.body || {};
 
       if (!Number.isInteger(maGia) || maGia <= 0) {
         return res.status(400).json({
@@ -1121,12 +1393,15 @@ const DienNuocController = {
 
       const giaDienNum = Number(GiaDien);
       const giaNuocNum = Number(GiaNuoc);
+      const ngayStr = toYmd(NgayApDung);
+
       if (
         !Number.isFinite(giaDienNum) ||
         giaDienNum < 0 ||
         !Number.isFinite(giaNuocNum) ||
         giaNuocNum < 0 ||
-        !NgayApDung
+        !ngayStr ||
+        !DATE_YMD_REGEX.test(ngayStr)
       ) {
         return res.status(400).json({
           success: false,
@@ -1134,7 +1409,9 @@ const DienNuocController = {
         });
       }
 
-      const currentGia = await GiaDienNuocModel.getById(maGia);
+      const currentGia = await GiaDienNuocModel.getById(maGia, {
+        includeDeleted: true,
+      });
       if (!currentGia) {
         return res.status(404).json({
           success: false,
@@ -1142,22 +1419,101 @@ const DienNuocController = {
         });
       }
 
+      const currentMaKhu =
+        currentGia.MaKhu === null ? null : Number(currentGia.MaKhu);
+      const permCurrent = await validateGiaBranchWriteScope(
+        currentMaKhu,
+        req.user,
+        req,
+        { requireActiveKhu: false }
+      );
+      if (permCurrent.error) {
+        return res.status(permCurrent.status).json({
+          success: false,
+          message: permCurrent.error,
+        });
+      }
+
+      if (currentGia.DeletedAt !== null) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Mốc giá này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
+        });
+      }
+
+      const parsedKhu = parseMaKhuInput(MaKhu);
+      if (!parsedKhu.valid) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin cơ sở áp dụng không hợp lệ.',
+        });
+      }
+
+      const targetMaKhu = parsedKhu.provided ? parsedKhu.value : currentMaKhu;
+      let targetKhuTro = permCurrent.khuTro;
+
+      if (targetMaKhu !== currentMaKhu) {
+        const permTarget = await validateGiaBranchWriteScope(
+          targetMaKhu,
+          req.user,
+          req,
+          { requireActiveKhu: true }
+        );
+        if (permTarget.error) {
+          return res.status(permTarget.status).json({
+            success: false,
+            message: permTarget.error,
+          });
+        }
+        targetKhuTro = permTarget.khuTro;
+
+        const { hasLinked } = await GiaDienNuocModel.hasAnyLinkedData(maGia);
+        if (hasLinked) {
+          return res.status(400).json({
+            success: false,
+            message:
+              'Mốc đơn giá này đã gắn với Hóa đơn hoặc Hợp đồng nên không thể đổi cơ sở áp dụng! Vui lòng tạo mốc giá mới.',
+          });
+        }
+      }
+
+      const duplicate = await GiaDienNuocModel.checkDuplicate(
+        { MaKhu: targetMaKhu, NgayApDung: ngayStr },
+        maGia
+      );
+      if (duplicate) {
+        const scopeLabel =
+          targetMaKhu === null
+            ? 'phạm vi Toàn hệ thống'
+            : `cơ sở "${targetKhuTro?.TenKhu || `#${targetMaKhu}`}"`;
+        return res.status(400).json({
+          success: false,
+          message: `Đã tồn tại mốc đơn giá áp dụng từ ngày ${ngayStr} cho ${scopeLabel}.`,
+        });
+      }
+
       await GiaDienNuocModel.update(maGia, {
+        MaKhu: targetMaKhu,
         GiaDien: giaDienNum,
         GiaNuoc: giaNuocNum,
-        NgayApDung,
+        NgayApDung: ngayStr,
+        GhiChu,
       });
 
+      const updated = await GiaDienNuocModel.getById(maGia);
       return res.status(200).json({
         success: true,
         message: 'Đã chỉnh sửa mốc giá điện nước thành công!',
+        data: updated,
       });
     } catch (error) {
       logServerError('DienNuocController.suaGiaDienNuoc', req, error);
       if (error && (error.code === 'ER_DUP_ENTRY' || error.errno === 1062)) {
         return res.status(400).json({
           success: false,
-          message: 'Đã tồn tại mốc đơn giá áp dụng vào ngày này.',
+          message:
+            'Đã tồn tại mốc đơn giá áp dụng vào ngày này trong cùng phạm vi cơ sở.',
         });
       }
       return res.status(500).json({
@@ -1167,7 +1523,7 @@ const DienNuocController = {
     }
   },
 
-  // 11. [DELETE] /api/dien-nuoc/gia/:maGia
+  // 11. [DELETE] /api/dien-nuoc/gia/:maGia (Phân nhánh Xóa mềm vs Xóa cứng theo chuẩn qltro_v2)
   xoaGiaDienNuoc: async (req, res) => {
     try {
       const maGia = Number(req.params.maGia);
@@ -1178,41 +1534,173 @@ const DienNuocController = {
         });
       }
 
-      const dsGia = await GiaDienNuocModel.getAll();
-      if (dsGia.length <= 1) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Hệ thống phải giữ lại tối thiểu 1 mức đơn giá điện nước để tính hóa đơn!',
-        });
-      }
-
-      const existed = dsGia.some((g) => Number(g.MaGia) === maGia);
-      if (!existed) {
+      const currentGia = await GiaDienNuocModel.getById(maGia, {
+        includeDeleted: true,
+      });
+      if (!currentGia) {
         return res.status(404).json({
           success: false,
           message: 'Không tìm thấy mốc đơn giá cần xóa.',
         });
       }
 
-      await GiaDienNuocModel.delete(maGia);
-
-      return res.status(200).json({
-        success: true,
-        message: 'Đã xóa mốc giá điện nước thành công!',
+      const currentMaKhu =
+        currentGia.MaKhu === null ? null : Number(currentGia.MaKhu);
+      const perm = await validateGiaBranchWriteScope(currentMaKhu, req.user, req, {
+        requireActiveKhu: false,
       });
-    } catch (error) {
-      logServerError('DienNuocController.xoaGiaDienNuoc', req, error);
-      if (
-        error &&
-        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
-      ) {
+      if (perm.error) {
+        return res.status(perm.status).json({
+          success: false,
+          message: perm.error,
+        });
+      }
+
+      if (currentGia.DeletedAt !== null) {
+        return res.status(400).json({
+          success: false,
+          message: 'Mốc đơn giá này đã nằm trong mục Lưu trữ.',
+        });
+      }
+
+      const totalActiveAll = await GiaDienNuocModel.countActive();
+      if (totalActiveAll <= 1) {
         return res.status(400).json({
           success: false,
           message:
-            'Không thể xóa! Mốc đơn giá này đã được áp dụng để lập Hóa đơn trong hệ thống.',
+            'Hệ thống phải giữ lại tối thiểu 1 mức đơn giá điện nước đang hoạt động để tính hóa đơn!',
         });
       }
+
+      if (currentMaKhu === null) {
+        const totalActiveGlobal = await GiaDienNuocModel.countActive({
+          maKhu: null,
+        });
+        if (totalActiveGlobal <= 1) {
+          return res.status(400).json({
+            success: false,
+            message:
+              'Hệ thống phải giữ lại tối thiểu 1 mốc đơn giá chung toàn hệ thống đang hoạt động làm giá mặc định!',
+          });
+        }
+      }
+
+      const { hasLinked, counts } = await GiaDienNuocModel.hasAnyLinkedData(maGia);
+
+      if (hasLinked) {
+        await GiaDienNuocModel.softDelete(maGia);
+        return res.status(200).json({
+          success: true,
+          message: `Mốc giá áp dụng ngày ${currentGia.NgayApDung} đã gắn với dữ liệu lịch sử (${counts.hoaDon} hóa đơn, ${counts.hopDong} hợp đồng) nên đã được chuyển sang mục Lưu trữ để bảo toàn dữ liệu!`,
+          data: { mode: 'soft', MaGia: maGia },
+        });
+      }
+
+      try {
+        await GiaDienNuocModel.hardDelete(maGia);
+      } catch (dbErr) {
+        if (
+          dbErr &&
+          (dbErr.code === 'ER_ROW_IS_REFERENCED_2' || dbErr.errno === 1451)
+        ) {
+          await GiaDienNuocModel.softDelete(maGia);
+          return res.status(200).json({
+            success: true,
+            message: `Mốc giá áp dụng ngày ${currentGia.NgayApDung} đã phát sinh dữ liệu liên quan nên đã được chuyển sang mục Lưu trữ!`,
+            data: { mode: 'soft', MaGia: maGia },
+          });
+        }
+        throw dbErr;
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Đã xóa vĩnh viễn mốc giá điện nước thành công!',
+        data: { mode: 'hard', MaGia: maGia },
+      });
+    } catch (error) {
+      logServerError('DienNuocController.xoaGiaDienNuoc', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // 12. [PATCH] /api/dien-nuoc/gia/:maGia/restore
+  khoiPhucGiaDienNuoc: async (req, res) => {
+    try {
+      const maGia = Number(req.params.maGia);
+      if (!Number.isInteger(maGia) || maGia <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin mốc giá không hợp lệ.',
+        });
+      }
+
+      const currentGia = await GiaDienNuocModel.getById(maGia, {
+        includeDeleted: true,
+      });
+      if (!currentGia) {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy mốc đơn giá cần khôi phục.',
+        });
+      }
+
+      const currentMaKhu =
+        currentGia.MaKhu === null ? null : Number(currentGia.MaKhu);
+      const perm = await validateGiaBranchWriteScope(currentMaKhu, req.user, req, {
+        requireActiveKhu: false,
+      });
+      if (perm.error) {
+        return res.status(perm.status).json({
+          success: false,
+          message: perm.error,
+        });
+      }
+
+      const restoreRes = await GiaDienNuocModel.restore(maGia);
+      if (!restoreRes.restored) {
+        if (restoreRes.reason === 'NOT_FOUND') {
+          return res.status(404).json({
+            success: false,
+            message: 'Không tìm thấy mốc đơn giá cần khôi phục.',
+          });
+        }
+        if (restoreRes.reason === 'NOT_ARCHIVED') {
+          return res.status(400).json({
+            success: false,
+            message: 'Mốc đơn giá này hiện đang hoạt động.',
+          });
+        }
+        if (restoreRes.reason === 'PARENT_KHU_ARCHIVED') {
+          return res.status(400).json({
+            success: false,
+            message:
+              'Cơ sở áp dụng của mốc giá này đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
+          });
+        }
+        if (restoreRes.reason === 'DUPLICATE_DATE') {
+          return res.status(409).json({
+            success: false,
+            message: `Không thể khôi phục vì trong cùng phạm vi đã có mốc giá đang hoạt động trùng ngày áp dụng ${restoreRes.NgayApDung}!`,
+          });
+        }
+        return res.status(400).json({
+          success: false,
+          message: 'Không thể khôi phục mốc đơn giá này.',
+        });
+      }
+
+      const restored = await GiaDienNuocModel.getById(maGia);
+      return res.status(200).json({
+        success: true,
+        message: 'Đã khôi phục mốc giá điện nước thành công!',
+        data: restored,
+      });
+    } catch (error) {
+      logServerError('DienNuocController.khoiPhucGiaDienNuoc', req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,

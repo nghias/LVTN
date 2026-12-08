@@ -23,7 +23,7 @@ router.use(authorizeRoles('ChuTro', 'QuanLy'));
 // Lấy danh sách Cơ sở & Phòng được phép gán tiện ích
 router.get('/phong-ap-dung-options', TienIchController.getPhongOptions);
 
-// Xem danh sách & Tìm kiếm tiện ích (?search=...)
+// Xem danh sách & Tìm kiếm tiện ích (?search=&status=active|archived|all)
 router.get('/', TienIchController.getDanhSachTienIch);
 
 // Xem chi tiết 1 tiện ích kèm danh sách phòng đang áp dụng
@@ -35,7 +35,8 @@ router.post('/', TienIchController.themTienIch);
 // Sửa thông tin tiện ích (kèm cập nhật phòng áp dụng)
 router.put('/:maTI', TienIchController.suaTienIch);
 
-// Xóa tiện ích
+// Xóa mềm / Xóa cứng & Khôi phục tiện ích
 router.delete('/:maTI', TienIchController.xoaTienIch);
+router.patch('/:maTI/restore', TienIchController.khoiPhucTienIch);
 
 module.exports = router;

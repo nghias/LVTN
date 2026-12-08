@@ -9,9 +9,9 @@ import { useAlertModal } from '@/components/common/AlertModalProvider';
 import { FormError, inputErrorClass } from '@/utils/formValidation';
 import {
   dienNuocService,
-  KhuTroOption,
-  PhongDienNuocOption,
+  DienNuocKhuOption,
   GiaDienNuocItem,
+  PhongDienNuocOption,
 } from '@/services/dienNuoc.service';
 
 interface RoomInputState {
@@ -52,6 +52,19 @@ const getRoomStatusMeta = (trangThai: string) => {
   }
 };
 
+const DEFAULT_GIA_HIEN_TAI: GiaDienNuocItem = {
+  MaGia: 1,
+  MaKhu: null,
+  TenKhu: null,
+  GiaDien: 3800,
+  GiaNuoc: 18000,
+  NgayApDung: '2026-08-01',
+  GhiChu: null,
+  DeletedAt: null,
+  PhamViApDung: 'ToanHeThong',
+  TenPhamVi: 'Toàn hệ thống',
+};
+
 export default function ThemChiSoDienNuocPage() {
   const router = useRouter();
   const { showSuccess, showError } = useAlertModal();
@@ -59,14 +72,10 @@ export default function ThemChiSoDienNuocPage() {
   const ngayGhiHomNay = getTodayLocalYMD();
   const thangHienTai = ngayGhiHomNay.slice(0, 7);
 
-  const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
+  const [khuTroList, setKhuTroList] = useState<DienNuocKhuOption[]>([]);
   const [phongList, setPhongList] = useState<PhongDienNuocOption[]>([]);
-  const [giaHienTai, setGiaHienTai] = useState<GiaDienNuocItem>({
-    MaGia: 1,
-    GiaDien: 3800,
-    GiaNuoc: 18000,
-    NgayApDung: '2026-08-01',
-  });
+  const [giaHienTai, setGiaHienTai] =
+    useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<string>('');
   const [thangNam, setThangNam] = useState<string>(thangHienTai);
@@ -94,7 +103,7 @@ export default function ThemChiSoDienNuocPage() {
         if (!isMounted) return;
 
         if (res.success && res.data) {
-          const khus: KhuTroOption[] = res.data.khuTroList || [];
+          const khus: DienNuocKhuOption[] = res.data.khuTroList || [];
           const phongs: PhongDienNuocOption[] = res.data.phongList || [];
           setKhuTroList(khus);
           setPhongList(phongs);

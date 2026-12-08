@@ -8,14 +8,14 @@ const {
   authorizeRoles,
 } = require('../middlewares/auth.middleware');
 
-// 1. Route công khai (nếu cần hiển thị bảng giá dịch vụ trên tin đăng)
+// 1. Route công khai (hiển thị bảng giá dịch vụ đang áp dụng trên Trang chủ)
 router.get('/public', DichVuController.getDanhSachDichVu);
 
 // 2. Routes quản lý phí dịch vụ (Yêu cầu đăng nhập quyền ChuTro hoặc QuanLy)
 router.use(verifyToken);
 router.use(authorizeRoles('ChuTro', 'QuanLy'));
 
-// Xem danh sách & Tìm kiếm phí dịch vụ (?search=...)
+// Xem danh sách & lọc (?search=&status=active|archived|all&maKhu=&nhomDichVu=&cachTinh=&trangThai=)
 router.get('/', DichVuController.getDanhSachDichVu);
 
 // Xem chi tiết 1 phí dịch vụ
@@ -27,7 +27,8 @@ router.post('/', DichVuController.themDichVu);
 // Sửa phí dịch vụ
 router.put('/:maDV', DichVuController.suaDichVu);
 
-// Xóa phí dịch vụ
+// Xóa mềm / Xóa cứng & Khôi phục phí dịch vụ
 router.delete('/:maDV', DichVuController.xoaDichVu);
+router.patch('/:maDV/restore', DichVuController.khoiPhucDichVu);
 
 module.exports = router;

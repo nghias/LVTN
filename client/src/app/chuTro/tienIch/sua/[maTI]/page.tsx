@@ -8,8 +8,9 @@ import { useAlertModal } from '@/components/common/AlertModalProvider';
 import {
   tienIchService,
   KhuTroOption,
-  PhongOption,
+  PhongTienIchOption,
 } from '@/services/tienIch.service';
+import { TienIchStatus } from '@/types/phongTro.type';
 
 export default function SuaTienIchPage() {
   const params = useParams();
@@ -20,15 +21,17 @@ export default function SuaTienIchPage() {
   const [initialData, setInitialData] = useState<{
     tenTI: string;
     moTa: string;
+    trangThai: TienIchStatus;
     selectedRoomIds: number[];
   }>({
     tenTI: '',
     moTa: '',
+    trangThai: 'DangSuDung',
     selectedRoomIds: [],
   });
 
   const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
-  const [phongList, setPhongList] = useState<PhongOption[]>([]);
+  const [phongList, setPhongList] = useState<PhongTienIchOption[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
@@ -48,6 +51,16 @@ export default function SuaTienIchPage() {
 
         if (detailRes.success && detailRes.data) {
           const ti = detailRes.data;
+          if (ti.DeletedAt) {
+            showError(
+              'Tiện ích này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
+              'Không thể chỉnh sửa',
+              2.5
+            );
+            router.replace('/chuTro/tienIch');
+            return;
+          }
+
           const assignedIds = Array.isArray(ti.PhongApDung)
             ? ti.PhongApDung.map((id: number) => Number(id))
             : [];
@@ -55,6 +68,7 @@ export default function SuaTienIchPage() {
           setInitialData({
             tenTI: ti.TenTI || '',
             moTa: ti.MoTa || '',
+            trangThai: ti.TrangThai || 'DangSuDung',
             selectedRoomIds: assignedIds,
           });
         } else {

@@ -14,7 +14,6 @@ const { uploadAnhPhong } = require('../app/config/cloudinary.config');
 // ==========================================
 router.get('/public/home-init', PhongTroController.getPublicHomeInit);
 router.get('/public/home-data', PhongTroController.getHomeData);
-router.get('/public/tin-dang', PhongTroController.getPublicTinDangHome);
 router.get('/public/phong', PhongTroController.getPublicPhongList);
 router.get('/public/phong/:maPhong', PhongTroController.getPublicPhongDetail);
 
@@ -24,10 +23,10 @@ router.get('/public/phong/:maPhong', PhongTroController.getPublicPhongDetail);
 router.use(verifyToken);
 router.use(authorizeRoles('ChuTro', 'QuanLy'));
 
-// Tiện ích
+// Tiện ích đang hoạt động (dùng cho form Thêm/Sửa phòng)
 router.get('/tien-ich', PhongTroController.getAllTienIch);
 
-// Phòng trọ
+// Phòng trọ (?status=active|archived|all)
 router.get('/phong', PhongTroController.getPhongList);
 router.get('/phong/:maPhong', PhongTroController.getPhongDetail);
 
@@ -44,5 +43,6 @@ router.put(
 );
 
 router.delete('/phong/:maPhong', PhongTroController.deletePhong);
+router.patch('/phong/:maPhong/restore', PhongTroController.restorePhong);
 
 module.exports = router;

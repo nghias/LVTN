@@ -8,7 +8,7 @@ import { useAlertModal } from '@/components/common/AlertModalProvider';
 import {
   tienIchService,
   KhuTroOption,
-  PhongOption,
+  PhongTienIchOption,
 } from '@/services/tienIch.service';
 
 export default function ThemTienIchPage() {
@@ -16,7 +16,7 @@ export default function ThemTienIchPage() {
   const { showSuccess, showError } = useAlertModal();
 
   const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
-  const [phongList, setPhongList] = useState<PhongOption[]>([]);
+  const [phongList, setPhongList] = useState<PhongTienIchOption[]>([]);
   const [loadingRooms, setLoadingRooms] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
 

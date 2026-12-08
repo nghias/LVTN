@@ -13,24 +13,38 @@ import {
   PhongDienNuocOption,
 } from '@/services/dienNuoc.service';
 
+const getCurrentMonthLocal = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+};
+
+const DEFAULT_GIA_HIEN_TAI: GiaDienNuocItem = {
+  MaGia: 1,
+  MaKhu: null,
+  TenKhu: null,
+  GiaDien: 3800,
+  GiaNuoc: 18000,
+  NgayApDung: '2026-08-01',
+  GhiChu: null,
+  DeletedAt: null,
+  PhamViApDung: 'ToanHeThong',
+  TenPhamVi: 'Toàn hệ thống',
+};
+
 export default function NguoiThueDienNuocPage() {
   const router = useRouter();
   const { showError } = useAlertModal();
 
-  const getCurrentMonth = () => new Date().toISOString().slice(0, 7);
-
   const [danhSach, setDanhSach] = useState<ChiSoDienNuocItem[]>([]);
   const [kyGanNhat, setKyGanNhat] = useState<ChiSoDienNuocItem | null>(null);
   const [phongList, setPhongList] = useState<PhongDienNuocOption[]>([]);
-  const [giaHienTai, setGiaHienTai] = useState<GiaDienNuocItem>({
-    MaGia: 1,
-    GiaDien: 3800,
-    GiaNuoc: 18000,
-    NgayApDung: '2026-08-01',
-  });
+  const [giaHienTai, setGiaHienTai] =
+    useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
   const [selectedMaPhong, setSelectedMaPhong] = useState<string>('');
-  const [thangNam, setThangNam] = useState<string>(() => getCurrentMonth());
+  const [thangNam, setThangNam] = useState<string>(() => getCurrentMonthLocal());
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -41,7 +55,7 @@ export default function NguoiThueDienNuocPage() {
 
   const formatDateVN = (dateStr: string) => {
     if (!dateStr) return '';
-    const parts = dateStr.split('-');
+    const parts = dateStr.slice(0, 10).split('-');
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
     return dateStr;
   };
@@ -95,7 +109,7 @@ export default function NguoiThueDienNuocPage() {
 
           const latestMonth = newestRecord.NgayGhi
             ? newestRecord.NgayGhi.slice(0, 7)
-            : getCurrentMonth();
+            : getCurrentMonthLocal();
 
           setThangNam(latestMonth);
           setDanhSach(
@@ -193,7 +207,7 @@ export default function NguoiThueDienNuocPage() {
                     <span className="text-xs font-semibold text-slate-500">/ kWh</span>
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Áp dụng từ: {formatDateVN(giaHienTai.NgayApDung)}
+                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} ({giaHienTai.TenPhamVi || 'Toàn hệ thống'})
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
@@ -211,7 +225,7 @@ export default function NguoiThueDienNuocPage() {
                     <span className="text-xs font-semibold text-slate-500">/ m³</span>
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Áp dụng từ: {formatDateVN(giaHienTai.NgayApDung)}
+                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} ({giaHienTai.TenPhamVi || 'Toàn hệ thống'})
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-bold">
@@ -323,7 +337,7 @@ export default function NguoiThueDienNuocPage() {
                         val ||
                         (kyGanNhat?.NgayGhi
                           ? kyGanNhat.NgayGhi.slice(0, 7)
-                          : getCurrentMonth());
+                          : getCurrentMonthLocal());
                       setThangNam(safeMonth);
                       fetchDanhSach({
                         maPhong: selectedMaPhong,

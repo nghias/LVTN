@@ -12106,7 +12106,7 @@ const AiChatModel = {
       const dangDuocDatCoc = Number(row.DangDuocDatCoc) === 1;
 
       return {
-        MaTin: maPhong, // Giữ tương thích ngược cho route /tinDang/${MaPhong} và kiểu TinDangItem
+        MaTin: maPhong, // Giữ tương thích ngược cho route /phong/${MaPhong} và kiểu TinDangItem
         MaPhong: maPhong,
         TenPhong: row.TenPhong,
         TieuDe: `Phòng ${row.TenPhong} - ${row.TenKhu}`,

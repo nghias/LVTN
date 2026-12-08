@@ -15,6 +15,11 @@ const GENERIC_SERVER_ERROR_MESSAGE =
 const GENERIC_KHU_ACCESS_ERROR =
   'Không tìm thấy khu trọ hoặc bạn không có quyền thao tác!';
 
+function normalizeStatusQuery(raw) {
+  if (raw === 'archived' || raw === 'all') return raw;
+  return 'active';
+}
+
 function logServerError(context, req, error, extra = {}) {
   console.error(
     JSON.stringify({
@@ -72,7 +77,12 @@ class KhuTroController {
   }
 
   // Kiểm tra quyền sở hữu Khu trọ (Fail-closed + gộp 404/403 chống dò ID)
-  async checkKhuTroPermission(maKhu, user, req = null) {
+  async checkKhuTroPermission(
+    maKhu,
+    user,
+    req = null,
+    { allowArchived = true } = {}
+  ) {
     const quyen = user?.quyen || user?.Quyen || '';
     const maND = Number(user?.maND || user?.MaND || 0);
 
@@ -88,7 +98,7 @@ class KhuTroController {
       };
     }
 
-    const khuTro = await KhuTroModel.getById(maKhu);
+    const khuTro = await KhuTroModel.getById(maKhu, { includeDeleted: true });
     if (!khuTro) {
       logServerWarn('KhuTroController.checkKhuTroPermission', req, 'NOT_FOUND', {
         maKhu,
@@ -114,39 +124,58 @@ class KhuTroController {
       };
     }
 
+    if (!allowArchived && khuTro.DeletedAt !== null) {
+      return {
+        error:
+          'Cơ sở này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
+        status: 400,
+        khuTro,
+      };
+    }
+
     return { error: null, status: 200, khuTro };
   }
 
-  // 1. [GET] /api/khu-tro
+  // 1. [GET] /api/khu-tro (?status=active|archived|all)
   async getKhuTroList(req, res) {
     try {
       const quyen = req.user?.quyen || req.user?.Quyen || '';
       const maND = Number(req.user?.maND || req.user?.MaND || 0);
+      const status = normalizeStatusQuery(req.query?.status);
 
       if (!['ChuTro', 'QuanLy'].includes(quyen)) {
-        return errorResponse(res, 'Bạn không có quyền truy cập danh sách khu trọ!', 403);
+        return errorResponse(
+          res,
+          'Bạn không có quyền truy cập danh sách khu trọ!',
+          403
+        );
       }
 
       const khuList =
         quyen === 'QuanLy'
-          ? await KhuTroModel.getByMaND(maND)
-          : await KhuTroModel.getAll();
+          ? await KhuTroModel.getByMaND(maND, { status })
+          : await KhuTroModel.getAll({ status });
 
       if (khuList.length === 0) {
         return successResponse(res, 'Lấy danh sách khu trọ thành công!', []);
       }
 
-      const quanLyList = await NguoiDungModel.getDanhSachQuanLy();
-      const maKhuIds = khuList.map((k) => k.MaKhu);
-      const allRooms = await PhongTroModel.getByMaKhuIds(maKhuIds);
+      const maKhuIds = khuList.map((k) => Number(k.MaKhu));
+      const [quanLyList, activeRooms] = await Promise.all([
+        NguoiDungModel.getDanhSachQuanLy(),
+        PhongTroModel.getByMaKhuIds(maKhuIds, { status: 'active' }),
+      ]);
 
       const result = khuList.map((khu) => {
         const ql = quanLyList.find((u) => Number(u.MaND) === Number(khu.MaND));
-        const roomsInKhu = allRooms.filter(
+        const roomsInKhu = activeRooms.filter(
           (r) => Number(r.MaKhu) === Number(khu.MaKhu)
         );
         const soPhongTrong = roomsInKhu.filter(
           (r) => r.TrangThai === 'Trong'
+        ).length;
+        const soPhongDaDatCoc = roomsInKhu.filter(
+          (r) => r.TrangThai === 'DaDatCoc'
         ).length;
 
         return {
@@ -155,6 +184,7 @@ class KhuTroController {
           SDTQuanLy: ql && ql.SDT ? this.safeDecryptPhone(ql.SDT) : null,
           TongSoPhong: roomsInKhu.length,
           SoPhongTrong: soPhongTrong,
+          SoPhongDaDatCoc: soPhongDaDatCoc,
         };
       });
 
@@ -170,7 +200,11 @@ class KhuTroController {
     try {
       const quyen = req.user?.quyen || req.user?.Quyen || '';
       if (!['ChuTro', 'QuanLy'].includes(quyen)) {
-        return errorResponse(res, 'Bạn không có quyền thực hiện thao tác này!', 403);
+        return errorResponse(
+          res,
+          'Bạn không có quyền thực hiện thao tác này!',
+          403
+        );
       }
 
       const list = await NguoiDungModel.getDanhSachQuanLy();
@@ -202,7 +236,8 @@ class KhuTroController {
       const { error, status, khuTro } = await this.checkKhuTroPermission(
         maKhu,
         req.user,
-        req
+        req,
+        { allowArchived: true }
       );
       if (error) return errorResponse(res, error, status);
 
@@ -229,9 +264,25 @@ class KhuTroController {
         );
       }
 
-      const { MaND, TenKhu, MoTa, DiaChi, MatKhau, MaMoCua } = req.body || {};
-      if (!TenKhu || !String(TenKhu).trim() || !DiaChi || !String(DiaChi).trim()) {
+      const { MaND, TenKhu, MoTa, DiaChi, MatKhau, MaMoCua, TrangThai } =
+        req.body || {};
+      if (
+        !TenKhu ||
+        !String(TenKhu).trim() ||
+        !DiaChi ||
+        !String(DiaChi).trim()
+      ) {
         return errorResponse(res, 'Vui lòng nhập tên khu trọ và địa chỉ!', 400);
+      }
+
+      const cleanTenKhu = String(TenKhu).trim();
+      const dupName = await KhuTroModel.checkDuplicateTenKhu(cleanTenKhu);
+      if (dupName) {
+        return errorResponse(
+          res,
+          `Cơ sở "${cleanTenKhu}" đã tồn tại trong danh sách đang hoạt động!`,
+          400
+        );
       }
 
       const rawPass = MatKhau ? String(MatKhau).trim() : '123456';
@@ -255,27 +306,46 @@ class KhuTroController {
           );
         }
         hashedDoorCode = hashAccessCode(cleanCode);
-        const existed = await KhuTroModel.findByMaMoCua(hashedDoorCode);
+        // UK(MaMoCua) áp dụng toàn bảng kể cả cơ sở đã lưu trữ
+        const existed = await KhuTroModel.findByMaMoCua(hashedDoorCode, {
+          includeDeleted: true,
+        });
         if (existed) {
           logServerWarn('KhuTroController.createKhuTro', req, 'DUPLICATE_NFC_TAG', {
             existingMaKhu: existed.MaKhu,
           });
           return errorResponse(
             res,
-            'Thẻ NFC này đã được gán cho một cơ sở khác!',
+            'Thẻ NFC này đã được gán cho một cơ sở khác (kể cả cơ sở trong Lưu trữ)!',
             409
           );
         }
       }
 
       const ownerMaND = Number(MaND) || Number(req.user?.maND || req.user?.MaND);
+      const assignee = await NguoiDungModel.findById(ownerMaND);
+      if (
+        !assignee ||
+        assignee.DeletedAt !== null ||
+        assignee.TrangThai !== 'HoatDong' ||
+        !['ChuTro', 'QuanLy'].includes(assignee.Quyen)
+      ) {
+        return errorResponse(
+          res,
+          'Người quản lý được phân công không hợp lệ hoặc đang ngừng hoạt động!',
+          400
+        );
+      }
+
       const newMaKhu = await KhuTroModel.create({
         MaND: ownerMaND,
-        TenKhu: String(TenKhu).trim(),
+        TenKhu: cleanTenKhu,
         MoTa: MoTa ? String(MoTa).trim() : '',
         DiaChi: String(DiaChi).trim(),
         MatKhau: hashedPass,
         MaMoCua: hashedDoorCode,
+        TrangThai:
+          TrangThai === 'NgungHoatDong' ? 'NgungHoatDong' : 'HoatDong',
       });
 
       const created = await KhuTroModel.getById(newMaKhu);
@@ -309,24 +379,62 @@ class KhuTroController {
       const { error, status, khuTro } = await this.checkKhuTroPermission(
         maKhu,
         req.user,
-        req
+        req,
+        { allowArchived: false }
       );
       if (error) return errorResponse(res, error, status);
 
-      const { MaND, TenKhu, MoTa, DiaChi } = req.body || {};
-      if (!TenKhu || !String(TenKhu).trim() || !DiaChi || !String(DiaChi).trim()) {
+      const { MaND, TenKhu, MoTa, DiaChi, TrangThai } = req.body || {};
+      if (
+        !TenKhu ||
+        !String(TenKhu).trim() ||
+        !DiaChi ||
+        !String(DiaChi).trim()
+      ) {
         return errorResponse(res, 'Vui lòng nhập tên khu trọ và địa chỉ!', 400);
       }
 
+      const cleanTenKhu = String(TenKhu).trim();
+      const dupName = await KhuTroModel.checkDuplicateTenKhu(cleanTenKhu, maKhu);
+      if (dupName) {
+        return errorResponse(
+          res,
+          `Tên cơ sở "${cleanTenKhu}" đã được sử dụng bởi cơ sở khác!`,
+          400
+        );
+      }
+
       const quyen = req.user?.quyen || req.user?.Quyen || '';
-      const targetMaND =
-        quyen === 'ChuTro' && Number(MaND) > 0 ? Number(MaND) : khuTro.MaND;
+      let targetMaND = khuTro.MaND;
+      if (quyen === 'ChuTro' && Number(MaND) > 0 && Number(MaND) !== Number(khuTro.MaND)) {
+        const assignee = await NguoiDungModel.findById(Number(MaND));
+        if (
+          !assignee ||
+          assignee.DeletedAt !== null ||
+          assignee.TrangThai !== 'HoatDong' ||
+          !['ChuTro', 'QuanLy'].includes(assignee.Quyen)
+        ) {
+          return errorResponse(
+            res,
+            'Người quản lý được phân công không hợp lệ hoặc đang ngừng hoạt động!',
+            400
+          );
+        }
+        targetMaND = Number(MaND);
+      }
+
+      const nextTrangThai =
+        quyen === 'ChuTro' &&
+        (TrangThai === 'HoatDong' || TrangThai === 'NgungHoatDong')
+          ? TrangThai
+          : null;
 
       await KhuTroModel.update(maKhu, {
         MaND: targetMaND,
-        TenKhu: String(TenKhu).trim(),
+        TenKhu: cleanTenKhu,
         MoTa: MoTa ? String(MoTa).trim() : '',
         DiaChi: String(DiaChi).trim(),
+        TrangThai: nextTrangThai,
       });
 
       const updated = await KhuTroModel.getById(maKhu);
@@ -359,7 +467,8 @@ class KhuTroController {
       const { error, status } = await this.checkKhuTroPermission(
         maKhu,
         req.user,
-        req
+        req,
+        { allowArchived: false }
       );
       if (error) return errorResponse(res, error, status);
 
@@ -399,7 +508,8 @@ class KhuTroController {
       const { error, status, khuTro } = await this.checkKhuTroPermission(
         maKhu,
         req.user,
-        req
+        req,
+        { allowArchived: false }
       );
       if (error) return errorResponse(res, error, status);
 
@@ -419,9 +529,12 @@ class KhuTroController {
 
       const hashedCode = hashAccessCode(cleanCode);
 
-      // Kiểm tra trùng mã thẻ NFC (đã băm) với cơ sở khác
-      const existed = await KhuTroModel.findByMaMoCua(hashedCode);
-      if (existed && Number(existed.MaKhu) !== maKhu) {
+      // Kiểm tra trùng mã thẻ NFC trên toàn bộ bảng KhuTro (kể cả cơ sở đã lưu trữ)
+      const existed = await KhuTroModel.findByMaMoCua(hashedCode, {
+        includeDeleted: true,
+        excludeMaKhu: maKhu,
+      });
+      if (existed) {
         logServerWarn('KhuTroController.updateMaMoCua', req, 'DUPLICATE_NFC_TAG', {
           targetMaKhu: maKhu,
           existingMaKhu: existed.MaKhu,
@@ -453,7 +566,7 @@ class KhuTroController {
     }
   }
 
-  // 8. [DELETE] /api/khu-tro/:maKhu
+  // 8. [DELETE] /api/khu-tro/:maKhu (Phân nhánh Xóa mềm vs Xóa cứng theo chuẩn qltro_v2)
   async deleteKhuTro(req, res) {
     try {
       const quyen = req.user?.quyen || req.user?.Quyen || '';
@@ -466,22 +579,71 @@ class KhuTroController {
         return errorResponse(res, 'Thông tin khu trọ không hợp lệ!', 400);
       }
 
-      const existing = await KhuTroModel.getById(maKhu);
+      const existing = await KhuTroModel.getById(maKhu, { includeDeleted: true });
       if (!existing) {
         return errorResponse(res, 'Không tìm thấy khu trọ cần xóa!', 404);
       }
-
-      const roomCount = await PhongTroModel.countByMaKhu(maKhu);
-      if (roomCount > 0) {
+      if (existing.DeletedAt !== null) {
         return errorResponse(
           res,
-          `Khu trọ này đang có ${roomCount} phòng hoạt động, không thể xóa!`,
+          'Cơ sở này đã nằm trong mục Lưu trữ!',
           400
         );
       }
 
-      await KhuTroModel.delete(maKhu);
-      return successResponse(res, 'Đã xóa khu trọ thành công!');
+      const activeRooms = await KhuTroModel.countActivePhong(maKhu);
+      if (activeRooms > 0) {
+        return errorResponse(
+          res,
+          `Cơ sở "${existing.TenKhu}" vẫn còn ${activeRooms} phòng đang hoạt động. Vui lòng lưu trữ hoặc xóa hết phòng trước khi lưu trữ/xóa cơ sở!`,
+          400
+        );
+      }
+
+      const { hasLinked } = await KhuTroModel.hasAnyLinkedData(maKhu);
+
+      if (hasLinked) {
+        const softRes = await KhuTroModel.softDelete(maKhu);
+        if (!softRes.softDeleted) {
+          if (softRes.reason === 'HAS_ACTIVE_ROOMS') {
+            return errorResponse(
+              res,
+              `Cơ sở vẫn còn ${softRes.activeRooms} phòng đang hoạt động, không thể lưu trữ!`,
+              400
+            );
+          }
+          return errorResponse(res, 'Không thể lưu trữ cơ sở này!', 400);
+        }
+
+        return successResponse(
+          res,
+          `Cơ sở "${existing.TenKhu}" đã phát sinh dữ liệu lịch sử nên được chuyển sang mục Lưu trữ để bảo toàn dữ liệu!`,
+          { mode: 'soft', MaKhu: maKhu }
+        );
+      }
+
+      // Chưa phát sinh liên kết nào -> Xóa cứng (có fallback sang xóa mềm nếu vừa phát sinh dữ liệu đồng thời)
+      const hardRes = await KhuTroModel.hardDelete(maKhu);
+      if (hardRes.hasLinked) {
+        const softRes = await KhuTroModel.softDelete(maKhu);
+        if (softRes.softDeleted) {
+          return successResponse(
+            res,
+            `Cơ sở "${existing.TenKhu}" đã phát sinh dữ liệu lịch sử nên được chuyển sang mục Lưu trữ!`,
+            { mode: 'soft', MaKhu: maKhu }
+          );
+        }
+        return errorResponse(
+          res,
+          'Không thể xóa cơ sở vì vừa phát sinh dữ liệu liên quan!',
+          400
+        );
+      }
+
+      return successResponse(res, 'Đã xóa vĩnh viễn cơ sở thành công!', {
+        mode: 'hard',
+        MaKhu: maKhu,
+      });
     } catch (error) {
       logServerError('KhuTroController.deleteKhuTro', req, error);
       if (
@@ -490,10 +652,57 @@ class KhuTroController {
       ) {
         return errorResponse(
           res,
-          'Không thể xóa khu trọ này vì đang có dữ liệu liên quan trong hệ thống!',
+          'Cơ sở đang có dữ liệu ràng buộc lịch sử, vui lòng thử lại để chuyển vào mục Lưu trữ!',
           400
         );
       }
+      return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
+    }
+  }
+
+  // 9. [PATCH] /api/khu-tro/:maKhu/restore
+  async restoreKhuTro(req, res) {
+    try {
+      const quyen = req.user?.quyen || req.user?.Quyen || '';
+      if (quyen !== 'ChuTro') {
+        return errorResponse(
+          res,
+          'Chỉ Chủ trọ mới có quyền khôi phục cơ sở!',
+          403
+        );
+      }
+
+      const maKhu = Number(req.params.maKhu);
+      if (!Number.isInteger(maKhu) || maKhu <= 0) {
+        return errorResponse(res, 'Thông tin khu trọ không hợp lệ!', 400);
+      }
+
+      const restoreRes = await KhuTroModel.restore(maKhu);
+      if (!restoreRes.restored) {
+        if (restoreRes.reason === 'NOT_FOUND') {
+          return errorResponse(res, 'Không tìm thấy cơ sở cần khôi phục!', 404);
+        }
+        if (restoreRes.reason === 'NOT_ARCHIVED') {
+          return errorResponse(res, 'Cơ sở này hiện đang hoạt động!', 400);
+        }
+        if (restoreRes.reason === 'DUPLICATE_NAME') {
+          return errorResponse(
+            res,
+            `Không thể khôi phục vì đã có cơ sở đang hoạt động trùng tên "${restoreRes.TenKhu}"!`,
+            409
+          );
+        }
+        return errorResponse(res, 'Không thể khôi phục cơ sở này!', 400);
+      }
+
+      const restored = await KhuTroModel.getById(maKhu);
+      return successResponse(
+        res,
+        'Đã khôi phục cơ sở về trạng thái hoạt động!',
+        this.sanitizeKhuTro(restored)
+      );
+    } catch (error) {
+      logServerError('KhuTroController.restoreKhuTro', req, error);
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
@@ -510,4 +719,5 @@ module.exports = {
   updateMatKhauCua: controller.updateMatKhauCua.bind(controller),
   updateMaMoCua: controller.updateMaMoCua.bind(controller),
   deleteKhuTro: controller.deleteKhuTro.bind(controller),
+  restoreKhuTro: controller.restoreKhuTro.bind(controller),
 };

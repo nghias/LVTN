@@ -23,11 +23,12 @@ router.use(authorizeRoles('ChuTro', 'QuanLy'));
 // 1. Lấy dữ liệu khởi tạo (Khu trọ, Phòng kèm chỉ số cũ khóa cứng & trạng thái ghi tháng)
 router.get('/options', DienNuocController.getOptions);
 
-// 2. Quản lý Đơn giá điện nước (GiaDienNuoc)
+// 2. Quản lý Đơn giá điện nước đa cơ sở (GiaDienNuoc + Xóa mềm/Khôi phục)
 router.get('/gia', DienNuocController.getDanhSachGia);
 router.post('/gia', DienNuocController.capNhatGiaDienNuoc);
 router.put('/gia/:maGia', DienNuocController.suaGiaDienNuoc);
 router.delete('/gia/:maGia', DienNuocController.xoaGiaDienNuoc);
+router.patch('/gia/:maGia/restore', DienNuocController.khoiPhucGiaDienNuoc);
 
 // 3. Quản lý Chỉ số điện nước (ChiSoDienNuoc)
 router.get('/', DienNuocController.getDanhSachChiSo);

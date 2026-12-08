@@ -3,9 +3,11 @@
 import { useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
-import KhuTroForm, { KhuTroFormValues } from '@/components/phongTro/khuTro/KhuTroForm';
+import KhuTroForm, {
+  KhuTroFormValues,
+} from '@/components/phongTro/khuTro/KhuTroForm';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { PhongTroService } from '@/services/phongTro.service';
+import { KhuTroService } from '@/services/khuTro.service';
 import { QuanLyUserItem } from '@/types/phongTro.type';
 
 export default function SuaKhuTroPage() {
@@ -18,7 +20,8 @@ export default function SuaKhuTroPage() {
     tenKhu: '',
     diaChi: '',
     moTa: '',
-    maND: 1,
+    maND: 0,
+    trangThai: 'HoatDong',
   });
   const [quanLyList, setQuanLyList] = useState<QuanLyUserItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -28,21 +31,35 @@ export default function SuaKhuTroPage() {
     const loadData = async () => {
       try {
         const [khuRes, qlRes] = await Promise.all([
-          PhongTroService.getKhuTroDetail(maKhu),
-          PhongTroService.getDanhSachQuanLy(),
+          KhuTroService.getById(maKhu),
+          KhuTroService.getDanhSachQuanLy(),
         ]);
+
         if (khuRes.data) {
+          if (khuRes.data.DeletedAt) {
+            showError(
+              'Cơ sở này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
+              'Không thể chỉnh sửa',
+              2.5
+            );
+            router.replace('/chuTro/khuTro');
+            return;
+          }
+
           setInitialData({
             tenKhu: khuRes.data.TenKhu || '',
             diaChi: khuRes.data.DiaChi || '',
             moTa: khuRes.data.MoTa || '',
-            maND: Number(khuRes.data.MaND) || 1,
+            maND: Number(khuRes.data.MaND) || 0,
+            trangThai: khuRes.data.TrangThai || 'HoatDong',
           });
         }
         setQuanLyList(qlRes.data || []);
       } catch (err: unknown) {
-        if (err instanceof Error) showError(err.message, 'Không có quyền truy cập', 2);
-        router.replace('/chuTro/phongTro');
+        if (err instanceof Error) {
+          showError(err.message, 'Không có quyền truy cập', 2);
+        }
+        router.replace('/chuTro/khuTro');
       } finally {
         setLoading(false);
       }
@@ -64,15 +81,22 @@ export default function SuaKhuTroPage() {
           initialData={initialData}
           quanLyList={quanLyList}
           canChangeManager={user.Quyen === 'ChuTro'}
+          canChangeStatus={user.Quyen === 'ChuTro'}
+          cancelHref="/chuTro/khuTro"
           submitting={submitting}
           submitLabel="Lưu Thay Đổi"
           onSubmit={async (payload) => {
             try {
               setSubmitting(true);
-              await PhongTroService.updateKhuTro(maKhu, payload);
-              showSuccess('Cập nhật thông tin cơ sở thành công!', 'Thành công', 1.5, () => {
-                router.push('/chuTro/khuTro');
-              });
+              await KhuTroService.update(maKhu, payload);
+              showSuccess(
+                'Cập nhật thông tin cơ sở thành công!',
+                'Thành công',
+                1.5,
+                () => {
+                  router.push('/chuTro/khuTro');
+                }
+              );
             } catch (err: unknown) {
               if (err instanceof Error) showError(err.message);
             } finally {

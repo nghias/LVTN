@@ -1,15 +1,23 @@
+// client/src/types/auth.type.ts
 export type RoleType = 'ChuTro' | 'QuanLy' | 'KhachThue';
+export type AccountStatus = 'HoatDong' | 'BiKhoa' | 'NgungHoatDong';
 
 export interface UserProfile {
   MaND: number;
+  MaTTCN?: number | null;
+  TenTK: string;
+  Quyen: RoleType;
+  TrangThai?: AccountStatus;
   HoTen: string;
+  GioiTinh?: string;
+  NamSinh?: number | null;
   CCCD?: string;
-  NamSinh?: number;
+  NgayCap?: string | null;
+  NoiCap?: string;
   SDT?: string;
   Email?: string;
   DiaChi?: string;
-  TenTK: string;
-  Quyen: RoleType;
+  NgheNghiep?: string;
 }
 
 export interface LoginPayload {

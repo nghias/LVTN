@@ -1,50 +1,98 @@
-"use client";
+'use client';
 
-import { useEffect, useState } from "react";
-import { useParams, useRouter } from "next/navigation";
-import Link from "next/link";
-import ProtectedRoute from "@/components/common/ProtectedRoute";
-import QuanLyHeader from "@/components/layout/QuanLyHeader";
-import { useAlertModal } from "@/components/common/AlertModalProvider";
+import { useEffect, useState, useCallback } from 'react';
+import { useParams, useRouter } from 'next/navigation';
+import Link from 'next/link';
+import ProtectedRoute from '@/components/common/ProtectedRoute';
+import QuanLyHeader from '@/components/layout/QuanLyHeader';
+import { useAlertModal } from '@/components/common/AlertModalProvider';
 import {
   PhongTroService,
   resolveRoomImageUrl,
-} from "@/services/phongTro.service";
-import { PhongItem } from "@/types/phongTro.type";
+} from '@/services/phongTro.service';
+import { PhongItem } from '@/types/phongTro.type';
+
+function formatArchivedDate(value: string | null | undefined): string {
+  if (!value) return '';
+  const d = new Date(value);
+  if (Number.isNaN(d.getTime())) return value;
+  return d.toLocaleString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
 
 export default function ChiTietPhongTroPage() {
   const params = useParams();
   const router = useRouter();
   const maPhong = Number(params.maPhong);
-  const { showError } = useAlertModal();
+  const { showSuccess, showError, showConfirm } = useAlertModal();
 
   const [room, setRoom] = useState<PhongItem | null>(null);
-  const [activeImageUrl, setActiveImageUrl] = useState<string>("");
+  const [activeImageUrl, setActiveImageUrl] = useState<string>('');
   const [loading, setLoading] = useState(true);
+  const [restoring, setRestoring] = useState(false);
 
-  useEffect(() => {
+  const loadRoomDetail = useCallback(async () => {
     if (!maPhong) return;
-    PhongTroService.getPhongDetail(maPhong)
-      .then((res) => {
-        const data = res.data;
-        if (data) {
-          setRoom(data);
-          const firstImg =
-            data.DanhSachAnh && data.DanhSachAnh.length > 0
-              ? data.DanhSachAnh[0].DuongDan
-              : null;
-          setActiveImageUrl(resolveRoomImageUrl(firstImg));
-        }
-      })
-      .catch((err: unknown) => {
-        if (err instanceof Error) showError(err.message);
-        router.replace("/chuTro/phongTro");
-      })
-      .finally(() => setLoading(false));
+    try {
+      setLoading(true);
+      const res = await PhongTroService.getById(maPhong);
+      const data = res.data;
+      if (data) {
+        setRoom(data);
+        const mainImg =
+          data.DanhSachAnh?.find((i) => Number(i.AnhChinh) === 1) ||
+          data.DanhSachAnh?.[0];
+        setActiveImageUrl(resolveRoomImageUrl(mainImg?.DuongDan ?? null));
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error) showError(err.message);
+      router.replace('/chuTro/phongTro');
+    } finally {
+      setLoading(false);
+    }
   }, [maPhong, router, showError]);
 
+  useEffect(() => {
+    loadRoomDetail();
+  }, [loadRoomDetail]);
+
+  const handleRestoreRoom = () => {
+    if (!room) return;
+    showConfirm(
+      `Bạn muốn khôi phục phòng "${room.TenPhong}" (${room.TenKhu}) về trạng thái hoạt động?`,
+      'Xác nhận khôi phục Phòng trọ',
+      async () => {
+        try {
+          setRestoring(true);
+          const res = await PhongTroService.restore(room.MaPhong);
+          showSuccess(
+            res.message || `Đã khôi phục phòng ${room.TenPhong} thành công!`
+          );
+          loadRoomDetail();
+        } catch (err: unknown) {
+          if (err instanceof Error) showError(err.message);
+        } finally {
+          setRestoring(false);
+        }
+      }
+    );
+  };
+
+  const renderStatusText = (item: PhongItem) => {
+    if (item.DeletedAt) return 'Đã lưu trữ';
+    if (item.TrangThai === 'Trong') return 'Đang trống';
+    if (item.TrangThai === 'DaDatCoc') return 'Đang được cọc';
+    if (item.TrangThai === 'DangThue') return 'Đang thuê';
+    return 'Đang bảo trì';
+  };
+
   return (
-    <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
+    <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
         <div className="flex-1 flex flex-col bg-white text-slate-900">
           <QuanLyHeader user={user} />
@@ -63,15 +111,39 @@ export default function ChiTietPhongTroPage() {
                 </h1>
               </div>
 
-              {room && (
-                <Link
-                  href={`/chuTro/phongTro/sua/${room.MaPhong}`}
-                  className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold no-underline shadow-xs"
-                >
-                  Chỉnh sửa phòng này
-                </Link>
-              )}
+              {room &&
+                (room.DeletedAt ? (
+                  <button
+                    type="button"
+                    disabled={restoring}
+                    onClick={handleRestoreRoom}
+                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold shadow-xs cursor-pointer disabled:opacity-60"
+                  >
+                    {restoring ? 'Đang khôi phục...' : 'Khôi phục phòng này'}
+                  </button>
+                ) : (
+                  <Link
+                    href={`/chuTro/phongTro/sua/${room.MaPhong}`}
+                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold no-underline shadow-xs"
+                  >
+                    Chỉnh sửa phòng này
+                  </Link>
+                ))}
             </div>
+
+            {room?.DeletedAt && (
+              <div className="mb-6 rounded-2xl border border-slate-300 bg-slate-100 px-4 py-3 text-xs text-slate-800 space-y-1">
+                <p className="font-bold">
+                  Phòng này đang nằm trong mục Lưu trữ (lưu trữ lúc{' '}
+                  {formatArchivedDate(room.DeletedAt)}).
+                </p>
+                {room.KhuDaLuuTru && (
+                  <p className="text-amber-800 font-semibold">
+                    Lưu ý: Cơ sở &quot;{room.TenKhu}&quot; cũng đang ở mục Lưu trữ — bạn cần khôi phục cơ sở trước khi khôi phục phòng.
+                  </p>
+                )}
+              </div>
+            )}
 
             {loading || !room ? (
               <p className="text-sm text-slate-500">
@@ -89,7 +161,6 @@ export default function ChiTietPhongTroPage() {
                     />
                   </div>
 
-                  {/* Dải toàn bộ ảnh của phòng */}
                   {room.DanhSachAnh && room.DanhSachAnh.length > 0 && (
                     <div className="flex items-center gap-2.5 overflow-x-auto pb-2">
                       {room.DanhSachAnh.map((img) => {
@@ -102,8 +173,8 @@ export default function ChiTietPhongTroPage() {
                             onClick={() => setActiveImageUrl(resolved)}
                             className={`relative w-20 h-16 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition ${
                               isSelected
-                                ? "border-[#00FFCC] scale-105"
-                                : "border-slate-200 opacity-75"
+                                ? 'border-[#00FFCC] scale-105'
+                                : 'border-slate-200 opacity-75'
                             }`}
                           >
                             <img
@@ -131,11 +202,11 @@ export default function ChiTietPhongTroPage() {
                     </span>
                     <p className="text-xs text-slate-600">{room.DiaChi}</p>
                     <p className="text-2xl font-extrabold text-teal-700 pt-1">
-                      {Number(room.Gia).toLocaleString("vi-VN")} đ / tháng
+                      {Number(room.Gia).toLocaleString('vi-VN')} đ / tháng
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="grid grid-cols-3 gap-3 text-xs">
                     <div className="p-3.5 rounded-xl border border-slate-200">
                       <span className="text-slate-500 block">Diện tích</span>
                       <strong className="text-sm text-slate-900">
@@ -143,15 +214,15 @@ export default function ChiTietPhongTroPage() {
                       </strong>
                     </div>
                     <div className="p-3.5 rounded-xl border border-slate-200">
+                      <span className="text-slate-500 block">Số người tối đa</span>
+                      <strong className="text-sm text-slate-900">
+                        {room.SoNguoiToiDa} người
+                      </strong>
+                    </div>
+                    <div className="p-3.5 rounded-xl border border-slate-200">
                       <span className="text-slate-500 block">Trạng thái</span>
                       <strong className="text-sm text-slate-900">
-                        {room.TrangThai === "Trong"
-                          ? "Đang trống"
-                          : room.TrangThai === "DaDatCoc"
-                            ? "Đang được cọc"
-                            : room.TrangThai === "DangThue"
-                              ? "Đang thuê"
-                              : "Đang bảo trì"}
+                        {renderStatusText(room)}
                       </strong>
                     </div>
                   </div>

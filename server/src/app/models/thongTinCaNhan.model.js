@@ -39,11 +39,11 @@ const ThongTinCaNhanModel = {
   getAll: async () => {
     const sql = `
       SELECT 
-        MaTT, MaND, HoTen, GioiTinh, NamSinh,
+        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
         CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep
+        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
       FROM ThongTinCaNhan
-      ORDER BY MaTT DESC
+      ORDER BY MaTTCN DESC
     `;
     const [rows] = await db.execute(sql);
     return decryptPiiList(rows);
@@ -53,9 +53,9 @@ const ThongTinCaNhanModel = {
   getByMaND: async (maND) => {
     const sql = `
       SELECT 
-        MaTT, MaND, HoTen, GioiTinh, NamSinh,
+        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
         CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep
+        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
       FROM ThongTinCaNhan
       WHERE MaND = ?
       LIMIT 1
@@ -75,9 +75,9 @@ const ThongTinCaNhanModel = {
     const placeholders = maNDIds.map(() => '?').join(',');
     const sql = `
       SELECT 
-        MaTT, MaND, HoTen, GioiTinh, NamSinh,
+        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
         CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep
+        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
       FROM ThongTinCaNhan
       WHERE MaND IN (${placeholders})
     `;
@@ -92,9 +92,9 @@ const ThongTinCaNhanModel = {
 
     const sql = `
       SELECT 
-        MaTT, MaND, HoTen, GioiTinh, NamSinh,
+        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
         CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep
+        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
       FROM ThongTinCaNhan
       WHERE EmailHash = ?
       LIMIT 1
@@ -123,9 +123,9 @@ const ThongTinCaNhanModel = {
 
     const sql = `
       SELECT 
-        MaTT, MaND, HoTen, GioiTinh, NamSinh,
+        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
         CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep
+        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
       FROM ThongTinCaNhan
       WHERE ${conditions.join(' OR ')}
       LIMIT 1
@@ -159,7 +159,7 @@ const ThongTinCaNhanModel = {
     if (conditions.length === 0) return null;
 
     const sql = `
-      SELECT MaTT, MaND, Email, SDT, CCCD
+      SELECT MaTTCN, MaND, Email, SDT, CCCD
       FROM ThongTinCaNhan
       WHERE MaND != ?
         AND (${conditions.join(' OR ')})
@@ -203,7 +203,7 @@ const ThongTinCaNhanModel = {
   upsertByMaND: async (maND, data) => {
     const pii = prepareWritePayload(data);
     const [existing] = await db.execute(
-      `SELECT MaTT FROM ThongTinCaNhan WHERE MaND = ? LIMIT 1`,
+      `SELECT MaTTCN FROM ThongTinCaNhan WHERE MaND = ? LIMIT 1`,
       [Number(maND)]
     );
 

@@ -16,9 +16,9 @@ import {
   KhuTroWithContact,
 } from "@/components/home/home.data";
 import HeroSection from "@/components/home/HeroSection";
-import TinDangSection, {
+import PhongSection, {
   getRoomStatusDisplay,
-} from "@/components/home/TinDangSection";
+} from "@/components/home/PhongSection";
 import KhuTroSection from "@/components/home/KhuTroSection";
 import BangGiaSection from "@/components/home/BangGiaSection";
 import ContactRoomModal from "@/components/home/ContactRoomModal";
@@ -167,7 +167,7 @@ export default function HomePageClient({
           onOpenChat={() => setIsChatOpen(true)}
         />
 
-        <TinDangSection
+        <PhongSection
           tinDangList={tinDangList}
           filteredTinDangList={filteredTinDangList}
           khuTroList={khuTroList}
@@ -188,7 +188,7 @@ export default function HomePageClient({
           khuTroList={khuTroList}
           onSelectKhuAndScroll={(maKhu) => {
             setSelectedKhu(maKhu);
-            scrollToSection("tin-dang");
+            scrollToSection("danh-sach-phong");
           }}
         />
 

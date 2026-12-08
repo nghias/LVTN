@@ -8,7 +8,18 @@ router.use(verifyToken);
 
 // Routes dành cho Người thuê
 router.get('/cua-toi', authorizeRoles('KhachThue'), TamTruController.getCuaToi);
-router.post('/chon-hinh-thuc', authorizeRoles('KhachThue'), TamTruController.chonHinhThuc);
+router.post(
+  '/chon-hinh-thuc',
+  authorizeRoles('KhachThue'),
+  TamTruController.chonHinhThuc
+);
+
+// Xem lịch sử nhiều đợt HoSoTamTru theo MaCTHDT (Người thuê xem của mình, Quản lý xem cơ sở mình, Chủ trọ xem toàn bộ)
+router.get(
+  '/lich-su/:maCTHDT',
+  authorizeRoles('KhachThue', 'ChuTro', 'QuanLy'),
+  TamTruController.getLichSuHoSo
+);
 
 // Routes dành cho Chủ trọ & Quản lý cơ sở
 router.use(authorizeRoles('ChuTro', 'QuanLy'));

@@ -220,13 +220,13 @@ src/
     home/
       AiChatbotWidget.tsx
       BangGiaSection.tsx
-      ChiTietTinDangClient.tsx
+      ChiTietPhongClient.tsx
       ContactRoomModal.tsx
       HeroSection.tsx
       home.data.ts
       HomePageClient.tsx
       KhuTroSection.tsx
-      TinDangSection.tsx
+      PhongSection.tsx
     hopDong/
       HopDongForm.tsx
     khachThue/
@@ -18091,7 +18091,7 @@ export default function QuanLyTienIchPage() {
 }
 ````
 
-## File: src/app/chuTro/tinDang/chiTiet/[maTin]/page.tsx
+## File: src/app/chuTro/phong/chiTiet/[maTin]/page.tsx
 ````typescript
 "use client";
 
@@ -18490,7 +18490,7 @@ export default function ChiTietTinDangPage() {
 }
 ````
 
-## File: src/app/chuTro/tinDang/sua/[maTin]/page.tsx
+## File: src/app/chuTro/phong/sua/[maTin]/page.tsx
 ````typescript
 "use client";
 
@@ -18500,7 +18500,7 @@ import FormPageLayout from "@/components/common/FormPageLayout";
 import TinDangForm, {
   TinDangFormData,
   toLocalDateString,
-} from "@/components/tinDang/TinDangForm";
+} from "@/components/phong/TinDangForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import type { TrangThaiTin, TinDangItem, PhongSelectOption } from "../../page";
 
@@ -18862,7 +18862,7 @@ export default function SuaTinDangPage() {
 }
 ````
 
-## File: src/app/chuTro/tinDang/them/page.tsx
+## File: src/app/chuTro/phong/them/page.tsx
 ````typescript
 "use client";
 
@@ -18877,7 +18877,7 @@ import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import FormPageLayout from "@/components/common/FormPageLayout";
 import TinDangForm, {
   TinDangFormData,
-} from "@/components/tinDang/TinDangForm";
+} from "@/components/phong/TinDangForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { PhongTroService } from "@/services/phongTro.service";
 import type { PhongSelectOption } from "../page";
@@ -19354,7 +19354,7 @@ export default function ThemTinDangPage() {
 }
 ````
 
-## File: src/app/chuTro/tinDang/page.tsx
+## File: src/app/chuTro/phong/page.tsx
 ````typescript
 "use client";
 
@@ -28554,19 +28554,19 @@ export default function ThongTinCaNhanPage() {
 }
 ````
 
-## File: src/app/tinDang/[id]/page.tsx
+## File: src/app/phong/[id]/page.tsx
 ````typescript
-// src/app/tinDang/[id]/page.tsx
+// src/app/phong/[id]/page.tsx
 "use client";
 
 import { useParams } from "next/navigation";
-import ChiTietTinDangClient from "@/components/home/ChiTietTinDangClient";
+import ChiTietPhongClient from "@/components/home/ChiTietPhongClient";
 
 export default function TinDangDetailPage() {
   const params = useParams<{ id: string }>();
   const maTin = Number(params?.id);
 
-  return <ChiTietTinDangClient maTin={maTin} />;
+  return <ChiTietPhongClient maTin={maTin} />;
 }
 ````
 
@@ -34497,7 +34497,7 @@ export default function AiChatbotWidget({
     const maTin = matchedInHome?.MaTin || roomFromAi.MaTin;
     if (maTin) {
       aiChatService.setOpen(true);
-      router.push(`/tinDang/${maTin}`);
+      router.push(`/phong/${maTin}`);
     } else {
       document
         .getElementById("tin-dang")
@@ -34867,9 +34867,9 @@ export default function BangGiaSection({
 }
 ````
 
-## File: src/components/home/ChiTietTinDangClient.tsx
+## File: src/components/home/ChiTietPhongClient.tsx
 ````typescript
-// src/components/home/ChiTietTinDangClient.tsx
+// src/components/home/ChiTietPhongClient.tsx
 "use client";
 
 import {
@@ -34937,9 +34937,9 @@ import {
   isVisiblePublicRoom,
   renderTienIchIcon,
   RoomImageObject,
-} from "./TinDangSection";
+} from "./PhongSection";
 
-interface ChiTietTinDangClientProps {
+interface ChiTietPhongClientProps {
   maTin: number;
 }
 
@@ -34950,9 +34950,9 @@ const DEFAULT_GIA_DIEN_NUOC: GiaDienNuocHome = {
   NgayApDung: "2026-08-01",
 };
 
-export default function ChiTietTinDangClient({
+export default function ChiTietPhongClient({
   maTin,
-}: ChiTietTinDangClientProps) {
+}: ChiTietPhongClientProps) {
   const { showSuccess } = useAlertModal();
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -35558,7 +35558,7 @@ export default function ChiTietTinDangClient({
               const firstImgPath =
                 roomImageObjs.length > 0 ? roomImageObjs[0].DuongDan : null;
               const imageUrl = resolveRoomImageUrl(firstImgPath);
-              const itemHref = `/tinDang/${tin.MaPhong || tin.MaTin}`;
+              const itemHref = `/phong/${tin.MaPhong || tin.MaTin}`;
 
               return (
                 <article
@@ -36376,9 +36376,9 @@ import {
   KhuTroWithContact,
 } from "@/components/home/home.data";
 import HeroSection from "@/components/home/HeroSection";
-import TinDangSection, {
+import PhongSection, {
   getRoomStatusDisplay,
-} from "@/components/home/TinDangSection";
+} from "@/components/home/PhongSection";
 import KhuTroSection from "@/components/home/KhuTroSection";
 import BangGiaSection from "@/components/home/BangGiaSection";
 import ContactRoomModal from "@/components/home/ContactRoomModal";
@@ -36527,7 +36527,7 @@ export default function HomePageClient({
           onOpenChat={() => setIsChatOpen(true)}
         />
 
-        <TinDangSection
+        <PhongSection
           tinDangList={tinDangList}
           filteredTinDangList={filteredTinDangList}
           khuTroList={khuTroList}
@@ -36650,9 +36650,9 @@ export default function KhuTroSection({
 }
 ````
 
-## File: src/components/home/TinDangSection.tsx
+## File: src/components/home/PhongSection.tsx
 ````typescript
-// client/src/components/home/TinDangSection.tsx
+// client/src/components/home/PhongSection.tsx
 "use client";
 
 import { useMemo, useState, SyntheticEvent } from "react";
@@ -36714,7 +36714,7 @@ export interface RoomImageObject {
   AnhChinh: number;
 }
 
-interface TinDangSectionProps {
+interface PhongSectionProps {
   tinDangList: TinDangItem[];
   filteredTinDangList: TinDangItem[];
   khuTroList: KhuTroWithContact[];
@@ -36757,7 +36757,7 @@ const ALL_AREA_OPTIONS = [
   { value: "TREN_30", label: "Trên 30 m²" },
 ];
 
-// Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho TinDangSection & ChiTietTinDangClient)
+// Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho PhongSection & ChiTietPhongClient)
 export function renderTienIchIcon(
   tenTI?: string,
   sizeClass: string = "w-3.5 h-3.5",
@@ -36989,7 +36989,7 @@ export function extractRoomImageList(tin: TinDangItem): RoomImageObject[] {
   return uniqueList;
 }
 
-export default function TinDangSection({
+export default function PhongSection({
   tinDangList,
   filteredTinDangList,
   khuTroList,
@@ -37004,7 +37004,7 @@ export default function TinDangSection({
   onResetFilters,
   onSelectContactRoom,
   onSelectDetailRoom,
-}: TinDangSectionProps) {
+}: PhongSectionProps) {
   const [selectedTrangThai, setSelectedTrangThai] = useState<
     "ALL" | "Trong" | "DaDatCoc"
   >("ALL");
@@ -37278,7 +37278,7 @@ export default function TinDangSection({
                   ? (tin as any).DanhSachTienIch
                   : [];
 
-            const detailHref = `/tinDang/${tin.MaPhong || tin.MaTin}`;
+            const detailHref = `/phong/${tin.MaPhong || tin.MaTin}`;
 
             return (
               <article
@@ -41828,9 +41828,9 @@ export default function TienIchForm({
 }
 ````
 
-## File: src/components/tinDang/TinDangForm.tsx
+## File: src/components/phong/TinDangForm.tsx
 ````typescript
-// client/src/components/tinDang/TinDangForm.tsx
+// client/src/components/phong/TinDangForm.tsx
 "use client";
 
 import React, {
@@ -41851,7 +41851,7 @@ import {
 import type {
   TrangThaiTin,
   PhongSelectOption,
-} from "@/app/chuTro/tinDang/page";
+} from "@/app/chuTro/phong/page";
 
 export interface TinDangFormData {
   MaPhong: string;
@@ -42509,7 +42509,7 @@ const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
   time: "Bây giờ",
 };
 
-// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/tinDang/[id])
+// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/phong/[id])
 let sharedState: SharedChatState = {
   messages: [DEFAULT_WELCOME_MESSAGE],
   dynamicQuestions: [],
@@ -42686,7 +42686,7 @@ export const aiChatService = {
           : res?.message ||
             "Hiện tại hệ thống tư vấn đang bận, bạn vui lòng thử lại sau giây lát nhé!";
 
-      // Đảm bảo luôn có MaTin = MaPhong để route /tinDang/[MaPhong] hoạt động ổn định
+      // Đảm bảo luôn có MaTin = MaPhong để route /phong/[MaPhong] hoạt động ổn định
       const suggestedRooms =
         res?.success && Array.isArray(res?.data?.suggestedRooms)
           ? res.data.suggestedRooms.map((room) => ({

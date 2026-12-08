@@ -7,13 +7,8 @@ import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { AuthService } from '@/services/auth.service';
 import { UserProfile } from '@/types/auth.type';
-
-const getApiBaseUrl = () => {
-  const raw = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-  const trimmed = raw.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
-  return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
-};
 
 function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const router = useRouter();
@@ -25,45 +20,27 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const [tenTK, setTenTK] = useState<string>(user.TenTK || '');
   const [quyen, setQuyen] = useState<string>(user.Quyen || '');
   const [hoTen, setHoTen] = useState<string>(user.HoTen || '');
-  const [gioiTinh, setGioiTinh] = useState<string>('Nam');
-  const [namSinh, setNamSinh] = useState<string>('');
-  const [cccd, setCccd] = useState<string>('');
-  const [ngayCap, setNgayCap] = useState<string>('');
-  const [noiCap, setNoiCap] = useState<string>('');
-  const [sdt, setSdt] = useState<string>('');
-  const [email, setEmail] = useState<string>('');
-  const [ngheNghiep, setNgheNghiep] = useState<string>('');
-  const [diaChi, setDiaChi] = useState<string>('');
-
-  const getAuthHeaders = (): Record<string, string> => {
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-    if (typeof window !== 'undefined') {
-      const token =
-        localStorage.getItem('token') ||
-        localStorage.getItem('accessToken') ||
-        sessionStorage.getItem('token');
-      if (token) {
-        headers['Authorization'] = `Bearer ${token}`;
-      }
-    }
-    return headers;
-  };
+  const [gioiTinh, setGioiTinh] = useState<string>(user.GioiTinh || 'Nam');
+  const [namSinh, setNamSinh] = useState<string>(
+    user.NamSinh ? String(user.NamSinh) : ''
+  );
+  const [cccd, setCccd] = useState<string>(user.CCCD || '');
+  const [ngayCap, setNgayCap] = useState<string>(
+    user.NgayCap ? String(user.NgayCap).slice(0, 10) : ''
+  );
+  const [noiCap, setNoiCap] = useState<string>(user.NoiCap || '');
+  const [sdt, setSdt] = useState<string>(user.SDT || '');
+  const [email, setEmail] = useState<string>(user.Email || '');
+  const [ngheNghiep, setNgheNghiep] = useState<string>(user.NgheNghiep || '');
+  const [diaChi, setDiaChi] = useState<string>(user.DiaChi || '');
 
   useEffect(() => {
     const fetchProfile = async () => {
       try {
         setLoading(true);
-        const res = await fetch(`${getApiBaseUrl()}/auth/profile`, {
-          method: 'GET',
-          headers: getAuthHeaders(),
-          credentials: 'include',
-        });
-
-        if (res.ok) {
-          const result = await res.json();
-          const u = result.data?.user || result.data || result.user || result;
+        const result = await AuthService.getProfile();
+        const u = result.data?.user;
+        if (u) {
           setTenTK(u.TenTK || user.TenTK || '');
           setQuyen(u.Quyen || user.Quyen || '');
           setHoTen(u.HoTen || user.HoTen || '');
@@ -108,12 +85,33 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
       return;
     }
 
+    const parsedNamSinh = namSinh.trim() ? Number(namSinh.trim()) : null;
+    if (parsedNamSinh !== null) {
+      if (
+        !Number.isInteger(parsedNamSinh) ||
+        parsedNamSinh < 1920 ||
+        parsedNamSinh > 2020
+      ) {
+        showError('Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!');
+        return;
+      }
+      if (ngayCap) {
+        const namCap = Number(ngayCap.slice(0, 4));
+        if (Number.isInteger(namCap) && namCap < parsedNamSinh + 14) {
+          showError(
+            'Ngày cấp CCCD không hợp lệ (năm cấp phải lớn hơn hoặc bằng năm sinh + 14 tuổi)!'
+          );
+          return;
+        }
+      }
+    }
+
     try {
       setSubmitting(true);
-      const payload = {
+      await AuthService.updateProfile({
         HoTen: hoTen.trim(),
         GioiTinh: gioiTinh,
-        NamSinh: namSinh ? Number(namSinh) : null,
+        NamSinh: parsedNamSinh,
         CCCD: cccd.trim() || null,
         NgayCap: ngayCap || null,
         NoiCap: noiCap.trim() || null,
@@ -121,24 +119,15 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
         Email: email.trim() || null,
         NgheNghiep: ngheNghiep.trim() || null,
         DiaChi: diaChi.trim() || null,
-      };
-
-      const res = await fetch(`${getApiBaseUrl()}/auth/profile`, {
-        method: 'PUT',
-        headers: getAuthHeaders(),
-        credentials: 'include',
-        body: JSON.stringify(payload),
       });
 
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        showError(data.message || 'Cập nhật hồ sơ thông tin cá nhân không thành công!');
-        return;
-      }
-
       showSuccess('Cập nhật hồ sơ thông tin cá nhân thành công!');
-    } catch {
-      showError('Không thể cập nhật thông tin cá nhân lúc này.');
+    } catch (err: unknown) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể cập nhật thông tin cá nhân lúc này.'
+      );
     } finally {
       setSubmitting(false);
     }
@@ -245,6 +234,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="number"
+                  min={1920}
+                  max={2020}
                   value={namSinh}
                   onChange={(e) => setNamSinh(e.target.value)}
                   placeholder="VD: 2004"

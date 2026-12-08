@@ -4,10 +4,13 @@ const AuthService = require('../../services/auth.service');
 const NguoiDungModel = require('../models/nguoiDung.model');
 const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
 const {
+  buildAccessTokenPayload,
   setAuthCookies,
   clearAuthCookies,
+  verifyAccessToken,
   verifyRefreshToken,
   generateAccessToken,
+  extractTokenFromRequest,
 } = require('../../utils/jwt.util');
 const { successResponse, errorResponse } = require('../../utils/response.util');
 const {
@@ -231,9 +234,40 @@ const AuthController = {
     }
   },
 
-  // 2. [POST] /api/auth/logout
+  // 2. [POST] /api/auth/logout (Tăng TokenVersion để thu hồi ngay JWT cũ + xóa Cookie)
   logout: async (req, res) => {
     try {
+      let maND = Number(req.user?.maND || req.user?.MaND || 0);
+
+      if (!maND) {
+        const accessToken = extractTokenFromRequest(req);
+        if (accessToken) {
+          try {
+            const decoded = verifyAccessToken(accessToken);
+            maND = Number(decoded?.maND || decoded?.MaND || 0);
+          } catch {
+            // Bỏ qua nếu accessToken đã hết hạn, thử đọc tiếp từ refreshToken
+          }
+        }
+      }
+
+      if (!maND && req.cookies?.refreshToken) {
+        try {
+          const decodedRefresh = verifyRefreshToken(req.cookies.refreshToken);
+          maND = Number(decodedRefresh?.maND || decodedRefresh?.MaND || 0);
+        } catch {
+          // Bỏ qua nếu refreshToken không hợp lệ
+        }
+      }
+
+      if (Number.isInteger(maND) && maND > 0) {
+        try {
+          await NguoiDungModel.incrementTokenVersion(maND);
+        } catch (tvErr) {
+          logServerError('AuthController.logout.incrementTokenVersion', req, tvErr);
+        }
+      }
+
       if (typeof clearAuthCookies === 'function') {
         try {
           clearAuthCookies(res);
@@ -242,18 +276,6 @@ const AuthController = {
         }
       }
 
-      const isProduction =
-        process.env.NODE_ENV === 'production' || Boolean(process.env.RENDER);
-      const clearOptions = {
-        httpOnly: true,
-        secure: isProduction,
-        sameSite: isProduction ? 'none' : 'lax',
-        path: '/',
-      };
-
-      res.clearCookie('accessToken', clearOptions);
-      res.clearCookie('refreshToken', clearOptions);
-
       return successResponse(res, 'Đăng xuất thành công!', null);
     } catch (error) {
       logServerError('AuthController.logout', req, error);
@@ -261,7 +283,7 @@ const AuthController = {
     }
   },
 
-  // 3. [POST] /api/auth/refresh-token
+  // 3. [POST] /api/auth/refresh-token (Đối chiếu TokenVersion & trạng thái tài khoản)
   refreshToken: async (req, res) => {
     try {
       const token = req.cookies?.refreshToken || req.body?.refreshToken;
@@ -273,18 +295,33 @@ const AuthController = {
         typeof verifyRefreshToken === 'function'
           ? verifyRefreshToken(token)
           : null;
-      const maND = decoded?.maND || decoded?.MaND;
-      if (!maND) {
+      const maND = Number(decoded?.maND || decoded?.MaND || 0);
+      const tokenVersion = Number(decoded?.tv);
+
+      if (
+        !Number.isInteger(maND) ||
+        maND <= 0 ||
+        !Number.isInteger(tokenVersion) ||
+        tokenVersion <= 0
+      ) {
+        return errorResponse(res, GENERIC_SESSION_ERROR_MESSAGE, 401);
+      }
+
+      const authState = await NguoiDungModel.findAuthStateById(maND);
+      if (
+        !authState ||
+        authState.DeletedAt !== null ||
+        authState.TrangThai !== 'HoatDong' ||
+        Number(authState.TokenVersion) !== tokenVersion
+      ) {
+        clearAuthCookies(res);
         return errorResponse(res, GENERIC_SESSION_ERROR_MESSAGE, 401);
       }
 
       const user = await AuthService.getCurrentUserProfile(maND);
-      const newAccessToken = generateAccessToken({
-        maND: user.MaND,
-        tenTK: user.TenTK,
-        hoTen: user.HoTen,
-        quyen: user.Quyen,
-      });
+      const newAccessToken = generateAccessToken(
+        buildAccessTokenPayload(user, authState.TokenVersion)
+      );
 
       if (typeof setAuthCookies === 'function') {
         setAuthCookies(res, newAccessToken, token);
@@ -309,7 +346,7 @@ const AuthController = {
     }
   },
 
-  // Thông tin liên hệ hỗ trợ (đã giải mã SĐT của Chủ trọ & Quản lý)
+  // Thông tin liên hệ hỗ trợ (chỉ lấy Chủ trọ & Khu trọ đang hoạt động)
   getSupportContacts: async (req, res) => {
     try {
       const db = require('../../database/db');
@@ -320,6 +357,8 @@ const AuthController = {
           FROM NguoiDung nd
           LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
           WHERE nd.Quyen = 'ChuTro'
+            AND nd.DeletedAt IS NULL
+            AND nd.TrangThai = 'HoatDong'
           ORDER BY nd.MaND ASC
           LIMIT 1
         `),
@@ -330,8 +369,9 @@ const AuthController = {
             COALESCE(tt.HoTen, nd.TenTK) AS TenQuanLy,
             tt.SDT AS SDTQuanLy
           FROM KhuTro k
-          LEFT JOIN NguoiDung nd ON k.MaND = nd.MaND
+          LEFT JOIN NguoiDung nd ON k.MaND = nd.MaND AND nd.DeletedAt IS NULL
           LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+          WHERE k.DeletedAt IS NULL
           ORDER BY k.MaKhu ASC
         `),
       ]);
@@ -458,7 +498,6 @@ const AuthController = {
           matchedFields.push('CCCD');
         }
 
-        // Ghi log chi tiết trường bị trùng trên Render, trả thông báo gộp để chống dò dữ liệu
         console.warn(
           JSON.stringify({
             level: 'WARN',
@@ -524,7 +563,7 @@ const AuthController = {
     }
   },
 
-  // 7. [PUT] /api/auth/change-password
+  // 7. [PUT] /api/auth/change-password (Tăng TokenVersion & xóa cookie cũ để buộc đăng nhập lại)
   changePassword: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
@@ -539,7 +578,13 @@ const AuthController = {
       }
 
       await AuthService.changePassword(maND, matKhauCu, matKhauMoi);
-      return successResponse(res, 'Đổi mật khẩu thành công!', null);
+      clearAuthCookies(res);
+
+      return successResponse(
+        res,
+        'Đổi mật khẩu thành công! Vui lòng đăng nhập lại bằng mật khẩu mới.',
+        { requireRelogin: true }
+      );
     } catch (error) {
       return handleAuthControllerError(
         res,
@@ -554,7 +599,6 @@ const AuthController = {
   },
 
   // 8. [POST] /api/auth/forgot-password/send-otp
-  // Chỉ tra cứu thuộc tính Email qua EmailHash + Chống Account Enumeration + Cooldown 60s
   sendForgotPasswordOtp: async (req, res) => {
     try {
       const email = normalizePiiValue(req.body?.email, 'email');
@@ -562,7 +606,6 @@ const AuthController = {
         return errorResponse(res, 'Vui lòng nhập địa chỉ Email hợp lệ!', 400);
       }
 
-      // Chống spam yêu cầu gửi liên tục trên cùng 1 email
       const lastSentAt = otpCooldownStore.get(email) || 0;
       const now = Date.now();
       if (now - lastSentAt < OTP_RESEND_COOLDOWN_MS) {
@@ -577,14 +620,13 @@ const AuthController = {
       }
       otpCooldownStore.set(email, now);
 
-      // Tra cứu duy nhất trên trường Email (qua EmailHash) trong bảng ThongTinCaNhan
       const profile = await ThongTinCaNhanModel.findByEmail(email);
       if (!profile || !profile.Email) {
         return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
       const account = await NguoiDungModel.findById(profile.MaND);
-      if (!account) {
+      if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
         return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
@@ -701,7 +743,7 @@ const AuthController = {
       }
 
       const user = await NguoiDungModel.findById(record.maND);
-      if (!user) {
+      if (!user || user.DeletedAt !== null || user.TrangThai !== 'HoatDong') {
         otpStore.delete(email);
         return errorResponse(
           res,
@@ -722,7 +764,9 @@ const AuthController = {
       }
 
       const hashedNewPass = await hashPassword(matKhauMoi);
-      await NguoiDungModel.updatePassword(record.maND, hashedNewPass);
+      await NguoiDungModel.updatePassword(record.maND, hashedNewPass, {
+        bumpTokenVersion: true,
+      });
 
       otpStore.delete(email);
 
