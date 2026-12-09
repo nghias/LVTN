@@ -2,7 +2,7 @@
 const express = require('express');
 const router = express.Router();
 
-const KhachThueController = require('../app/controllers/KhachThue.controller');
+const KhachThueController = require('../app/controllers/khachThue.controller');
 const {
   verifyToken,
   authorizeRoles,
