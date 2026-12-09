@@ -26,7 +26,9 @@ export default function XacNhanTraTienPage() {
 
   // Form Thu tiền mặt
   const [soTienThu, setSoTienThu] = useState<number>(0);
-  const [ghiChu, setGhiChu] = useState<string>('Thu tiền mặt trực tiếp tại phòng');
+  const [ghiChu, setGhiChu] = useState<string>(
+    'Thu tiền mặt trực tiếp tại phòng'
+  );
 
   // Form Tạo mã QR PayOS (KHÔNG tự động tạo khi mới mở trang)
   const [soTienQR, setSoTienQR] = useState<number>(0);
@@ -34,7 +36,7 @@ export default function XacNhanTraTienPage() {
   const [loadingQR, setLoadingQR] = useState<boolean>(false);
   const [partialNotice, setPartialNotice] = useState<string>('');
 
-  // Theo dõi mốc tổng tiền đã trả gần nhất để báo đúng 1 lần khi tiền về (dù Webhook hay Polling xử lý)
+  // Theo dõi mốc tổng tiền đã trả gần nhất để báo đúng 1 lần khi tiền về
   const lastKnownPaidRef = useRef<number>(0);
 
   const isPayOSAuto = (gd: any) =>
@@ -104,7 +106,7 @@ export default function XacNhanTraTienPage() {
     }
   }, [maHD, loadInvoiceData]);
 
-  // Chỉ tạo mã QR PayOS khi Chủ trọ / Quản lý chủ động bấm nút trong tab QR
+  // Chỉ tạo mã QR PayOS khi Chủ trọ / Quản lý chủ động bấm nút trong tab QR (Giữ nguyên 100%)
   const handleTaoMaQR = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!hoaDon) return;
@@ -147,7 +149,7 @@ export default function XacNhanTraTienPage() {
     }
   };
 
-  // Kiểm tra trạng thái PayOS ngầm mỗi 4 giây CHỈ KHI đã chủ động tạo mã QR (hỗ trợ cả trả đủ và trả một phần)
+  // Kiểm tra trạng thái PayOS ngầm mỗi 4 giây CHỈ KHI đã chủ động tạo mã QR (Giữ nguyên 100%)
   useEffect(() => {
     if (activeTab !== 'qr' || !qrData?.MaTT || !hoaDon || hoaDon.ConNo <= 0) {
       return;
@@ -159,11 +161,17 @@ export default function XacNhanTraTienPage() {
         if (!res?.success) return;
 
         const serverTotalPaid = Math.round(Number(res.tienDaTra || 0));
-        const serverConNo = Math.max(0, Math.round(Number(res.conNo ?? hoaDon.ConNo)));
+        const serverConNo = Math.max(
+          0,
+          Math.round(Number(res.conNo ?? hoaDon.ConNo))
+        );
         const deltaPaid = serverTotalPaid - lastKnownPaidRef.current;
 
         if (deltaPaid > 0 || res.paid) {
-          lastKnownPaidRef.current = Math.max(lastKnownPaidRef.current, serverTotalPaid);
+          lastKnownPaidRef.current = Math.max(
+            lastKnownPaidRef.current,
+            serverTotalPaid
+          );
 
           if (serverConNo <= 0) {
             clearInterval(timer);
@@ -282,6 +290,37 @@ export default function XacNhanTraTienPage() {
     );
   };
 
+  const handleXoaGiaoDich = (gd: any) => {
+    showConfirm(
+      `Bạn có chắc chắn muốn xóa vĩnh viễn giao dịch ${Number(gd.SoTien).toLocaleString('vi-VN')} đ này không?`,
+      'Xác nhận xóa giao dịch',
+      async () => {
+        try {
+          setSubmitting(true);
+          const res = await thanhToanService.deleteGiaoDich(gd.MaTT);
+          if (res.success) {
+            showSuccess(res.message || 'Đã xóa giao dịch thành công!');
+            await loadInvoiceData(false);
+          } else if (res.httpStatus === 409) {
+            showError(
+              res.message ||
+                'Không thể xóa giao dịch đã xác nhận thành công hoặc liên kết PayOS đang chờ.',
+              'Không thể xóa do ràng buộc dữ liệu'
+            );
+          } else {
+            showError(res.message || 'Không thể xóa giao dịch này');
+          }
+        } catch {
+          showError('Lỗi kết nối khi xóa giao dịch');
+        } finally {
+          setSubmitting(false);
+        }
+      },
+      'Xác nhận xóa',
+      'Hủy'
+    );
+  };
+
   const bankBin = qrData?.bin || '970422';
   const stk = qrData?.accountNumber || thongTinNH?.STK;
   const chuTK = qrData?.accountName || thongTinNH?.ChuTaiKhoan;
@@ -294,21 +333,24 @@ export default function XacNhanTraTienPage() {
   const qrImageUrl = qrData?.qrCode
     ? `https://quickchart.io/qr?text=${encodeURIComponent(qrData.qrCode)}&size=320&margin=1`
     : qrData && hoaDon
-    ? `https://img.vietqr.io/image/${bankBin}-${stk}-compact2.png?amount=${
-        qrData.amount || hoaDon.ConNo
-      }&addInfo=${encodeURIComponent(noiDungCK)}&accountName=${encodeURIComponent(
-        chuTK || ''
-      )}`
-    : '';
+      ? `https://img.vietqr.io/image/${bankBin}-${stk}-compact2.png?amount=${
+          qrData.amount || hoaDon.ConNo
+        }&addInfo=${encodeURIComponent(noiDungCK)}&accountName=${encodeURIComponent(
+          chuTK || ''
+        )}`
+      : '';
 
   const tienThua = hoaDon
-    ? Math.max(0, Math.round(Number(hoaDon.TienDaTra) - Number(hoaDon.TongTien)))
+    ? Math.max(
+        0,
+        Math.round(Number(hoaDon.TienDaTra) - Number(hoaDon.TongTien))
+      )
     : 0;
 
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
       {(user) => (
-        <div className="flex-1 flex flex-col bg-white text-slate-900">
+        <div className="min-h-screen flex-1 flex flex-col bg-white text-slate-900">
           <QuanLyHeader user={user} />
 
           <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -381,7 +423,9 @@ export default function XacNhanTraTienPage() {
                   {tienThua > 0 && (
                     <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 font-medium">
                       Lưu ý: Tổng tiền đã nhận vượt quá hóa đơn{' '}
-                      <strong>{tienThua.toLocaleString('vi-VN')} đ</strong>. Vui lòng đối soát hoàn lại cho khách hoặc cấn trừ vào kỳ tiếp theo.
+                      <strong>{tienThua.toLocaleString('vi-VN')} đ</strong>. Vui
+                      lòng đối soát hoàn lại cho khách hoặc cấn trừ vào kỳ tiếp
+                      theo.
                     </div>
                   )}
 
@@ -409,7 +453,7 @@ export default function XacNhanTraTienPage() {
                           onClick={() => setActiveTab('tienMat')}
                           className={`py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
                             activeTab === 'tienMat'
-                              ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                              ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -420,7 +464,7 @@ export default function XacNhanTraTienPage() {
                           onClick={() => setActiveTab('qr')}
                           className={`py-2.5 px-4 rounded-xl text-xs font-bold transition cursor-pointer ${
                             activeTab === 'qr'
-                              ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                              ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                               : 'text-slate-600 hover:text-slate-900'
                           }`}
                         >
@@ -429,7 +473,7 @@ export default function XacNhanTraTienPage() {
                       </div>
 
                       {activeTab === 'tienMat' ? (
-                        /* TAB 1: THU TIỀN MẶT ĐỘC LẬP (KHÔNG SINH MÃ PAYOS) */
+                        /* TAB 1: THU TIỀN MẶT ĐỘC LẬP */
                         <form
                           onSubmit={handleThuTienMatTrucTiep}
                           className="flex flex-col justify-between space-y-5 bg-slate-50 rounded-2xl border border-slate-200 p-5 sm:p-6"
@@ -440,7 +484,9 @@ export default function XacNhanTraTienPage() {
                                 Xác Nhận Khi Người Thuê Trả Tiền Mặt
                               </h2>
                               <p className="text-xs text-slate-500 mt-0.5">
-                                Ghi nhận trực tiếp khoản tiền mặt đã thu (có thể thu một phần hoặc thu đủ). Hệ thống sẽ tự động cập nhật phần còn nợ.
+                                Ghi nhận trực tiếp khoản tiền mặt đã thu (có thể
+                                thu một phần hoặc thu đủ). Hệ thống sẽ tự động
+                                cập nhật phần còn nợ.
                               </p>
                             </div>
 
@@ -467,10 +513,14 @@ export default function XacNhanTraTienPage() {
                               <div className="flex flex-wrap gap-2 mt-2">
                                 <button
                                   type="button"
-                                  onClick={() => setSoTienThu(Number(hoaDon.ConNo))}
+                                  onClick={() =>
+                                    setSoTienThu(Number(hoaDon.ConNo))
+                                  }
                                   className="px-3 py-1 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-[11px] font-bold text-slate-700 cursor-pointer"
                                 >
-                                  Thu đủ ({Number(hoaDon.ConNo).toLocaleString('vi-VN')} đ)
+                                  Thu đủ (
+                                  {Number(hoaDon.ConNo).toLocaleString('vi-VN')}{' '}
+                                  đ)
                                 </button>
                                 {Number(hoaDon.ConNo) >= 100000 && (
                                   <button
@@ -525,7 +575,7 @@ export default function XacNhanTraTienPage() {
                           </div>
                         </form>
                       ) : (
-                        /* TAB 2: TẠO MÃ QR PAYOS ĐỘC LẬP (CHỈ SINH MÃ KHI BẤM NÚT) */
+                        /* TAB 2: TẠO MÃ QR PAYOS ĐỘC LẬP (GIỮ NGUYÊN 100%) */
                         <div className="rounded-2xl border-2 border-[#00FFCC] bg-slate-50 p-5 sm:p-6 space-y-5">
                           <form
                             onSubmit={handleTaoMaQR}
@@ -557,22 +607,28 @@ export default function XacNhanTraTienPage() {
                                 {loadingQR
                                   ? 'Đang tạo mã...'
                                   : qrData
-                                  ? 'Tạo lại mã QR mới'
-                                  : 'Tạo mã QR PayOS'}
+                                    ? 'Tạo lại mã QR mới'
+                                    : 'Tạo mã QR PayOS'}
                               </button>
                             </div>
                             <p className="text-[11px] text-slate-500">
-                              Hỗ trợ tạo mã trả đủ hoặc trả một phần. Nếu khách chuyển ít hơn số tiền trên mã QR, hệ thống vẫn tự động gạch nợ đúng số tiền thực nhận và giữ nguyên phần nợ còn lại.
+                              Hỗ trợ tạo mã trả đủ hoặc trả một phần. Nếu khách
+                              chuyển ít hơn số tiền trên mã QR, hệ thống vẫn tự
+                              động gạch nợ đúng số tiền thực nhận và giữ nguyên
+                              phần nợ còn lại.
                             </p>
                           </form>
 
                           {!qrData ? (
                             <div className="py-10 text-center space-y-2">
                               <p className="text-sm font-bold text-slate-700">
-                                Nhập số tiền cần thu và bấm &ldquo;Tạo mã QR PayOS&rdquo;
+                                Nhập số tiền cần thu và bấm &ldquo;Tạo mã QR
+                                PayOS&rdquo;
                               </p>
                               <p className="text-xs text-slate-500">
-                                Mã QR chỉ được khởi tạo khi bạn chủ động yêu cầu, giúp tránh phát sinh giao dịch chờ không cần thiết.
+                                Mã QR chỉ được khởi tạo khi bạn chủ động yêu
+                                cầu, giúp tránh phát sinh giao dịch chờ không
+                                cần thiết.
                               </p>
                             </div>
                           ) : (
@@ -591,7 +647,9 @@ export default function XacNhanTraTienPage() {
 
                               {!qrData.qrCode && (
                                 <div className="w-full max-w-md p-3 rounded-xl bg-amber-50 border border-amber-300 text-xs text-amber-900 font-medium text-left">
-                                  <strong>Chế độ dự phòng (Không tự động gạch nợ):</strong>{' '}
+                                  <strong>
+                                    Chế độ dự phòng (Không tự động gạch nợ):
+                                  </strong>{' '}
                                   {qrData.payosNote ||
                                     'Không kết nối được PayOS. Sau khi khách chuyển khoản, vui lòng kiểm tra sao kê và xác nhận thủ công.'}
                                 </div>
@@ -599,19 +657,31 @@ export default function XacNhanTraTienPage() {
 
                               <div className="w-full max-w-md text-left text-xs space-y-1.5 bg-white p-4 rounded-2xl border border-slate-200">
                                 <div className="flex justify-between">
-                                  <span className="text-slate-500">Ngân hàng:</span>
+                                  <span className="text-slate-500">
+                                    Ngân hàng:
+                                  </span>
                                   <strong className="text-slate-900">
-                                    {thongTinNH?.TenNganHang || 'Chưa liên kết ngân hàng'}
+                                    {thongTinNH?.TenNganHang ||
+                                      'Chưa liên kết ngân hàng'}
                                   </strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-500">Số tài khoản nhận:</span>
-                                  <strong className="text-teal-700">{stk}</strong>
+                                  <span className="text-slate-500">
+                                    Số tài khoản nhận:
+                                  </span>
+                                  <strong className="text-teal-700">
+                                    {stk}
+                                  </strong>
                                 </div>
                                 <div className="flex justify-between">
-                                  <span className="text-slate-500">Số tiền trên QR:</span>
+                                  <span className="text-slate-500">
+                                    Số tiền trên QR:
+                                  </span>
                                   <strong className="text-red-600">
-                                    {Number(qrData.amount || hoaDon.ConNo).toLocaleString('vi-VN')} đ
+                                    {Number(
+                                      qrData.amount || hoaDon.ConNo
+                                    ).toLocaleString('vi-VN')}{' '}
+                                    đ
                                   </strong>
                                 </div>
                                 <div className="pt-1.5 border-t border-slate-100">
@@ -685,37 +755,53 @@ export default function XacNhanTraTienPage() {
                                 )}
                               </div>
                               <p className="text-xs text-slate-500">
-                                {gd.NgayTT} • {gd.GhiChu}
+                                {gd.NgayTT}
+                                {gd.TenNguoiXacNhan
+                                  ? ` • Xác nhận bởi: ${gd.TenNguoiXacNhan}`
+                                  : ''}
+                                {gd.GhiChu ? ` • ${gd.GhiChu}` : ''}
                               </p>
                             </div>
 
-                            {gd.TrangThai === 'ChoXacNhan' && (
-                              <div className="flex items-center gap-2 shrink-0">
-                                {/* Không hiện nút Xác nhận trả thủ công cho mã QR PayOS tự động */}
-                                {!autoPayOS && (
+                            <div className="flex items-center gap-2 shrink-0">
+                              {gd.TrangThai === 'ChoXacNhan' && (
+                                <>
+                                  {!autoPayOS && (
+                                    <button
+                                      type="button"
+                                      disabled={submitting}
+                                      onClick={() =>
+                                        handleDuyetGiaoDich(gd, 'ThanhCong')
+                                      }
+                                      className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold transition cursor-pointer"
+                                    >
+                                      Xác nhận trả
+                                    </button>
+                                  )}
                                   <button
                                     type="button"
                                     disabled={submitting}
                                     onClick={() =>
-                                      handleDuyetGiaoDich(gd, 'ThanhCong')
+                                      handleDuyetGiaoDich(gd, 'TuChoi')
                                     }
-                                    className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold transition cursor-pointer"
+                                    className="px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold transition cursor-pointer"
                                   >
-                                    Xác nhận trả
+                                    {autoPayOS ? 'Hủy mã QR chờ' : 'Từ chối'}
                                   </button>
-                                )}
+                                </>
+                              )}
+
+                              {gd.TrangThai === 'TuChoi' && (
                                 <button
                                   type="button"
                                   disabled={submitting}
-                                  onClick={() =>
-                                    handleDuyetGiaoDich(gd, 'TuChoi')
-                                  }
-                                  className="px-3.5 py-2 rounded-xl border border-red-200 bg-white hover:bg-red-50 text-red-600 text-xs font-bold transition cursor-pointer"
+                                  onClick={() => handleXoaGiaoDich(gd)}
+                                  className="px-3.5 py-2 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold transition cursor-pointer"
                                 >
-                                  {autoPayOS ? 'Hủy mã QR chờ' : 'Từ chối'}
+                                  Xóa
                                 </button>
-                              </div>
-                            )}
+                              )}
+                            </div>
                           </div>
                         );
                       })}

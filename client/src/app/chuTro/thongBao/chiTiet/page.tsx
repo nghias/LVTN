@@ -1,4 +1,4 @@
-// thongBao/chiTiet/page.tsx
+// client/src/app/chuTro/thongBao/chiTiet/page.tsx
 "use client";
 
 import { useEffect, useState } from "react";
@@ -10,7 +10,6 @@ import {
 } from "@/types/thongBao.type";
 import { ThongBaoGuiTin } from "../guiTin/page";
 
-// Quản lý 1 kết nối Socket duy nhất (Singleton) để tránh lỗi ngắt kết nối sớm khi re-render/StrictMode
 let sharedSocket: Socket | null = null;
 let currentJoinedRoom: number | null = null;
 
@@ -18,7 +17,10 @@ export const resolveCurrentMaND = (userId?: number): number | undefined => {
   if (userId) return userId;
   if (typeof window !== "undefined") {
     try {
-      const token = localStorage.getItem("token");
+      const token =
+        localStorage.getItem("token") ||
+        localStorage.getItem("accessToken") ||
+        sessionStorage.getItem("token");
       if (token) {
         const payload = JSON.parse(atob(token.split(".")[1]));
         return Number(payload.maND ?? payload.MaND);
@@ -33,7 +35,7 @@ export const resolveCurrentMaND = (userId?: number): number | undefined => {
 export const getSharedSocket = (userId?: number): Socket => {
   const activeMaND = resolveCurrentMaND(userId);
   const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
-  const socketUrl = rawUrl.replace(/\/api\/?$/, "");
+  const socketUrl = rawUrl.replace(/\/auth\/?$/, "").replace(/\/api\/?$/, "");
 
   if (!sharedSocket) {
     sharedSocket = io(socketUrl, {
@@ -64,15 +66,22 @@ export const getSharedSocket = (userId?: number): Socket => {
 export const formatTimeAgo = (dateStr: string) => {
   if (!dateStr) return "";
 
-  const rawDate = new Date(dateStr);
-  if (isNaN(rawDate.getTime())) return dateStr;
+  const normalized =
+    dateStr.includes(" ") && !dateStr.includes("T")
+      ? dateStr.replace(" ", "T")
+      : dateStr;
+  const rawDate = new Date(normalized);
+  if (Number.isNaN(rawDate.getTime())) return dateStr;
 
-  // Cộng bù 7 tiếng (7 * 60 * 60 * 1000 ms) do TiDB lưu giờ UTC
+  // Cộng bù 7 tiếng nếu TiDB trả mốc giờ UTC không kèm hậu tố múi giờ
   const SEVEN_HOURS_MS = 7 * 60 * 60 * 1000;
-  const adjustedTime = rawDate.getTime() + SEVEN_HOURS_MS;
+  const hasExplicitTz = /[zZ]|[+-]\d{2}:\d{2}$/.test(normalized);
+  const adjustedTime = hasExplicitTz
+    ? rawDate.getTime()
+    : rawDate.getTime() + SEVEN_HOURS_MS;
 
   const finalDate =
-    adjustedTime <= Date.now() + 60 * 1000
+    !hasExplicitTz && adjustedTime <= Date.now() + 60 * 1000
       ? new Date(adjustedTime)
       : rawDate;
 
@@ -92,17 +101,20 @@ export const getRoleBadge = (quyen?: string) => {
       return "Chủ trọ";
     case "QuanLy":
       return "Quản lý cơ sở";
+    case "HeThong":
+      return "Tự động";
     default:
       return "Khách thuê";
   }
 };
 
 export const getBaseTitle = (title?: string) =>
-  (title || "").replace(/^(Phản hồi:\s*)+/i, "").trim();
+  (title || "").replace(/^((Re:|Phản hồi:)\s*)+/i, "").trim();
 
 export interface ThongBaoDetailModalProps {
   maTB: number | null;
   userId?: number;
+  isSupremeLandlord?: boolean;
   onClose: () => void;
   onReplyCountChange?: (maTB: number, count: number) => void;
 }
@@ -110,6 +122,7 @@ export interface ThongBaoDetailModalProps {
 export default function ThongBaoDetailModal({
   maTB,
   userId,
+  isSupremeLandlord = false,
   onClose,
   onReplyCountChange,
 }: ThongBaoDetailModalProps) {
@@ -117,11 +130,15 @@ export default function ThongBaoDetailModal({
     null,
   );
   const [detailLoading, setDetailLoading] = useState(false);
+  const [deletingReplyId, setDeletingReplyId] = useState<number | null>(null);
+  const [actionError, setActionError] = useState("");
 
-  // Tải chi tiết thông báo khi maTB thay đổi
+  const activeUserId = resolveCurrentMaND(userId);
+
   useEffect(() => {
     if (!maTB) {
       setSelectedNoti(null);
+      setActionError("");
       return;
     }
 
@@ -129,6 +146,7 @@ export default function ThongBaoDetailModal({
     const fetchDetail = async () => {
       try {
         setDetailLoading(true);
+        setActionError("");
         const detail = await thongBaoService.getChiTiet(maTB);
         if (!isMounted) return;
         setSelectedNoti(detail);
@@ -148,7 +166,6 @@ export default function ThongBaoDetailModal({
     };
   }, [maTB, onReplyCountChange]);
 
-  // Lắng nghe phản hồi Real-time & sự kiện xóa thông báo cho Modal đang mở
   useEffect(() => {
     if (!maTB) return;
 
@@ -181,9 +198,21 @@ export default function ThongBaoDetailModal({
     };
 
     const handleDeleteNoti = ({ MaTB }: { MaTB: number }) => {
-      if (Number(MaTB) === maTB) {
+      const deletedId = Number(MaTB);
+      if (deletedId === maTB) {
         onClose();
+        return;
       }
+      setSelectedNoti((prev) => {
+        if (!prev) return prev;
+        const nextReplies = prev.dsPhanHoi.filter(
+          (r) => Number(r.MaTB) !== deletedId,
+        );
+        if (nextReplies.length !== prev.dsPhanHoi.length && onReplyCountChange) {
+          onReplyCountChange(prev.MaTB, nextReplies.length);
+        }
+        return { ...prev, dsPhanHoi: nextReplies };
+      });
     };
 
     socket.on("phan_hoi_thong_bao", handleNewReply);
@@ -214,16 +243,42 @@ export default function ThongBaoDetailModal({
     });
   };
 
+  const handleDeleteReply = async (replyId: number) => {
+    try {
+      setDeletingReplyId(replyId);
+      setActionError("");
+      await thongBaoService.xoaThongBao(replyId);
+      setSelectedNoti((prev) => {
+        if (!prev) return null;
+        const nextReplies = prev.dsPhanHoi.filter((r) => r.MaTB !== replyId);
+        onReplyCountChange?.(prev.MaTB, nextReplies.length);
+        return { ...prev, dsPhanHoi: nextReplies };
+      });
+    } catch (err: unknown) {
+      setActionError(
+        err instanceof Error ? err.message : "Không thể xóa phản hồi này.",
+      );
+    } finally {
+      setDeletingReplyId(null);
+    }
+  };
+
   if (!maTB && !detailLoading && !selectedNoti) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-      <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full max-w-lg rounded-2xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]"
+      >
         {/* Header Modal */}
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
                 {selectedNoti?.TenLTB || "Chi tiết thông báo"}
               </span>
               {selectedNoti?.SoNguoiNhan !== undefined && (
@@ -233,7 +288,7 @@ export default function ThongBaoDetailModal({
               )}
             </div>
             <h3 className="text-sm font-bold text-slate-900 mt-1 truncate">
-              {selectedNoti?.TieuDe || "Đang tải..."}
+              {selectedNoti ? getBaseTitle(selectedNoti.TieuDe) : "Đang tải..."}
             </h3>
           </div>
           <button
@@ -247,20 +302,25 @@ export default function ThongBaoDetailModal({
 
         {/* Body chi tiết + Luồng phản hồi */}
         <div className="p-5 overflow-y-auto space-y-4 flex-1">
+          {actionError && (
+            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+              {actionError}
+            </div>
+          )}
+
           {detailLoading || !selectedNoti ? (
             <div className="py-10 text-center text-xs text-slate-500">
               Đang tải nội dung thông báo...
             </div>
           ) : (
             <>
-              {/* Nội dung thông báo gốc */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200">
                 <div className="flex items-center justify-between gap-2 mb-2">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-900">
                       {selectedNoti.TenNguoiGui}
                     </span>
-                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-teal-100 text-teal-800">
+                    <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-teal-50 text-teal-800 border border-teal-200">
                       {getRoleBadge(selectedNoti.QuyenNguoiGui)}
                     </span>
                   </div>
@@ -273,7 +333,6 @@ export default function ThongBaoDetailModal({
                 </p>
               </div>
 
-              {/* Danh sách các phản hồi (Replies) */}
               <div className="space-y-2.5">
                 <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
                   Phản hồi ({selectedNoti.dsPhanHoi?.length || 0})
@@ -284,36 +343,55 @@ export default function ThongBaoDetailModal({
                     Chưa có phản hồi nào. Hãy nhập bên dưới để trao đổi.
                   </p>
                 ) : (
-                  selectedNoti.dsPhanHoi.map((rep) => (
-                    <div
-                      key={rep.MaTB}
-                      className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-bold text-slate-900">
-                            {rep.TenNguoiGui}
-                          </span>
-                          <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-100 text-slate-600">
-                            {getRoleBadge(rep.QuyenNguoiGui)}
-                          </span>
+                  selectedNoti.dsPhanHoi.map((rep) => {
+                    const canDeleteReply =
+                      isSupremeLandlord ||
+                      (activeUserId && Number(rep.NDGui) === activeUserId);
+
+                    return (
+                      <div
+                        key={rep.MaTB}
+                        className="p-3.5 rounded-xl bg-white border border-slate-200 shadow-2xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs font-bold text-slate-900">
+                              {rep.TenNguoiGui}
+                            </span>
+                            <span className="px-2 py-0.5 text-[10px] font-semibold rounded-full bg-slate-100 text-slate-600">
+                              {getRoleBadge(rep.QuyenNguoiGui)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[10px] text-slate-400">
+                              {formatTimeAgo(rep.NgayGui)}
+                            </span>
+                            {canDeleteReply && (
+                              <button
+                                type="button"
+                                disabled={deletingReplyId === rep.MaTB}
+                                onClick={() => handleDeleteReply(rep.MaTB)}
+                                className="text-[10px] font-bold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                              >
+                                {deletingReplyId === rep.MaTB
+                                  ? "Đang xóa..."
+                                  : "Xóa"}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                        <span className="text-[10px] text-slate-400">
-                          {formatTimeAgo(rep.NgayGui)}
-                        </span>
+                        <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                          {rep.NoiDung}
+                        </p>
                       </div>
-                      <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
-                        {rep.NoiDung}
-                      </p>
-                    </div>
-                  ))
+                    );
+                  })
                 )}
               </div>
             </>
           )}
         </div>
 
-        {/* Form Trả lời thông báo (tách sang guiTin/page.tsx) */}
         {selectedNoti && (
           <ThongBaoGuiTin
             maTB={selectedNoti.MaTB}

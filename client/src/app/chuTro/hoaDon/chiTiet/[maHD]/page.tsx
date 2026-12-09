@@ -23,7 +23,7 @@ export default function ChiTietHoaDonPage() {
     return num.toLocaleString('vi-VN') + ' đ';
   };
 
-  const formatDateVN = (dateStr?: string) => {
+  const formatDateVN = (dateStr?: string | null) => {
     if (!dateStr) return '';
     const parts = dateStr.slice(0, 10).split('-');
     if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
@@ -43,7 +43,7 @@ export default function ChiTietHoaDonPage() {
         if (res.success && res.data) {
           setDetail(res.data);
         } else {
-          showError('Không tìm thấy chi tiết hóa đơn.');
+          showError(res.message || 'Không tìm thấy chi tiết hóa đơn.');
           router.push('/chuTro/hoaDon');
         }
       } catch {
@@ -84,7 +84,7 @@ export default function ChiTietHoaDonPage() {
                 <div className="flex items-center gap-2">
                   <Link
                     href={`/chuTro/hoaDon/sua/${detail.MaHD}`}
-                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold no-underline"
+                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold no-underline"
                   >
                     Chỉnh sửa hóa đơn
                   </Link>
@@ -108,8 +108,16 @@ export default function ChiTietHoaDonPage() {
                       {detail.TenPhong}
                     </h2>
                     <p className="text-xs font-semibold text-slate-500 mt-1">
-                      Ngày lập hóa đơn: <strong>{formatDateVN(detail.NgayTinh)}</strong> | Ngày ghi chỉ số: <strong>{formatDateVN(detail.NgayGhiChiSo)}</strong>
+                      Ngày lập hóa đơn:{' '}
+                      <strong>{formatDateVN(detail.NgayTinh)}</strong> | Ngày
+                      ghi chỉ số:{' '}
+                      <strong>{formatDateVN(detail.NgayGhiChiSo)}</strong>
                     </p>
+                    {detail.GhiChu && (
+                      <p className="text-xs text-slate-600 mt-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 inline-block">
+                        Ghi chú: <strong>{detail.GhiChu}</strong>
+                      </p>
+                    )}
                   </div>
 
                   <div className="text-left sm:text-right">
@@ -133,7 +141,7 @@ export default function ChiTietHoaDonPage() {
                 <div className="flex items-center justify-between py-2 border-b border-slate-100">
                   <div>
                     <p className="text-sm font-bold text-slate-900">
-                      1. Tiền thuê phòng cố định
+                      1. Tiền thuê phòng ({Number(detail.SoNgayO) || 30} ngày ở)
                     </p>
                   </div>
                   <p className="text-base font-bold text-slate-900">
@@ -151,7 +159,8 @@ export default function ChiTietHoaDonPage() {
                       <div className="text-xs space-y-1">
                         <p className="font-bold text-amber-900">Tiền Điện</p>
                         <p className="font-semibold text-slate-600">
-                          Chỉ số: {detail.SoDienCu} → {detail.SoDienMoi} ({detail.DienTieuThu} kWh)
+                          Chỉ số: {detail.SoDienCu} → {detail.SoDienMoi} (
+                          {detail.DienTieuThu} kWh)
                         </p>
                         <p className="font-semibold text-slate-600">
                           Đơn giá: {formatVND(detail.GiaDien)}/kWh
@@ -166,7 +175,8 @@ export default function ChiTietHoaDonPage() {
                       <div className="text-xs space-y-1">
                         <p className="font-bold text-sky-900">Tiền Nước</p>
                         <p className="font-semibold text-slate-600">
-                          Chỉ số: {detail.SoNuocCu} → {detail.SoNuocMoi} ({detail.NuocTieuThu} m³)
+                          Chỉ số: {detail.SoNuocCu} → {detail.SoNuocMoi} (
+                          {detail.NuocTieuThu} m³)
                         </p>
                         <p className="font-semibold text-slate-600">
                           Đơn giá: {formatVND(detail.GiaNuoc)}/m³
@@ -179,11 +189,11 @@ export default function ChiTietHoaDonPage() {
                   </div>
                 </div>
 
-                {/* 3. Phí dịch vụ theo hợp đồng */}
+                {/* 3. Phí dịch vụ đã chốt trên hóa đơn */}
                 <div className="space-y-3 pb-4 border-b border-slate-100">
                   <div className="flex items-center justify-between">
                     <p className="text-sm font-bold text-slate-900">
-                      3. Phí dịch vụ theo hợp đồng ({detail.DanhSachDichVu.length})
+                      3. Phí dịch vụ áp dụng ({detail.DanhSachDichVu.length})
                     </p>
                     <p className="text-base font-bold text-teal-800">
                       {formatVND(detail.TienPhuPhi)}
@@ -192,9 +202,9 @@ export default function ChiTietHoaDonPage() {
 
                   {detail.DanhSachDichVu.length > 0 && (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {detail.DanhSachDichVu.map((dv) => (
+                      {detail.DanhSachDichVu.map((dv, idx) => (
                         <div
-                          key={dv.MaDV}
+                          key={dv.MaCTHD ?? dv.MaDV ?? idx}
                           className="px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between text-xs"
                         >
                           <div>
@@ -202,7 +212,8 @@ export default function ChiTietHoaDonPage() {
                               {dv.TenDV}
                             </span>
                             <span className="text-slate-500 font-semibold ml-1.5">
-                              ({formatVND(dv.DonGia)} × {dv.SoLuong} {dv.DonViTinh})
+                              ({formatVND(dv.DonGiaApDung ?? dv.DonGia)} ×{' '}
+                              {dv.SoLuong} {dv.DonViTinh})
                             </span>
                           </div>
                           <span className="font-bold text-slate-900">

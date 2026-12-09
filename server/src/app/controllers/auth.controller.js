@@ -26,6 +26,7 @@ const otpCooldownStore = new Map();
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
@@ -262,7 +263,7 @@ const AuthController = {
 
       if (Number.isInteger(maND) && maND > 0) {
         try {
-          await NguoiDungModel.incrementTokenVersion(maND);
+          await AuthService.logoutAllDevices(maND);
         } catch (tvErr) {
           logServerError('AuthController.logout.incrementTokenVersion', req, tvErr);
         }
@@ -283,7 +284,37 @@ const AuthController = {
     }
   },
 
-  // 3. [POST] /api/auth/refresh-token (Đối chiếu TokenVersion & trạng thái tài khoản)
+  // 2b. [POST] /api/auth/logout-all (Đăng xuất khỏi tất cả thiết bị đang đăng nhập)
+  logoutAll: async (req, res) => {
+    try {
+      const maND = Number(req.user?.maND || req.user?.MaND || 0);
+      if (Number.isInteger(maND) && maND > 0) {
+        await AuthService.logoutAllDevices(maND);
+      }
+
+      if (typeof clearAuthCookies === 'function') {
+        clearAuthCookies(res);
+      }
+
+      return successResponse(
+        res,
+        'Đã đăng xuất khỏi tất cả thiết bị thành công!',
+        { requireRelogin: true }
+      );
+    } catch (error) {
+      return handleAuthControllerError(
+        res,
+        req,
+        'AuthController.logoutAll',
+        error,
+        {
+          fallbackMessage: 'Không thể đăng xuất khỏi các thiết bị lúc này!',
+        }
+      );
+    }
+  },
+
+  // 3. [POST] /api/auth/refresh-token (Đối chiếu TokenVersion & TrangThai = 'HoatDong')
   refreshToken: async (req, res) => {
     try {
       const token = req.cookies?.refreshToken || req.body?.refreshToken;
@@ -310,7 +341,6 @@ const AuthController = {
       const authState = await NguoiDungModel.findAuthStateById(maND);
       if (
         !authState ||
-        authState.DeletedAt !== null ||
         authState.TrangThai !== 'HoatDong' ||
         Number(authState.TokenVersion) !== tokenVersion
       ) {
@@ -346,7 +376,7 @@ const AuthController = {
     }
   },
 
-  // Thông tin liên hệ hỗ trợ (chỉ lấy Chủ trọ & Khu trọ đang hoạt động)
+  // Thông tin liên hệ hỗ trợ (chỉ lấy Chủ trọ & Quản lý đang HoatDong)
   getSupportContacts: async (req, res) => {
     try {
       const db = require('../../database/db');
@@ -357,7 +387,6 @@ const AuthController = {
           FROM NguoiDung nd
           LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
           WHERE nd.Quyen = 'ChuTro'
-            AND nd.DeletedAt IS NULL
             AND nd.TrangThai = 'HoatDong'
           ORDER BY nd.MaND ASC
           LIMIT 1
@@ -369,9 +398,10 @@ const AuthController = {
             COALESCE(tt.HoTen, nd.TenTK) AS TenQuanLy,
             tt.SDT AS SDTQuanLy
           FROM KhuTro k
-          LEFT JOIN NguoiDung nd ON k.MaND = nd.MaND AND nd.DeletedAt IS NULL
+          LEFT JOIN NguoiDung nd
+            ON k.MaND = nd.MaND
+            AND nd.TrangThai = 'HoatDong'
           LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
-          WHERE k.DeletedAt IS NULL
           ORDER BY k.MaKhu ASC
         `),
       ]);
@@ -473,6 +503,35 @@ const AuthController = {
         );
       }
 
+      if (
+        GioiTinh !== undefined &&
+        GioiTinh !== '' &&
+        !VALID_GENDERS.includes(GioiTinh)
+      ) {
+        return errorResponse(
+          res,
+          'Giới tính không hợp lệ (chỉ chấp nhận Nam, Nữ hoặc Khác)!',
+          400
+        );
+      }
+
+      let parsedNamSinh;
+      if (NamSinh !== undefined) {
+        if (NamSinh === null || String(NamSinh).trim() === '') {
+          parsedNamSinh = null;
+        } else {
+          const yearNum = Number(NamSinh);
+          if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
+            return errorResponse(
+              res,
+              'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!',
+              400
+            );
+          }
+          parsedNamSinh = yearNum;
+        }
+      }
+
       const currentProfile = await ThongTinCaNhanModel.getByMaND(maND);
 
       const cleanEmail = normalizePiiValue(Email, 'email');
@@ -514,7 +573,10 @@ const AuthController = {
       await ThongTinCaNhanModel.upsertByMaND(maND, {
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || currentProfile?.GioiTinh || 'Nam',
-        NamSinh: NamSinh ? Number(NamSinh) : currentProfile?.NamSinh || null,
+        NamSinh:
+          parsedNamSinh !== undefined
+            ? parsedNamSinh
+            : currentProfile?.NamSinh || null,
         CCCD:
           CCCD !== undefined
             ? cleanCCCD || null
@@ -563,7 +625,7 @@ const AuthController = {
     }
   },
 
-  // 7. [PUT] /api/auth/change-password (Tăng TokenVersion & xóa cookie cũ để buộc đăng nhập lại)
+  // 7. [PUT] /api/auth/change-password (Tăng TokenVersion + 1 & xóa cookie cũ để buộc đăng nhập lại)
   changePassword: async (req, res) => {
     try {
       const maND = req.user?.maND || req.user?.MaND;
@@ -626,7 +688,7 @@ const AuthController = {
       }
 
       const account = await NguoiDungModel.findById(profile.MaND);
-      if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
+      if (!account || account.TrangThai !== 'HoatDong') {
         return successResponse(res, GENERIC_OTP_SENT_MESSAGE);
       }
 
@@ -702,7 +764,7 @@ const AuthController = {
     }
   },
 
-  // 10. [POST] /api/auth/forgot-password/reset
+  // 10. [POST] /api/auth/forgot-password/reset (Tăng TokenVersion + 1 khi đặt lại mật khẩu)
   resetPasswordWithOtp: async (req, res) => {
     try {
       const email = normalizePiiValue(req.body?.email, 'email');
@@ -743,7 +805,7 @@ const AuthController = {
       }
 
       const user = await NguoiDungModel.findById(record.maND);
-      if (!user || user.DeletedAt !== null || user.TrangThai !== 'HoatDong') {
+      if (!user || user.TrangThai !== 'HoatDong') {
         otpStore.delete(email);
         return errorResponse(
           res,

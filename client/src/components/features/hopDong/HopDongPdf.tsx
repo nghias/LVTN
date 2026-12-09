@@ -53,8 +53,7 @@ const parseYMD = (raw?: string | null) => {
 const laDaDangKyTamTru = (tt?: string | null) =>
   tt === "DaDangKy" || tt === "DaGiaHan";
 
-const laDaXoaTamTru = (tt?: string | null) =>
-  tt === "DaHuy" || tt === "DaHuyTamTru";
+const laDaXoaTamTru = (tt?: string | null) => tt === "DaHuyTamTru";
 
 const tenLoaiLienKet = (loai?: string | null) => {
   switch (loai) {
@@ -204,10 +203,6 @@ export function HopDongA4View({
     (sum, tv) => sum + Number(tv?.SoLuongThe || 0),
     0
   );
-  const danhSachMaTheTu = tatCaThanhVien
-    .map((tv) => nfc(tv?.DanhSachMaThe))
-    .filter(Boolean)
-    .join(", ");
 
   const giaDien = Number(hopDong.GiaDienNuoc?.GiaDien ?? 0);
   const giaNuoc = Number(hopDong.GiaDienNuoc?.GiaNuoc ?? 0);
@@ -1271,7 +1266,9 @@ export function HopDongA4View({
                   <td>Thẻ từ kiểm soát ra vào cổng khu trọ</td>
                   <td style={{ textAlign: "center" }}>{tongSoTheTu} thẻ</td>
                   <td>
-                    Mã thẻ: {danhSachMaTheTu || "........................"}
+                    {tongSoTheTu > 0
+                      ? `Đã cấp ${tongSoTheTu} thẻ đang hoạt động`
+                      : "Chưa cấp thẻ / Bàn giao sau"}
                   </td>
                   <td style={{ textAlign: "center" }}>
                     ............................
@@ -1419,7 +1416,7 @@ export function HopDongA4View({
         </div>
       ) : (
         /* MẪU HÓA ĐƠN KÈM THEO */
-        <div style={{ padding: "18px", border: "1px dashed #0F172A" }}>
+        <div style={{ padding: "18px", border: "1px dashed #334155" }}>
           <div
             style={{
               fontWeight: "bold",
@@ -1443,7 +1440,8 @@ export function HopDongA4View({
                 marginBottom: "10px",
               }}
             >
-              Mã hóa đơn: #{hd.MaHD} • Ngày lập: {safeNgayVN(hd.NgayTinh)}
+              Hợp đồng số: #{String(hopDong.MaHDT).padStart(3, "0")} • Ngày lập:{" "}
+              {safeNgayVN(hd.NgayTinh)}
             </div>
           )}
           <div style={{ marginBottom: "6px" }}>
@@ -1714,13 +1712,13 @@ export default function HopDongPdfModal({
   if (!hopDong) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-[#F8FAFC]">
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3.5 py-3 text-[#0F172A] shadow-xs sm:px-5">
+    <div className="fixed inset-0 z-50 flex h-screen w-screen flex-col overflow-hidden bg-slate-50">
+      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-slate-200 bg-white px-3.5 py-3 text-slate-900 shadow-xs sm:px-5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-base font-bold text-slate-900 sm:text-xl">
             Hợp Đồng #{hopDong.MaHDT}
           </h2>
-          <span className="rounded-full border border-[#00FFCC] bg-[#00FFCC]/30 px-2.5 py-0.5 text-xs font-bold text-slate-900">
+          <span className="rounded-full border border-teal-300 bg-[#00FFCC]/30 px-2.5 py-0.5 text-xs font-bold text-slate-900">
             {nfc(hopDong.TenPhong)} • {nfc(hopDong.TenKhu)}
           </span>
         </div>
@@ -1732,8 +1730,8 @@ export default function HopDongPdfModal({
               onClick={() => setTabHienThi("HOP_DONG")}
               className={`cursor-pointer rounded-lg px-3 py-1.5 font-bold transition ${
                 tabHienThi === "HOP_DONG"
-                  ? "bg-[#00F5C4] text-[#0F172A] shadow-2xs"
-                  : "text-slate-600 hover:text-[#0F172A]"
+                  ? "border border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Hợp đồng & Phụ lục
@@ -1743,8 +1741,8 @@ export default function HopDongPdfModal({
               onClick={() => setTabHienThi("HOA_DON")}
               className={`cursor-pointer rounded-lg px-3 py-1.5 font-bold transition ${
                 tabHienThi === "HOA_DON"
-                  ? "bg-[#00F5C4] text-[#0F172A] shadow-2xs"
-                  : "text-slate-600 hover:text-[#0F172A]"
+                  ? "border border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                  : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Hóa đơn
@@ -1771,7 +1769,7 @@ export default function HopDongPdfModal({
             type="button"
             onClick={() => xuLyTaiFilePdf(false)}
             disabled={dangTaiVe}
-            className="cursor-pointer rounded-xl bg-[#00F5C4] px-3.5 py-2 text-xs font-bold text-[#0F172A] shadow-2xs hover:bg-[#00E0B0] disabled:opacity-60"
+            className="cursor-pointer rounded-xl border border-teal-300 bg-[#00FFCC] px-3.5 py-2 text-xs font-bold text-slate-900 shadow-2xs hover:bg-[#00e6b8] disabled:opacity-60"
           >
             {dangTaiVe ? "Đang tải..." : "Tải PDF A4"}
           </button>
@@ -1779,19 +1777,19 @@ export default function HopDongPdfModal({
           <button
             type="button"
             onClick={onClose}
-            className="cursor-pointer rounded-xl bg-[#0F172A] px-3.5 py-2 text-xs font-bold text-white hover:bg-slate-800"
+            className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100"
           >
             Đóng
           </button>
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-x-auto overflow-y-auto bg-[#F1F5F9]">
+      <div className="relative flex-1 overflow-x-auto overflow-y-auto bg-slate-100">
         {cheDoXem === "PDF_EMBED" && !laManHinhNho ? (
           <div className="h-full w-full overflow-hidden bg-white">
             {dangTaoPdf ? (
-              <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-slate-700">
-                <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00F5C4] border-t-[#0F172A]" />
+              <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50 text-slate-700">
+                <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00FFCC] border-t-teal-700" />
                 <p className="text-sm font-semibold">
                   Đang kết xuất bản xem trước PDF chuẩn khổ giấy A4...
                 </p>

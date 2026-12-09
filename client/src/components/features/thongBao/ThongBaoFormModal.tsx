@@ -25,8 +25,21 @@ interface ThongBaoFormModalProps {
 
 const getRoleLabel = (quyen: string) => {
   if (quyen === "QuanLy") return "Quản lý";
-  if (quyen === "ChuTro" || quyen === "Admin") return "Chủ trọ";
+  if (quyen === "ChuTro") return "Chủ trọ";
   return "Khách thuê";
+};
+
+const getPhongStatusLabel = (trangThai?: string) => {
+  switch (trangThai) {
+    case "DangThue":
+      return "Đang thuê";
+    case "Trong":
+      return "Còn trống";
+    case "BaoTri":
+      return "Bảo trì";
+    default:
+      return trangThai || "";
+  }
 };
 
 export default function ThongBaoFormModal({
@@ -39,7 +52,17 @@ export default function ThongBaoFormModal({
   onClose,
   onSubmit,
 }: ThongBaoFormModalProps) {
-  const [maLTB, setMaLTB] = useState<number>(loaiThongBaoList[0]?.MaLTB || 1);
+  // Chỉ cho phép gửi theo các Loại thông báo đang hoạt động (V2-Clean: LoaiThongBao.TrangThai)
+  const activeLoaiThongBaoList = useMemo(() => {
+    const active = loaiThongBaoList.filter(
+      (ltb) => !ltb.TrangThai || ltb.TrangThai === "HoatDong"
+    );
+    return active.length > 0 ? active : loaiThongBaoList;
+  }, [loaiThongBaoList]);
+
+  const [maLTB, setMaLTB] = useState<number>(
+    activeLoaiThongBaoList[0]?.MaLTB || 0
+  );
   const [phamVi, setPhamVi] = useState<PhamViThongBao>(
     isSupremeLandlord ? "TOAN_HE_THONG" : "THEO_KHU"
   );
@@ -67,14 +90,20 @@ export default function ThongBaoFormModal({
   }, [propNguoiNhanList, internalRecipients]);
 
   useEffect(() => {
-    if (loaiThongBaoList.length > 0 && !maLTB) {
-      setMaLTB(loaiThongBaoList[0].MaLTB);
+    if (
+      activeLoaiThongBaoList.length > 0 &&
+      !activeLoaiThongBaoList.some((item) => item.MaLTB === maLTB)
+    ) {
+      setMaLTB(activeLoaiThongBaoList[0].MaLTB);
     }
-    if (khuTroList.length > 0) {
+    if (khuTroList.length > 0 && !maKhu) {
       setMaKhu(khuTroList[0].MaKhu);
     }
+  }, [activeLoaiThongBaoList, khuTroList, maLTB, maKhu]);
+
+  useEffect(() => {
     setPhamVi(isSupremeLandlord ? "TOAN_HE_THONG" : "THEO_KHU");
-  }, [isSupremeLandlord, khuTroList, loaiThongBaoList, maLTB]);
+  }, [isSupremeLandlord]);
 
   // Tự động lấy danh sách người nhận từ metadata nếu trang cha chưa truyền prop nguoiNhanList
   useEffect(() => {
@@ -97,7 +126,9 @@ export default function ThongBaoFormModal({
   const filteredRecipients = useMemo(() => {
     const kw = userSearch.trim().toLowerCase();
     return recipients.filter((u) => {
-      const matchKhu = filterKhuId ? Number(u.MaKhu) === Number(filterKhuId) : true;
+      const matchKhu = filterKhuId
+        ? Number(u.MaKhu) === Number(filterKhuId)
+        : true;
       if (!matchKhu) return false;
       if (!kw) return true;
 
@@ -156,6 +187,11 @@ export default function ThongBaoFormModal({
     e.preventDefault();
     setErrorMsg("");
 
+    if (!maLTB) {
+      setErrorMsg("Vui lòng chọn loại thông báo.");
+      return;
+    }
+
     if (phamVi === "THEO_PHONG" && !maPhong) {
       setErrorMsg("Vui lòng chọn phòng nhận thông báo.");
       return;
@@ -202,7 +238,7 @@ export default function ThongBaoFormModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white border border-slate-200 rounded-3xl max-w-xl w-full p-6 shadow-xl space-y-4 max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
@@ -217,7 +253,8 @@ export default function ThongBaoFormModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer"
+            aria-label="Đóng cửa sổ"
+            className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold cursor-pointer transition"
           >
             ✕
           </button>
@@ -245,7 +282,7 @@ export default function ThongBaoFormModal({
               className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] focus:bg-white"
               required
             >
-              {loaiThongBaoList.map((ltb) => (
+              {activeLoaiThongBaoList.map((ltb) => (
                 <option key={ltb.MaLTB} value={ltb.MaLTB}>
                   {ltb.TenLTB}
                 </option>
@@ -268,27 +305,24 @@ export default function ThongBaoFormModal({
               {isSupremeLandlord && (
                 <>
                   <option value="TOAN_HE_THONG">
-                    🌐 Tất cả mọi người (Toàn bộ Khách thuê & Quản lý)
+                    Tất cả mọi người (Toàn bộ Khách thuê & Quản lý)
                   </option>
                   <option value="TAT_CA_QUAN_LY">
-                    🛡️ Tất cả Quản lý khu trọ
+                    Tất cả Quản lý khu trọ
                   </option>
                 </>
               )}
               <option value="THEO_KHU">
-                🏢{" "}
                 {isSupremeLandlord
                   ? "Tất cả mọi người trong 1 Khu trọ"
                   : "Tất cả mọi người trong Khu trọ của tôi"}
               </option>
               <option value="THEO_PHONG">
-                🚪 Tất cả khách thuê trong 1 Phòng
+                Tất cả khách thuê trong 1 Phòng
               </option>
-              <option value="MOT_NGUOI">
-                👤 Gửi riêng cho 1 người cụ thể
-              </option>
+              <option value="MOT_NGUOI">Gửi riêng cho 1 người cụ thể</option>
               <option value="NHIEU_NGUOI">
-                👥 Gửi cho nhiều người (Tùy chọn danh sách)
+                Gửi cho nhiều người (Tùy chọn danh sách)
               </option>
             </select>
           </div>
@@ -332,7 +366,7 @@ export default function ThongBaoFormModal({
                 <option value={0}>-- Chọn phòng --</option>
                 {filteredPhong.map((p) => (
                   <option key={p.MaPhong} value={p.MaPhong}>
-                    {p.TenPhong} ({p.TrangThai})
+                    {p.TenPhong} ({getPhongStatusLabel(p.TrangThai)})
                   </option>
                 ))}
               </select>
@@ -410,15 +444,8 @@ export default function ThongBaoFormModal({
                     return (
                       <label
                         key={u.MaND}
-                        onClick={() =>
-                          phamVi === "MOT_NGUOI"
-                            ? handleSelectSingleUser(u.MaND)
-                            : handleToggleMultiUser(u.MaND)
-                        }
                         className={`flex items-center justify-between gap-3 px-3.5 py-2.5 cursor-pointer transition ${
-                          isChecked
-                            ? "bg-[#00FFCC]/20"
-                            : "hover:bg-slate-50"
+                          isChecked ? "bg-[#00FFCC]/20" : "hover:bg-slate-50"
                         }`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -426,7 +453,11 @@ export default function ThongBaoFormModal({
                             type={phamVi === "MOT_NGUOI" ? "radio" : "checkbox"}
                             name="recipient_select"
                             checked={isChecked}
-                            onChange={() => {}}
+                            onChange={() =>
+                              phamVi === "MOT_NGUOI"
+                                ? handleSelectSingleUser(u.MaND)
+                                : handleToggleMultiUser(u.MaND)
+                            }
                             className="w-4 h-4 accent-teal-600 shrink-0 cursor-pointer"
                           />
                           <div className="min-w-0">
@@ -435,10 +466,12 @@ export default function ThongBaoFormModal({
                             </p>
                             <p className="text-[11px] text-slate-500 truncate">
                               {u.TenPhong
-                                ? `${u.TenPhong} • ${u.TenKhu || ""}`
+                                ? `${u.TenPhong}${u.TenKhu ? ` • ${u.TenKhu}` : ""}`
                                 : u.TenKhu
-                                ? `Khu: ${u.TenKhu}`
-                                : `@${u.TenTK || u.MaND}`}
+                                  ? `Khu: ${u.TenKhu}`
+                                  : u.TenTK
+                                    ? `@${u.TenTK}`
+                                    : "Thành viên hệ thống"}
                             </p>
                           </div>
                         </div>

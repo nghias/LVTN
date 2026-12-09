@@ -1,9 +1,11 @@
 // server/src/services/thongBao.service.js
 const ThongBaoModel = require("../app/models/thongBao.model");
+const LoaiThongBaoModel = require("../app/models/loaiThongBao.model");
 
-const createError = (message, statusCode = 400) => {
+const createError = (message, statusCode = 400, code = null) => {
   const err = new Error(message);
   err.statusCode = statusCode;
+  if (code) err.code = code;
   return err;
 };
 
@@ -35,19 +37,161 @@ const ThongBaoService = {
     };
   },
 
-  // 1. Lấy dữ liệu khởi tạo cho trang Quản lý thông báo & Modal Soạn thông báo
+  // =========================================================
+  // A. QUẢN LÝ LOẠI THÔNG BÁO (LoaiThongBao)
+  // =========================================================
+  async getLoaiThongBaoList({ onlyActive = false } = {}) {
+    return LoaiThongBaoModel.getAll({ onlyActive });
+  },
+
+  async createLoaiThongBao(user, body = {}) {
+    const perm = await this.resolveUserPermission(user);
+    if (!perm.isSupremeLandlord) {
+      throw createError("Chỉ Chủ trọ mới có quyền thêm loại thông báo.", 403);
+    }
+
+    const tenLTB = String(body.tenLTB ?? body.TenLTB ?? "").trim();
+    const moTa = String(body.moTa ?? body.MoTa ?? "").trim();
+    const trangThai = body.trangThai ?? body.TrangThai ?? "HoatDong";
+
+    if (!tenLTB) {
+      throw createError("Vui lòng nhập tên loại thông báo.", 400);
+    }
+    if (tenLTB.length > 100) {
+      throw createError("Tên loại thông báo không được vượt quá 100 ký tự.", 400);
+    }
+
+    const dup = await LoaiThongBaoModel.findByTen(tenLTB);
+    if (dup) {
+      throw createError(
+        `Loại thông báo "${tenLTB}" đã tồn tại trong hệ thống.`,
+        409,
+        "CONFLICT_DUPLICATE_NAME",
+      );
+    }
+
+    const maLTB = await LoaiThongBaoModel.create({
+      tenLTB,
+      moTa: moTa || null,
+      trangThai,
+    });
+    return LoaiThongBaoModel.getById(maLTB);
+  },
+
+  async updateLoaiThongBao(user, maLTB, body = {}) {
+    const perm = await this.resolveUserPermission(user);
+    if (!perm.isSupremeLandlord) {
+      throw createError("Chỉ Chủ trọ mới có quyền sửa loại thông báo.", 403);
+    }
+
+    const existing = await LoaiThongBaoModel.getById(maLTB);
+    if (!existing) {
+      throw createError("Không tìm thấy loại thông báo cần cập nhật.", 404);
+    }
+
+    const tenLTB =
+      body.tenLTB !== undefined || body.TenLTB !== undefined
+        ? String(body.tenLTB ?? body.TenLTB ?? "").trim()
+        : undefined;
+
+    if (tenLTB !== undefined) {
+      if (!tenLTB) {
+        throw createError("Tên loại thông báo không được để trống.", 400);
+      }
+      if (tenLTB.length > 100) {
+        throw createError(
+          "Tên loại thông báo không được vượt quá 100 ký tự.",
+          400,
+        );
+      }
+      const dup = await LoaiThongBaoModel.findByTen(tenLTB, maLTB);
+      if (dup) {
+        throw createError(
+          `Loại thông báo "${tenLTB}" đã tồn tại trong hệ thống.`,
+          409,
+          "CONFLICT_DUPLICATE_NAME",
+        );
+      }
+    }
+
+    const moTa =
+      body.moTa !== undefined || body.MoTa !== undefined
+        ? body.moTa ?? body.MoTa
+        : undefined;
+    const trangThai =
+      body.trangThai !== undefined || body.TrangThai !== undefined
+        ? body.trangThai ?? body.TrangThai
+        : undefined;
+
+    if (
+      trangThai !== undefined &&
+      !["HoatDong", "NgungHoatDong"].includes(trangThai)
+    ) {
+      throw createError("Trạng thái loại thông báo không hợp lệ.", 400);
+    }
+
+    await LoaiThongBaoModel.update(maLTB, { tenLTB, moTa, trangThai });
+    return LoaiThongBaoModel.getById(maLTB);
+  },
+
+  async updateTrangThaiLoaiThongBao(user, maLTB, trangThai) {
+    const perm = await this.resolveUserPermission(user);
+    if (!perm.isSupremeLandlord) {
+      throw createError(
+        "Chỉ Chủ trọ mới có quyền đổi trạng thái loại thông báo.",
+        403,
+      );
+    }
+
+    if (!["HoatDong", "NgungHoatDong"].includes(trangThai)) {
+      throw createError("Trạng thái loại thông báo không hợp lệ.", 400);
+    }
+
+    const existing = await LoaiThongBaoModel.getById(maLTB);
+    if (!existing) {
+      throw createError("Không tìm thấy loại thông báo.", 404);
+    }
+
+    await LoaiThongBaoModel.updateStatus(maLTB, trangThai);
+    return LoaiThongBaoModel.getById(maLTB);
+  },
+
+  // Safe Referential-Check Delete -> 409 Conflict (chặn xóa nếu có ThongBao dùng)
+  async deleteLoaiThongBao(user, maLTB) {
+    const perm = await this.resolveUserPermission(user);
+    if (!perm.isSupremeLandlord) {
+      throw createError("Chỉ Chủ trọ mới có quyền xóa loại thông báo.", 403);
+    }
+
+    const delResult = await LoaiThongBaoModel.deleteSafe(maLTB);
+    if (!delResult.deleted) {
+      throw createError(
+        delResult.message || "Không thể xóa loại thông báo.",
+        delResult.statusCode || 409,
+        delResult.code,
+      );
+    }
+
+    return { MaLTB: Number(maLTB), deleted: true };
+  },
+
+  // =========================================================
+  // B. QUẢN LÝ THÔNG BÁO & NHẬN THÔNG BÁO (ThongBao, NhanThongBao)
+  // =========================================================
   async getMetadata(user) {
     const perm = await this.resolveUserPermission(user);
 
-    const [loaiThongBaoList, phongList, nguoiNhanList] = await Promise.all([
-      ThongBaoModel.getLoaiThongBao(),
-      ThongBaoModel.getPhongByKhuIds(perm.allowedKhuIds),
-      ThongBaoModel.getSelectableRecipients({
-        isSupremeLandlord: perm.isSupremeLandlord,
-        allowedKhuIds: perm.allowedKhuIds,
-        excludeMaND: perm.maND,
-      }),
-    ]);
+    const [loaiThongBaoList, allLoaiThongBaoList, phongList, nguoiNhanList] =
+      await Promise.all([
+        ThongBaoModel.getLoaiThongBao({ includeInactive: false }),
+        LoaiThongBaoModel.getAll({ onlyActive: false }),
+        ThongBaoModel.getPhongByKhuIds(perm.allowedKhuIds),
+        ThongBaoModel.getSelectableRecipients({
+          isSupremeLandlord: perm.isSupremeLandlord,
+          allowedKhuIds: perm.allowedKhuIds,
+          excludeMaND: perm.maND,
+        }),
+      ]);
 
     return {
       vaiTroHienThi: perm.vaiTroHienThi,
@@ -55,11 +199,11 @@ const ThongBaoService = {
       khuTroList: perm.khuTroList,
       phongList,
       loaiThongBaoList,
+      allLoaiThongBaoList,
       nguoiNhanList,
     };
   },
 
-  // 2. Tạo và phát thông báo (Tất cả mọi người / Theo khu / Theo phòng / 1 người / Nhiều người)
   async createThongBao(user, payload) {
     const perm = await this.resolveUserPermission(user);
     const {
@@ -73,7 +217,9 @@ const ThongBaoService = {
     } = payload || {};
 
     if (!maLTB || !tieuDe?.trim() || !noiDung?.trim()) {
-      throw createError("Vui lòng nhập đầy đủ loại thông báo, tiêu đề và nội dung.");
+      throw createError(
+        "Vui lòng nhập đầy đủ loại thông báo, tiêu đề và nội dung.",
+      );
     }
 
     let dsNguoiNhan = [];
@@ -83,7 +229,7 @@ const ThongBaoService = {
         if (!perm.isSupremeLandlord) {
           throw createError(
             "Chỉ Chủ trọ mới có quyền phát thông báo toàn hệ thống.",
-            403
+            403,
           );
         }
         dsNguoiNhan = await ThongBaoModel.getAllSystemRecipientIds(perm.maND);
@@ -94,7 +240,7 @@ const ThongBaoService = {
         if (!perm.isSupremeLandlord) {
           throw createError(
             "Chỉ Chủ trọ mới có quyền gửi thông báo cho tất cả Quản lý.",
-            403
+            403,
           );
         }
         dsNguoiNhan = await ThongBaoModel.getAllManagerIds(perm.maND);
@@ -102,23 +248,21 @@ const ThongBaoService = {
       }
 
       case "THEO_KHU": {
-        const targetKhuIds = maKhu
-          ? [Number(maKhu)]
-          : perm.allowedKhuIds;
+        const targetKhuIds = maKhu ? [Number(maKhu)] : perm.allowedKhuIds;
 
         const isAllowed = targetKhuIds.every((id) =>
-          perm.allowedKhuIds.includes(id)
+          perm.allowedKhuIds.includes(id),
         );
         if (!isAllowed || targetKhuIds.length === 0) {
           throw createError(
             "Bạn không có quyền gửi thông báo cho khu trọ này.",
-            403
+            403,
           );
         }
 
         dsNguoiNhan = await ThongBaoModel.getTenantIdsByKhu(
           targetKhuIds,
-          perm.maND
+          perm.maND,
         );
         break;
       }
@@ -130,7 +274,7 @@ const ThongBaoService = {
         dsNguoiNhan = await ThongBaoModel.getTenantIdsByPhong(
           Number(maPhong),
           perm.allowedKhuIds,
-          perm.maND
+          perm.maND,
         );
         break;
       }
@@ -160,7 +304,7 @@ const ThongBaoService = {
 
     if (!dsNguoiNhan || dsNguoiNhan.length === 0) {
       throw createError(
-        "Không tìm thấy người nhận hợp lệ trong phạm vi đã chọn."
+        "Không tìm thấy người nhận hợp lệ trong phạm vi đã chọn.",
       );
     }
 
@@ -176,7 +320,6 @@ const ThongBaoService = {
     return { thongBao, dsNguoiNhan };
   },
 
-  // 3. Tìm kiếm danh sách thông báo ở trang Quản lý
   async searchThongBao(user, query = {}) {
     const perm = await this.resolveUserPermission(user);
     return ThongBaoModel.searchThongBao({
@@ -188,31 +331,31 @@ const ThongBaoService = {
     });
   },
 
-  // 4. Lấy danh sách thông báo cá nhân (NotificationBell & Trang khách thuê)
   async getThongBaoCuaToi(user, query = {}) {
     const maND = Number(user?.maND ?? user?.MaND);
     if (!maND) {
       throw createError("Chưa đăng nhập.", 401);
     }
 
-    const data = await ThongBaoModel.getThongBaoCuaToi(maND, {
-      limit: query.limit,
-      keyword: query.keyword,
-      maLTB: query.maLTB,
-      trangThai: query.trangThai,
-      tab: query.tab,
-    });
-
-    const { thongTinPhong } =
-      await ThongBaoModel.getThongTinPhongVaNguoiNhanCuaKhach(maND);
+    const [data, loaiThongBaoList, roomData] = await Promise.all([
+      ThongBaoModel.getThongBaoCuaToi(maND, {
+        limit: query.limit,
+        keyword: query.keyword,
+        maLTB: query.maLTB,
+        trangThai: query.trangThai,
+        tab: query.tab,
+      }),
+      ThongBaoModel.getLoaiThongBao({ includeInactive: false }),
+      ThongBaoModel.getThongTinPhongVaNguoiNhanCuaKhach(maND),
+    ]);
 
     return {
       ...data,
-      thongTinPhong,
+      loaiThongBaoList,
+      thongTinPhong: roomData.thongTinPhong,
     };
   },
 
-  // 5. Khách thuê gửi phản ánh / báo cáo sự cố
   async createPhanAnhKhachThue(user, body = {}) {
     const maND = Number(user?.maND ?? user?.MaND);
     if (!maND) {
@@ -229,7 +372,7 @@ const ThongBaoService = {
 
     if (!recipients || recipients.length === 0) {
       throw createError(
-        "Không tìm thấy Ban quản lý để nhận phản ánh lúc này."
+        "Không tìm thấy Ban quản lý để nhận phản ánh lúc này.",
       );
     }
 
@@ -255,7 +398,6 @@ const ThongBaoService = {
     };
   },
 
-  // 6. Xem chi tiết thông báo & tự động đánh dấu đã đọc
   async getChiTietThongBao(user, maTB) {
     const maND = Number(user?.maND ?? user?.MaND);
     if (!maND || !maTB) {
@@ -271,7 +413,6 @@ const ThongBaoService = {
     return detail;
   },
 
-  // 7. Trả lời thông báo
   async replyThongBao(user, maTB, body = {}) {
     const maND = Number(user?.maND ?? user?.MaND);
     const { noiDung } = body;
@@ -292,11 +433,18 @@ const ThongBaoService = {
     const { root, recipients } = await ThongBaoModel.getReplyRecipients(
       rootMaTB,
       maTB,
-      maND
+      maND,
     );
 
     if (!root) {
       throw createError("Không tìm thấy thông báo gốc.", 404);
+    }
+
+    if (!recipients || recipients.length === 0) {
+      throw createError(
+        "Không xác định được người nhận phản hồi cho luồng thông báo này.",
+        400,
+      );
     }
 
     const replyTitle = root.TieuDe.startsWith("Re:")
@@ -319,17 +467,15 @@ const ThongBaoService = {
     };
   },
 
-  // 8. Đánh dấu đã đọc 1 thông báo
   async markAsRead(user, maTB) {
     const maND = Number(user?.maND ?? user?.MaND);
     if (!maND || !maTB) {
       throw createError("Dữ liệu không hợp lệ.");
     }
     await ThongBaoModel.markAsRead(maTB, maND);
-    return { MaTB: maTB, TrangThai: "DaDoc" };
+    return { MaTB: Number(maTB), TrangThai: "DaDoc" };
   },
 
-  // 9. Đánh dấu đã đọc tất cả
   async markAllAsRead(user) {
     const maND = Number(user?.maND ?? user?.MaND);
     if (!maND) {
@@ -339,7 +485,7 @@ const ThongBaoService = {
     return { updatedCount };
   },
 
-  // 10. Xóa thông báo
+  // Safe Referential-Check Delete -> 409 Conflict (chặn xóa thông báo gốc còn phản hồi con)
   async deleteThongBao(user, maTB) {
     const perm = await this.resolveUserPermission(user);
     const target = await ThongBaoModel.getThongBaoById(maTB);
@@ -352,8 +498,56 @@ const ThongBaoService = {
       throw createError("Bạn chỉ có quyền xóa thông báo do chính mình gửi.", 403);
     }
 
-    await ThongBaoModel.deleteThongBao(maTB);
-    return { MaTB: maTB };
+    const delResult = await ThongBaoModel.deleteSafe(maTB);
+    if (!delResult.deleted) {
+      throw createError(
+        delResult.message || "Không thể xóa thông báo.",
+        delResult.statusCode || 409,
+        delResult.code,
+      );
+    }
+
+    return {
+      MaTB: Number(maTB),
+      MaTBGoc: target.MaTBGoc ? Number(target.MaTBGoc) : null,
+    };
+  },
+
+  // Safe Referential-Check Delete trên NhanThongBao -> 409 Conflict (chống thông báo mồ côi)
+  async deleteNguoiNhanThongBao(user, maTB, targetNdNhan) {
+    const perm = await this.resolveUserPermission(user);
+    const ndNhan = Number(targetNdNhan || perm.maND);
+    if (!ndNhan) {
+      throw createError("Thông tin người nhận không hợp lệ.", 400);
+    }
+
+    const tb = await ThongBaoModel.getThongBaoById(maTB);
+    if (!tb) {
+      throw createError("Thông báo không tồn tại.", 404);
+    }
+
+    const canRemove =
+      perm.isSupremeLandlord ||
+      Number(tb.NDGui) === perm.maND ||
+      ndNhan === perm.maND;
+
+    if (!canRemove) {
+      throw createError(
+        "Bạn không có quyền gỡ người nhận khỏi thông báo này.",
+        403,
+      );
+    }
+
+    const delResult = await ThongBaoModel.deleteRecipientSafe(maTB, ndNhan);
+    if (!delResult.deleted) {
+      throw createError(
+        delResult.message || "Không thể gỡ người nhận khỏi thông báo.",
+        delResult.statusCode || 409,
+        delResult.code,
+      );
+    }
+
+    return { MaTB: Number(maTB), NDNhan: ndNhan, deleted: true };
   },
 };
 

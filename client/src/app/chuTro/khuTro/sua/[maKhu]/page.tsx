@@ -36,16 +36,6 @@ export default function SuaKhuTroPage() {
         ]);
 
         if (khuRes.data) {
-          if (khuRes.data.DeletedAt) {
-            showError(
-              'Cơ sở này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
-              'Không thể chỉnh sửa',
-              2.5
-            );
-            router.replace('/chuTro/khuTro');
-            return;
-          }
-
           setInitialData({
             tenKhu: khuRes.data.TenKhu || '',
             diaChi: khuRes.data.DiaChi || '',

@@ -1,8 +1,24 @@
 // client/src/types/thongBao.type.ts
+export type TrangThaiLoaiThongBao = "HoatDong" | "NgungHoatDong";
+
 export interface LoaiThongBao {
   MaLTB: number;
   TenLTB: string;
-  MoTa?: string;
+  MoTa?: string | null;
+  TrangThai?: TrangThaiLoaiThongBao;
+  SoThongBao?: number;
+}
+
+export interface CreateLoaiThongBaoPayload {
+  tenLTB: string;
+  moTa?: string;
+  trangThai?: TrangThaiLoaiThongBao;
+}
+
+export interface UpdateLoaiThongBaoPayload {
+  tenLTB?: string;
+  moTa?: string | null;
+  trangThai?: TrangThaiLoaiThongBao;
 }
 
 export interface KhuTroItem {
@@ -47,6 +63,7 @@ export interface ThongBaoMetadata {
   khuTroList: KhuTroItem[];
   phongList: PhongTroItem[];
   loaiThongBaoList: LoaiThongBao[];
+  allLoaiThongBaoList?: LoaiThongBao[];
   nguoiNhanList?: NguoiNhanItem[];
 }
 

@@ -94,22 +94,13 @@ export default function SuaPhiDichVuPage() {
         setLoading(true);
         const [detailRes, khuRes] = await Promise.all([
           dichVuService.getById(maDV),
-          KhuTroService.getList({ status: 'active' }),
+          KhuTroService.getList(),
         ]);
 
         setKhuTroList(khuRes.data || []);
 
         if (detailRes.success && detailRes.data) {
           const dv = detailRes.data;
-          if (dv.DeletedAt) {
-            showError(
-              'Phí dịch vụ này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
-              'Không thể chỉnh sửa',
-              2.5
-            );
-            router.replace('/chuTro/phiDichVu');
-            return;
-          }
           if (!dv.CoTheChinhSua) {
             showError(
               'Bạn không có quyền chỉnh sửa phí dịch vụ này!',
@@ -204,10 +195,10 @@ export default function SuaPhiDichVuPage() {
             noValidate
             className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
           >
-            {/* Thông tin trạng thái liên kết hợp đồng */}
+            {/* Thông tin trạng thái liên kết hợp đồng (ẩn MaDV nội bộ) */}
             <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-100">
-              <span className="text-xs font-bold text-slate-600">
-                Mã dịch vụ: #{maDV}
+              <span className="text-xs font-bold text-slate-700">
+                Tình trạng áp dụng hợp đồng
               </span>
               <div className="flex items-center gap-2">
                 <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#00FFCC]/30 text-slate-900 border border-[#00FFCC]">
@@ -238,9 +229,7 @@ export default function SuaPhiDichVuPage() {
                       : 'border-slate-300 bg-white'
                   }`}
                 >
-                  {isChuTro && (
-                    <option value="GLOBAL">Toàn hệ thống</option>
-                  )}
+                  {isChuTro && <option value="GLOBAL">Toàn hệ thống</option>}
                   {khuTroList.map((khu) => (
                     <option key={khu.MaKhu} value={String(khu.MaKhu)}>
                       Riêng cơ sở: {khu.TenKhu}
@@ -359,11 +348,15 @@ export default function SuaPhiDichVuPage() {
               <FormField label="Trạng thái áp dụng">
                 <select
                   value={trangThai}
-                  onChange={(e) => setTrangThai(e.target.value as TrangThaiDichVu)}
+                  onChange={(e) =>
+                    setTrangThai(e.target.value as TrangThaiDichVu)
+                  }
                   className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 >
                   <option value="DangApDung">Đang áp dụng</option>
-                  <option value="NgungApDung">Ngừng áp dụng (Ẩn chọn mới)</option>
+                  <option value="NgungApDung">
+                    Ngừng áp dụng (Ẩn chọn mới)
+                  </option>
                 </select>
               </FormField>
             </div>

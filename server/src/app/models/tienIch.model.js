@@ -1,37 +1,38 @@
 // server/src/app/models/tienIch.model.js
 const db = require('../../database/db');
 
-function buildStatusCondition(status = 'active') {
-  if (status === 'archived') return 'DeletedAt IS NOT NULL';
-  if (status === 'all') return '1 = 1';
-  return 'DeletedAt IS NULL';
-}
+const VALID_TIEN_ICH_STATUSES = ['DangSuDung', 'NgungSuDung'];
 
 const TienIchModel = {
-  // 1. Lấy danh sách tiện ích
+  // 1. Lấy danh sách tiện ích (hỗ trợ tìm theo tên/mô tả và lọc TrangThai; không tìm theo MaTI nội bộ)
   getAll: async (keywordOrOptions = '', options = {}) => {
     let keyword = '';
-    let status = 'active';
+    let trangThai = null;
 
     if (typeof keywordOrOptions === 'object' && keywordOrOptions !== null) {
       keyword = keywordOrOptions.keyword || '';
-      status = keywordOrOptions.status || 'active';
+      trangThai = keywordOrOptions.trangThai || null;
     } else {
       keyword = keywordOrOptions || '';
-      status = options?.status || 'active';
+      trangThai = options?.trangThai || null;
     }
 
     let sql = `
-      SELECT MaTI, TenTI, MoTa, TrangThai, DeletedAt
+      SELECT MaTI, TenTI, MoTa, TrangThai
       FROM TienIch
-      WHERE ${buildStatusCondition(status)}
+      WHERE 1 = 1
     `;
     const params = [];
 
+    if (trangThai && VALID_TIEN_ICH_STATUSES.includes(trangThai)) {
+      sql += ` AND TrangThai = ?`;
+      params.push(trangThai);
+    }
+
     if (keyword && String(keyword).trim() !== '') {
-      sql += ` AND (TenTI LIKE ? OR MoTa LIKE ? OR CAST(MaTI AS CHAR) LIKE ?)`;
+      sql += ` AND (TenTI LIKE ? OR MoTa LIKE ?)`;
       const searchPattern = `%${String(keyword).trim()}%`;
-      params.push(searchPattern, searchPattern, searchPattern);
+      params.push(searchPattern, searchPattern);
     }
 
     sql += ` ORDER BY MaTI ASC`;
@@ -40,34 +41,26 @@ const TienIchModel = {
   },
 
   // 2. Lấy chi tiết 1 tiện ích theo MaTI
-  getById: async (maTI, { includeDeleted = true } = {}) => {
-    const deletedCond = includeDeleted ? '' : 'AND DeletedAt IS NULL';
+  getById: async (maTI, conn = db) => {
     const sql = `
-      SELECT MaTI, TenTI, MoTa, TrangThai, DeletedAt
+      SELECT MaTI, TenTI, MoTa, TrangThai
       FROM TienIch
-      WHERE MaTI = ? ${deletedCond}
+      WHERE MaTI = ?
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [Number(maTI)]);
+    const [rows] = await conn.execute(sql, [Number(maTI)]);
     return rows[0] || null;
   },
 
-  // 3. Kiểm tra trùng tên tiện ích (khớp UK(TenTI, ActiveKey))
-  getByName: async (
-    tenTI,
-    excludeMaTI = null,
-    { includeDeleted = false } = {}
-  ) => {
+  // 3. Kiểm tra trùng tên tiện ích (khớp UK(TenTI))
+  getByName: async (tenTI, excludeMaTI = null) => {
     let sql = `
-      SELECT MaTI, TenTI, MoTa, TrangThai, DeletedAt
+      SELECT MaTI, TenTI, MoTa, TrangThai
       FROM TienIch
       WHERE LOWER(TRIM(TenTI)) = LOWER(TRIM(?))
     `;
     const params = [String(tenTI || '').trim()];
 
-    if (!includeDeleted) {
-      sql += ` AND DeletedAt IS NULL`;
-    }
     if (excludeMaTI !== null && excludeMaTI !== undefined) {
       sql += ` AND MaTI != ?`;
       params.push(Number(excludeMaTI));
@@ -94,12 +87,11 @@ const TienIchModel = {
     return result.insertId;
   },
 
-  // 5. Cập nhật tiện ích (chỉ cập nhật bản ghi chưa lưu trữ)
+  // 5. Cập nhật tiện ích
   update: async (maTI, { TenTI, MoTa, TrangThai = null }) => {
-    const validTrangThai =
-      TrangThai === 'DangSuDung' || TrangThai === 'NgungSuDung'
-        ? TrangThai
-        : null;
+    const validTrangThai = VALID_TIEN_ICH_STATUSES.includes(TrangThai)
+      ? TrangThai
+      : null;
 
     const sql = `
       UPDATE TienIch
@@ -107,7 +99,6 @@ const TienIchModel = {
           MoTa = ?,
           TrangThai = COALESCE(?, TrangThai)
       WHERE MaTI = ?
-        AND DeletedAt IS NULL
     `;
     const [result] = await db.execute(sql, [
       String(TenTI || '').trim(),
@@ -115,6 +106,20 @@ const TienIchModel = {
       validTrangThai,
       Number(maTI),
     ]);
+    return result.affectedRows > 0;
+  },
+
+  // 6. Đổi nhanh trạng thái tiện ích (DangSuDung <-> NgungSuDung)
+  updateTrangThai: async (maTI, trangThai, conn = db) => {
+    if (!VALID_TIEN_ICH_STATUSES.includes(trangThai)) {
+      throw new Error('Trạng thái tiện ích không hợp lệ!');
+    }
+    const sql = `
+      UPDATE TienIch
+      SET TrangThai = ?
+      WHERE MaTI = ?
+    `;
+    const [result] = await conn.execute(sql, [trangThai, Number(maTI)]);
     return result.affectedRows > 0;
   },
 
@@ -131,61 +136,46 @@ const TienIchModel = {
     };
   },
 
-  // 6a. Xóa mềm tiện ích
-  softDelete: async (maTI) => {
-    const sql = `
-      UPDATE TienIch
-      SET DeletedAt = NOW(), TrangThai = 'NgungSuDung'
-      WHERE MaTI = ? AND DeletedAt IS NULL
-    `;
-    const [result] = await db.execute(sql, [Number(maTI)]);
-    return result.affectedRows > 0;
-  },
-
-  // 6b. Khôi phục tiện ích từ Lưu trữ (Transaction + FOR UPDATE + chống trùng UK(TenTI, ActiveKey))
-  restore: async (maTI) => {
+  // 7. Safe Referential-Check Delete: Transaction + SELECT ... FOR UPDATE
+  safeDelete: async (maTI) => {
     const id = Number(maTI);
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
       const [rows] = await conn.execute(
-        `SELECT MaTI, TenTI, DeletedAt FROM TienIch WHERE MaTI = ? FOR UPDATE`,
+        `SELECT MaTI, TenTI, TrangThai FROM TienIch WHERE MaTI = ? FOR UPDATE`,
         [id]
       );
       const item = rows[0];
       if (!item) {
         await conn.rollback();
-        return { restored: false, reason: 'NOT_FOUND' };
-      }
-      if (item.DeletedAt === null) {
-        await conn.rollback();
-        return { restored: false, reason: 'NOT_ARCHIVED' };
+        return { deleted: false, reason: 'NOT_FOUND', hasLinked: false };
       }
 
-      const [dupRows] = await conn.execute(
-        `SELECT MaTI
-         FROM TienIch
-         WHERE LOWER(TRIM(TenTI)) = LOWER(TRIM(?))
-           AND DeletedAt IS NULL
-           AND MaTI != ?
-         LIMIT 1`,
-        [item.TenTI, id]
-      );
-      if (dupRows.length > 0) {
+      const { hasLinked, counts } = await TienIchModel.hasAnyLinkedData(id, conn);
+      if (hasLinked) {
         await conn.rollback();
-        return { restored: false, reason: 'DUPLICATE_NAME', TenTI: item.TenTI };
+        return {
+          deleted: false,
+          reason: 'HAS_LINKED_DATA',
+          hasLinked: true,
+          linkedCounts: counts,
+          suggestedTrangThai: 'NgungSuDung',
+          tienIch: {
+            TenTI: item.TenTI,
+            TrangThai: item.TrangThai,
+          },
+        };
       }
 
-      const [result] = await conn.execute(
-        `UPDATE TienIch
-         SET DeletedAt = NULL, TrangThai = 'DangSuDung'
-         WHERE MaTI = ? AND DeletedAt IS NOT NULL`,
-        [id]
-      );
+      const [result] = await conn.execute(`DELETE FROM TienIch WHERE MaTI = ?`, [id]);
 
       await conn.commit();
-      return { restored: result.affectedRows > 0 };
+      return {
+        deleted: result.affectedRows > 0,
+        hasLinked: false,
+      };
     } catch (error) {
       await conn.rollback();
       throw error;
@@ -194,15 +184,8 @@ const TienIchModel = {
     }
   },
 
-  // 6c. Xóa cứng tiện ích (chỉ gọi khi hasAnyLinkedData = false)
-  hardDelete: async (maTI) => {
-    const sql = `DELETE FROM TienIch WHERE MaTI = ?`;
-    const [result] = await db.execute(sql, [Number(maTI)]);
-    return result.affectedRows > 0;
-  },
-
-  // Giữ tương thích tên hàm cũ
-  delete: async (maTI) => TienIchModel.hardDelete(maTI),
+  // Bí danh tương thích
+  delete: async (maTI) => TienIchModel.safeDelete(maTI),
 };
 
 module.exports = TienIchModel;

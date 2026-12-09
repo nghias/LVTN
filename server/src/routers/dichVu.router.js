@@ -15,7 +15,7 @@ router.get('/public', DichVuController.getDanhSachDichVu);
 router.use(verifyToken);
 router.use(authorizeRoles('ChuTro', 'QuanLy'));
 
-// Xem danh sách & lọc (?search=&status=active|archived|all&maKhu=&nhomDichVu=&cachTinh=&trangThai=)
+// Xem danh sách & lọc (?search=&maKhu=&nhomDichVu=&cachTinh=&trangThai=)
 router.get('/', DichVuController.getDanhSachDichVu);
 
 // Xem chi tiết 1 phí dịch vụ
@@ -27,8 +27,8 @@ router.post('/', DichVuController.themDichVu);
 // Sửa phí dịch vụ
 router.put('/:maDV', DichVuController.suaDichVu);
 
-// Xóa mềm / Xóa cứng & Khôi phục phí dịch vụ
+// Đổi nhanh trạng thái & Xóa an toàn phí dịch vụ
+router.patch('/:maDV/trang-thai', DichVuController.capNhatTrangThaiDichVu);
 router.delete('/:maDV', DichVuController.xoaDichVu);
-router.patch('/:maDV/restore', DichVuController.khoiPhucDichVu);
 
 module.exports = router;

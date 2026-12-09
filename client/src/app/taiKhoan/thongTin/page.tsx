@@ -3,19 +3,22 @@
 
 import { useEffect, useState, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { AuthService } from '@/services/auth.service';
+import { AuthService, clearClientAuthToken } from '@/services/auth.service';
 import { UserProfile } from '@/types/auth.type';
+import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 
 function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const router = useRouter();
-  const { showSuccess, showError } = useAlertModal();
+  const { showSuccess, showError, showConfirm } = useAlertModal();
 
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [loggingOutAll, setLoggingOutAll] = useState<boolean>(false);
 
   const [tenTK, setTenTK] = useState<string>(user.TenTK || '');
   const [quyen, setQuyen] = useState<string>(user.Quyen || '');
@@ -33,6 +36,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const [email, setEmail] = useState<string>(user.Email || '');
   const [ngheNghiep, setNgheNghiep] = useState<string>(user.NgheNghiep || '');
   const [diaChi, setDiaChi] = useState<string>(user.DiaChi || '');
+
+  const maxBirthYear = new Date().getFullYear() - 15;
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -70,17 +75,61 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
     return 'Khách thuê';
   };
 
+  const handleLogoutAllDevices = () => {
+    showConfirm(
+      'Tất cả phiên đăng nhập trên điện thoại và máy tính khác sẽ bị thu hồi ngay lập tức. Bạn có chắc chắn muốn tiếp tục không?',
+      'Đăng xuất khỏi mọi thiết bị',
+      async () => {
+        try {
+          setLoggingOutAll(true);
+          await AuthService.logoutAll();
+          clearRememberedCredentials();
+          clearClientAuthToken();
+          showSuccess(
+            'Đã đăng xuất khỏi tất cả thiết bị thành công! Vui lòng đăng nhập lại.',
+            'Hoàn tất',
+            2,
+            () => {
+              router.replace('/auth');
+            }
+          );
+        } catch (err: unknown) {
+          showError(
+            err instanceof Error
+              ? err.message
+              : 'Không thể đăng xuất khỏi các thiết bị lúc này.'
+          );
+        } finally {
+          setLoggingOutAll(false);
+        }
+      },
+      'Xác nhận đăng xuất',
+      'Hủy'
+    );
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!hoTen.trim()) {
+    const cleanHoTen = hoTen.trim();
+    const cleanSdt = sdt.trim();
+    const cleanCccd = cccd.trim();
+    const cleanEmail = email.trim();
+
+    if (!cleanHoTen) {
       showError('Vui lòng nhập họ và tên đầy đủ!');
       return;
     }
-    if (!sdt.trim()) {
-      showError('Vui lòng nhập số điện thoại liên hệ!');
+    if (!cleanSdt || !/^0(3|5|7|8|9)\d{8}$/.test(cleanSdt)) {
+      showError(
+        'Số điện thoại không hợp lệ (phải gồm 10 chữ số chuẩn nhà mạng Việt Nam)!'
+      );
       return;
     }
-    if (email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
+    if (cleanCccd && !/^\d{12}$/.test(cleanCccd)) {
+      showError('Số CCCD / Định danh phải bao gồm đúng 12 chữ số!');
+      return;
+    }
+    if (cleanEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
       showError('Địa chỉ Email cá nhân không đúng định dạng!');
       return;
     }
@@ -89,10 +138,12 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
     if (parsedNamSinh !== null) {
       if (
         !Number.isInteger(parsedNamSinh) ||
-        parsedNamSinh < 1920 ||
-        parsedNamSinh > 2020
+        parsedNamSinh < 1925 ||
+        parsedNamSinh > maxBirthYear
       ) {
-        showError('Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!');
+        showError(
+          `Năm sinh phải là số nguyên trong khoảng từ 1925 đến ${maxBirthYear}!`
+        );
         return;
       }
       if (ngayCap) {
@@ -109,14 +160,14 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
     try {
       setSubmitting(true);
       await AuthService.updateProfile({
-        HoTen: hoTen.trim(),
+        HoTen: cleanHoTen,
         GioiTinh: gioiTinh,
         NamSinh: parsedNamSinh,
-        CCCD: cccd.trim() || null,
+        CCCD: cleanCccd || null,
         NgayCap: ngayCap || null,
         NoiCap: noiCap.trim() || null,
-        SDT: sdt.trim(),
-        Email: email.trim() || null,
+        SDT: cleanSdt,
+        Email: cleanEmail || null,
         NgheNghiep: ngheNghiep.trim() || null,
         DiaChi: diaChi.trim() || null,
       });
@@ -135,13 +186,36 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
 
   return (
     <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8">
-      <button
-        type="button"
-        onClick={() => router.back()}
-        className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
-      >
-        ← Quay lại trang trước
-      </button>
+      <div className="mb-6 space-y-3">
+        <button
+          type="button"
+          onClick={() => router.back()}
+          className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer"
+        >
+          ← Quay lại trang trước
+        </button>
+
+        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <Link
+            href="/taiKhoan/thongTin"
+            className="px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap bg-[#00FFCC] text-slate-900 border border-teal-300 no-underline"
+          >
+            Thông tin cá nhân
+          </Link>
+          <Link
+            href="/taiKhoan/doiMatKhau"
+            className="px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap bg-slate-100 text-slate-600 hover:bg-slate-200 no-underline"
+          >
+            Đổi mật khẩu
+          </Link>
+          <Link
+            href="/taiKhoan/quenMatKhau"
+            className="px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap bg-slate-100 text-slate-600 hover:bg-slate-200 no-underline"
+          >
+            Quên mật khẩu
+          </Link>
+        </div>
+      </div>
 
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
         <div>
@@ -172,7 +246,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
               className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-700 font-bold text-sm cursor-not-allowed"
             />
             <p className="text-[11px] text-slate-500 mt-1">
-              Mã đăng nhập hệ thống được cấp tự động và không thể chỉnh sửa.
+              Tên đăng nhập hệ thống được cấp tự động và không thể chỉnh sửa.
             </p>
           </div>
 
@@ -234,8 +308,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="number"
-                  min={1920}
-                  max={2020}
+                  min={1925}
+                  max={maxBirthYear}
                   value={namSinh}
                   onChange={(e) => setNamSinh(e.target.value)}
                   placeholder="VD: 2004"
@@ -336,11 +410,22 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
           )}
         </div>
 
-        <div className="pt-4 border-t border-slate-100 flex justify-end">
+        <div className="pt-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
+          <button
+            type="button"
+            onClick={handleLogoutAllDevices}
+            disabled={loggingOutAll || submitting}
+            className="px-5 py-3 rounded-full border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+          >
+            {loggingOutAll
+              ? 'Đang thu hồi phiên...'
+              : 'Đăng xuất khỏi mọi thiết bị'}
+          </button>
+
           <button
             type="submit"
-            disabled={submitting || loading}
-            className="px-7 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 font-bold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
+            disabled={submitting || loading || loggingOutAll}
+            className="px-7 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 font-bold text-xs shadow-xs transition cursor-pointer disabled:opacity-50"
           >
             {submitting ? 'Đang lưu...' : 'Lưu thông tin cá nhân'}
           </button>

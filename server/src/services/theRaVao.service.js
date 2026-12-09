@@ -4,13 +4,13 @@ const db = require("../database/db");
 const TheRaVaoModel = require("../app/models/theRaVao.model");
 const LichSuTheModel = require("../app/models/lichSuThe.model");
 const KhuTroModel = require("../app/models/khuTro.model");
+const ThongBaoModel = require("../app/models/thongBao.model");
 const { emitThongBaoMoi } = require("./socket.service");
 const { getTodayVN, isMemberMovedOut } = require("../utils/tamTru.util");
 const {
   decryptAES,
   comparePassword,
   hashAccessCode,
-  buildCardGiaTriHash,
   isBcryptHash,
 } = require("../utils/crypto.util");
 
@@ -29,6 +29,13 @@ const SECURITY_ALERT_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_SECURITY_ALERTS = 100;
 const recentSecurityAlerts = [];
 
+function createServiceError(message, statusCode = 400, code = null) {
+  const err = new Error(message);
+  err.statusCode = statusCode;
+  if (code) err.code = code;
+  return err;
+}
+
 function taoMaBiMat(maKhu) {
   const rand = crypto.randomBytes(5).toString("hex").toUpperCase();
   return `K${maKhu}_${rand}`.slice(0, 16);
@@ -36,10 +43,12 @@ function taoMaBiMat(maKhu) {
 
 function safeDecrypt(value) {
   if (!value) return null;
+  const str = String(value).trim();
+  if (!str.includes(":")) return str;
   try {
-    return decryptAES(value) || value;
+    return decryptAES(str) || str;
   } catch {
-    return value;
+    return str;
   }
 }
 
@@ -123,25 +132,31 @@ const isQuanLy = (user) => getUserRole(user) === "QuanLy";
 async function loadReferenceData() {
   const todayVN = getTodayVN();
 
-  const [[khuTros], [phongs], [hopDongs], [cthdts], [thongTinCaNhans], [nguoiDungs]] =
-    await Promise.all([
-      db.query(`SELECT MaKhu, TenKhu, MaND, MaMoCua FROM KhuTro ORDER BY MaKhu ASC`),
-      db.query(`SELECT MaPhong, TenPhong, MaKhu FROM Phong`),
-      db.query(
-        `SELECT MaHDT, MaPhong, TrangThai,
-                DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD,
-                DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT
-         FROM HopDongThue
-         ORDER BY MaHDT DESC`
-      ),
-      db.query(
-        `SELECT MaHDT, MaND, DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi
-         FROM ChiTietHopDongThue
-         ORDER BY MaHDT DESC`
-      ),
-      db.query(`SELECT MaND, HoTen, SDT FROM ThongTinCaNhan`),
-      db.query(`SELECT MaND, Quyen FROM NguoiDung`),
-    ]);
+  const [
+    [khuTros],
+    [phongs],
+    [hopDongs],
+    [cthdts],
+    [thongTinCaNhans],
+    [nguoiDungs],
+  ] = await Promise.all([
+    db.execute(`SELECT MaKhu, TenKhu, MaND, MaMoCua FROM KhuTro ORDER BY MaKhu ASC`),
+    db.execute(`SELECT MaPhong, TenPhong, MaKhu FROM Phong`),
+    db.execute(
+      `SELECT MaHDT, MaPhong, TrangThai,
+              DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD,
+              DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT
+       FROM HopDongThue
+       ORDER BY MaHDT DESC`,
+    ),
+    db.execute(
+      `SELECT MaHDT, MaND, DATE_FORMAT(NgayDi, '%Y-%m-%d') AS NgayDi
+       FROM ChiTietHopDongThue
+       ORDER BY MaHDT DESC`,
+    ),
+    db.execute(`SELECT MaND, HoTen, SDT FROM ThongTinCaNhan`),
+    db.execute(`SELECT MaND, Quyen FROM NguoiDung`),
+  ]);
 
   const khuMap = new Map(khuTros.map((k) => [Number(k.MaKhu), k]));
   const phongMap = new Map(phongs.map((p) => [Number(p.MaPhong), p]));
@@ -149,15 +164,14 @@ async function loadReferenceData() {
   const roleMap = new Map(nguoiDungs.map((u) => [Number(u.MaND), u.Quyen]));
   const hdMap = new Map(hopDongs.map((h) => [Number(h.MaHDT), h]));
 
-  // Chỉ coi hợp đồng còn hiệu lực khi đúng trạng thái VÀ chưa quá NgayKT theo giờ VN
   const activeHdIds = new Set(
     hopDongs
       .filter(
         (h) =>
           ["ConHieuLuc", "HieuLuc", "DangHieuLuc"].includes(h.TrangThai) &&
-          (!h.NgayKT || h.NgayKT >= todayVN)
+          (!h.NgayKT || h.NgayKT >= todayVN),
       )
-      .map((h) => Number(h.MaHDT))
+      .map((h) => Number(h.MaHDT)),
   );
 
   const activeRentalByMaND = new Map();
@@ -179,12 +193,10 @@ async function loadReferenceData() {
       TenKhu: khu.TenKhu,
     };
 
-    // Lưu hợp đồng gần nhất (đã ORDER BY MaHDT DESC) để QuanLy vẫn thấy và khóa/xóa được thẻ khách cũ
     if (!lastRentalByMaND.has(maND)) {
       lastRentalByMaND.set(maND, rentalInfo);
     }
 
-    // Khách chỉ mất quyền mở cổng khi HĐ hết hạn hoặc NgayDi <= hôm nay (không khóa sớm khách hẹn rời đi ở tương lai)
     if (
       activeHdIds.has(maHDT) &&
       !isMemberMovedOut(ct.NgayDi, todayVN) &&
@@ -206,7 +218,7 @@ async function loadReferenceData() {
 
 function resolveUserContext(
   maND,
-  { khuTros, profileMap, roleMap, activeRentalByMaND, lastRentalByMaND }
+  { khuTros, profileMap, roleMap, activeRentalByMaND, lastRentalByMaND },
 ) {
   const id = Number(maND);
   const profile = profileMap.get(id);
@@ -222,7 +234,11 @@ function resolveUserContext(
       SDT: safeDecrypt(profile?.SDT),
       MaPhong: null,
       TenPhong: "Chủ trọ",
-      MaKhu: qlKhu ? Number(qlKhu.MaKhu) : khuTros[0] ? Number(khuTros[0].MaKhu) : null,
+      MaKhu: qlKhu
+        ? Number(qlKhu.MaKhu)
+        : khuTros[0]
+          ? Number(khuTros[0].MaKhu)
+          : null,
       TenKhu: qlKhu?.TenKhu ?? "Toàn hệ thống",
       VaiTroHienThi: "Chủ trọ",
     };
@@ -235,7 +251,11 @@ function resolveUserContext(
     MaPhong: rental?.MaPhong ?? lastRental?.MaPhong ?? null,
     TenPhong:
       rental?.TenPhong ||
-      (qlKhu ? "Quản lý cơ sở" : lastRental ? `${lastRental.TenPhong} (HĐ cũ)` : null),
+      (qlKhu
+        ? "Quản lý cơ sở"
+        : lastRental
+          ? `${lastRental.TenPhong} (HĐ cũ)`
+          : null),
     MaKhu:
       rental?.MaKhu ??
       (qlKhu ? Number(qlKhu.MaKhu) : lastRental?.MaKhu ?? null),
@@ -267,7 +287,10 @@ const TheRaVaoService = {
   // A. THIẾT BỊ IOT (ESP32 + RC522 + KEYPAD HX-543)
   // =========================================================
   async xacThucQuetThe({ maKhu, uid, secret }) {
-    if (!maKhu || !uid || !secret) {
+    const cleanUid = String(uid || "").trim().toUpperCase();
+    const cleanSecret = String(secret || "").trim();
+
+    if (!maKhu || !cleanUid || !cleanSecret) {
       return {
         allow: false,
         reasonCode: "INVALID_CARD",
@@ -275,8 +298,9 @@ const TheRaVaoService = {
       };
     }
 
-    const giaTriHash = buildCardGiaTriHash(uid, secret);
-    const the = await TheRaVaoModel.findByGiaTri(giaTriHash);
+    const maUIDHash = hashAccessCode(cleanUid);
+    const maBiMatHash = hashAccessCode(cleanSecret);
+    const the = await TheRaVaoModel.findByCredentials(maUIDHash, maBiMatHash);
 
     if (!the) {
       return {
@@ -301,7 +325,7 @@ const TheRaVaoService = {
 
     const laChuTro = userRole === "ChuTro";
     const quanLyKhu = ref.khuTros.find(
-      (k) => Number(k.MaND) === maND && Number(k.MaKhu) === Number(maKhu)
+      (k) => Number(k.MaND) === maND && Number(k.MaKhu) === Number(maKhu),
     );
     const rental = ref.activeRentalByMaND.get(maND);
 
@@ -375,41 +399,33 @@ const TheRaVaoService = {
     const session = sessionById.get(String(sessionId || ""));
 
     if (!session || session.status !== "WAITING") {
-      const err = new Error("Phiên ghi thẻ đã hết hạn hoặc bị hủy.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Phiên ghi thẻ đã hết hạn hoặc bị hủy.", 400);
     }
     if (Number(session.maKhu) !== Number(maKhu)) {
-      const err = new Error("Thiết bị không đúng cơ sở của phiên ghi thẻ.");
-      err.statusCode = 403;
-      throw err;
+      throw createServiceError("Thiết bị không đúng cơ sở của phiên ghi thẻ.", 403);
     }
-    if (session.secret !== String(secret || "").trim()) {
-      const err = new Error("Mã bí mật xác nhận không khớp.");
-      err.statusCode = 400;
-      throw err;
+    const cleanSecret = String(secret || "").trim();
+    if (session.secret !== cleanSecret) {
+      throw createServiceError("Mã bí mật xác nhận không khớp.", 400);
     }
 
     const cleanUid = String(uid || "").trim().toUpperCase();
     if (!cleanUid) {
-      const err = new Error("Thiếu mã UID của phôi thẻ.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Thiếu mã UID của phôi thẻ.", 400);
     }
 
-    const hashedUid = hashAccessCode(cleanUid);
+    const maUIDHash = hashAccessCode(cleanUid);
+    const maBiMatHash = hashAccessCode(cleanSecret);
+
     const excludeMaThe = session.mode === "REISSUE" ? session.maThe : 0;
-    const dup = await TheRaVaoModel.findByUidPrefix(hashedUid, excludeMaThe);
+    const dup = await TheRaVaoModel.findByUidHash(maUIDHash, excludeMaThe);
     if (dup) {
       session.lastError =
         "Phôi thẻ vừa đặt đã được gán cho tài khoản khác! Vui lòng dùng phôi thẻ trắng khác.";
       session.updatedAt = Date.now();
-      const err = new Error(session.lastError);
-      err.statusCode = 409;
-      throw err;
+      throw createServiceError(session.lastError, 409, "CONFLICT_DUPLICATE_UID");
     }
 
-    const giaTriMoiHash = buildCardGiaTriHash(cleanUid, session.secret);
     let finalMaThe = session.maThe;
 
     if (session.mode === "NEW") {
@@ -419,20 +435,20 @@ const TheRaVaoService = {
         session.lastError = "Người dùng này đã có thẻ trên hệ thống.";
         session.updatedAt = Date.now();
         activeSessionByKhu.delete(session.maKhu);
-        const err = new Error(session.lastError);
-        err.statusCode = 409;
-        throw err;
+        throw createServiceError(session.lastError, 409, "CONFLICT_CARD_EXISTS");
       }
 
       finalMaThe = await TheRaVaoModel.create({
         maND: session.maND,
-        giaTri: giaTriMoiHash,
+        maUIDHash,
+        maBiMatHash,
         trangThai: "HoatDong",
         ghiChu: session.ghiChu || "Cấp thẻ mới",
       });
     } else {
       await TheRaVaoModel.reissueById(session.maThe, {
-        giaTri: giaTriMoiHash,
+        maUIDHash,
+        maBiMatHash,
         ghiChu: session.ghiChu || "Cấp lại mã thẻ mới",
       });
     }
@@ -489,7 +505,7 @@ const TheRaVaoService = {
     };
   },
 
-  // Ghi nhận cảnh báo an ninh từ ESP32 -> lưu đúng bảng ThongBao + NhanThongBao & bắn Socket realtime
+  // Ghi nhận cảnh báo an ninh từ ESP32 -> dùng ThongBaoModel.createThongBao (Transaction) & Socket realtime
   async ghiNhanCanhBaoAnNinh({
     maKhu,
     loaiCanhBao,
@@ -499,9 +515,7 @@ const TheRaVaoService = {
   }) {
     const khuId = Number(maKhu);
     if (!khuId) {
-      const err = new Error("Thiếu mã khu trọ khi gửi cảnh báo.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Thiếu mã khu trọ khi gửi cảnh báo.", 400);
     }
 
     const khu = await KhuTroModel.getById(khuId);
@@ -541,62 +555,51 @@ const TheRaVaoService = {
       recentSecurityAlerts.pop();
     }
 
-    // Lưu vào bảng ThongBao + NhanThongBao đúng schema và bắn realtime tới Chủ trọ & Quản lý cơ sở
     try {
-      const [admins] = await db.query(
-        `SELECT MaND FROM NguoiDung WHERE Quyen = 'ChuTro' ORDER BY MaND ASC`
+      const [admins] = await db.execute(
+        `SELECT MaND FROM NguoiDung WHERE Quyen = 'ChuTro' ORDER BY MaND ASC`,
       );
       const ndGui = Number(khu?.MaND || admins[0]?.MaND || 1);
       const dsNguoiNhan = [
         ...new Set(
           [khu?.MaND, ...admins.map((a) => a.MaND)]
             .map(Number)
-            .filter((id) => id > 0)
+            .filter((id) => id > 0),
         ),
       ];
 
-      const [loaiRows] = await db.query(
-        `SELECT MaLTB, TenLTB FROM LoaiThongBao
+      const [loaiRows] = await db.execute(
+        `SELECT MaLTB FROM LoaiThongBao
+         WHERE TrangThai = 'HoatDong'
          ORDER BY
            CASE
              WHEN TenLTB LIKE '%an ninh%' OR TenLTB LIKE '%cảnh báo%' OR TenLTB LIKE '%sự cố%' THEN 0
              ELSE 1
            END ASC,
            MaLTB ASC
-         LIMIT 1`
+         LIMIT 1`,
       );
       const maLTB = Number(loaiRows[0]?.MaLTB || 1);
-      const tenLTB = loaiRows[0]?.TenLTB || "Cảnh báo an ninh";
 
-      const [resTB] = await db.query(
-        `INSERT INTO ThongBao (MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui)
-         VALUES (NULL, ?, ?, ?, ?, NOW())`,
-        [ndGui, maLTB, tieuDe, noiDung]
-      );
-      const maTB = resTB.insertId;
-
-      for (const ndNhan of dsNguoiNhan) {
-        await db.query(
-          `INSERT INTO NhanThongBao (MaTB, NDNhan, TrangThai)
-           VALUES (?, ?, 'ChuaDoc')`,
-          [maTB, ndNhan]
-        );
-      }
-
-      if (dsNguoiNhan.length > 0 && typeof emitThongBaoMoi === "function") {
-        emitThongBaoMoi(dsNguoiNhan, {
-          MaTB: maTB,
-          NDGui: ndGui,
-          MaLTB: maLTB,
-          TenLTB: tenLTB,
-          TieuDe: tieuDe,
-          NoiDung: noiDung,
-          NgayGui: new Date(nowMs).toISOString(),
-          TrangThai: "ChuaDoc",
+      if (dsNguoiNhan.length > 0) {
+        const thongBao = await ThongBaoModel.createThongBao({
+          ndGui,
+          maLTB,
+          tieuDe,
+          noiDung,
+          maTBGoc: null,
+          dsNguoiNhan,
         });
+
+        if (thongBao && typeof emitThongBaoMoi === "function") {
+          emitThongBaoMoi(dsNguoiNhan, thongBao);
+        }
       }
     } catch (notifyErr) {
-      console.warn("[CanhBaoAnNinh] Ghi bang ThongBao bo qua:", notifyErr.message);
+      console.warn(
+        "[CanhBaoAnNinh] Ghi bang ThongBao bo qua:",
+        notifyErr.message,
+      );
     }
 
     const { createdAtMs, ...publicAlert } = alertItem;
@@ -609,7 +612,10 @@ const TheRaVaoService = {
       ? ref.khuTros.filter((k) => Number(k.MaND) === getUserId(user))
       : ref.khuTros;
     const allowedKhuIds = new Set(khuTroList.map((k) => Number(k.MaKhu)));
-    return filterAlertsForScope(allowedKhuIds, isChuTro(user) ? maKhu : undefined);
+    return filterAlertsForScope(
+      allowedKhuIds,
+      isChuTro(user) ? maKhu : undefined,
+    );
   },
 
   async anCanhBaoAnNinh(user, alertId) {
@@ -622,12 +628,13 @@ const TheRaVaoService = {
       const allowed = ref.khuTros.some(
         (k) =>
           Number(k.MaND) === getUserId(user) &&
-          Number(k.MaKhu) === Number(recentSecurityAlerts[idx].maKhu)
+          Number(k.MaKhu) === Number(recentSecurityAlerts[idx].maKhu),
       );
       if (!allowed) {
-        const err = new Error("Bạn không có quyền xử lý cảnh báo thuộc cơ sở khác.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Bạn không có quyền xử lý cảnh báo thuộc cơ sở khác.",
+          403,
+        );
       }
     }
 
@@ -641,19 +648,16 @@ const TheRaVaoService = {
   async moCuaBangNFC(user, { maMoCua }) {
     const cleanCode = String(maMoCua || "").trim();
     if (!cleanCode) {
-      const err = new Error("Không đọc được mã mở cửa từ thẻ NFC.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Không đọc được mã mở cửa từ thẻ NFC.", 400);
     }
 
     const hashedDoorCode = hashAccessCode(cleanCode);
     const khu = await KhuTroModel.findByMaMoCua(hashedDoorCode);
     if (!khu) {
-      const err = new Error(
-        "Thẻ NFC này chưa được đăng ký làm thẻ mở cổng trên hệ thống."
+      throw createServiceError(
+        "Thẻ NFC này chưa được đăng ký làm thẻ mở cổng trên hệ thống.",
+        404,
       );
-      err.statusCode = 404;
-      throw err;
     }
 
     const maND = getUserId(user);
@@ -668,25 +672,24 @@ const TheRaVaoService = {
       tenPhong = "Chủ trọ";
     } else if (isQuanLy(user)) {
       if (Number(khu.MaND) !== maND) {
-        const err = new Error(
-          "Bạn chỉ có quyền mở cổng tại cơ sở mình phụ trách."
+        throw createServiceError(
+          "Bạn chỉ có quyền mở cổng tại cơ sở mình phụ trách.",
+          403,
         );
-        err.statusCode = 403;
-        throw err;
       }
       tenPhong = "Quản lý";
     } else {
       if (!rental) {
-        const err = new Error(
-          "Bạn không có hợp đồng thuê phòng còn hiệu lực để mở cổng."
+        throw createServiceError(
+          "Bạn không có hợp đồng thuê phòng còn hiệu lực để mở cổng.",
+          403,
         );
-        err.statusCode = 403;
-        throw err;
       }
       if (Number(rental.MaKhu) !== maKhu) {
-        const err = new Error("Thẻ cổng này không thuộc cơ sở bạn đang thuê.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Thẻ cổng này không thuộc cơ sở bạn đang thuê.",
+          403,
+        );
       }
       tenPhong = rental.TenPhong;
     }
@@ -722,7 +725,7 @@ const TheRaVaoService = {
       NgayTao: t.NgayTao,
       TrangThai: t.TrangThai,
       GhiChu: t.GhiChu,
-      DaMaHoa: Boolean(t.GiaTri),
+      DaMaHoa: Boolean(t.MaUIDHash && t.MaBiMatHash),
     }));
 
     const maTheList = dsTheRaw.map((t) => t.MaThe);
@@ -744,6 +747,7 @@ const TheRaVaoService = {
     const lichSu = lichSuRaw.map((ls) => ({
       MaLS: ls.MaLS,
       MaThe: ls.MaThe,
+      ThoiGianQuet: ls.ThoiGianQuet,
       NgayQuetThe: ls.NgayQuetThe,
       GioQuetThe: ls.GioQuetThe,
       TenPhong: thongTinThue?.TenPhong || null,
@@ -759,25 +763,26 @@ const TheRaVaoService = {
     const thongTinThue = ref.activeRentalByMaND.get(maND);
 
     if (!thongTinThue) {
-      const err = new Error("Bạn chưa có hợp đồng thuê phòng còn hiệu lực.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError(
+        "Bạn chưa có hợp đồng thuê phòng còn hiệu lực.",
+        400,
+      );
     }
 
     const dsThe = await TheRaVaoModel.findByMaND(maND);
     if (dsThe.length === 0) {
-      const err = new Error(
-        "Bạn chưa được cấp thẻ lần đầu. Vui lòng liên hệ Quản lý cơ sở để cấp thẻ mới."
+      throw createServiceError(
+        "Bạn chưa được cấp thẻ lần đầu. Vui lòng liên hệ Quản lý cơ sở để cấp thẻ mới.",
+        400,
       );
-      err.statusCode = 400;
-      throw err;
     }
 
     const theHienTai = dsThe[0];
     if (theHienTai.TrangThai === "ChoCapLai") {
-      const err = new Error("Yêu cầu cấp lại thẻ của bạn đang chờ Quản lý xử lý.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError(
+        "Yêu cầu cấp lại thẻ của bạn đang chờ Quản lý xử lý.",
+        400,
+      );
     }
 
     const ghiChu = (lyDo || "Khách thuê yêu cầu cấp lại thẻ").trim();
@@ -795,25 +800,39 @@ const TheRaVaoService = {
   // C. CHỦ TRỌ & QUẢN LÝ
   // =========================================================
   async getDanhSachThe(user, { maKhu, trangThai, keyword } = {}) {
-    const ref = await loadReferenceData();
+    const [ref, allCards, [scanCountRows]] = await Promise.all([
+      loadReferenceData(),
+      TheRaVaoModel.findAll(),
+      db.execute(`SELECT MaThe, COUNT(*) AS cnt FROM LichSuThe GROUP BY MaThe`),
+    ]);
+
+    const scanCountMap = new Map(
+      scanCountRows.map((r) => [Number(r.MaThe), Number(r.cnt || 0)]),
+    );
+
     const khuTroList = isQuanLy(user)
       ? ref.khuTros.filter((k) => Number(k.MaND) === getUserId(user))
       : ref.khuTros;
 
     const allowedKhuIds = new Set(khuTroList.map((k) => Number(k.MaKhu)));
-    const allCards = await TheRaVaoModel.findAll();
-
     const kw = (keyword || "").trim().toLowerCase();
+
     const data = allCards
       .map((t) => {
         const ctx = resolveUserContext(t.MaND, ref);
+        const soLuotQuet = scanCountMap.get(Number(t.MaThe)) || 0;
+        const coTheXoa =
+          ["BiKhoa", "ThuHoi"].includes(t.TrangThai) && soLuotQuet === 0;
+
         return {
           MaThe: t.MaThe,
           MaND: ctx.MaND,
           NgayTao: t.NgayTao,
           TrangThai: t.TrangThai,
           GhiChu: t.GhiChu,
-          DaMaHoa: Boolean(t.GiaTri),
+          DaMaHoa: Boolean(t.MaUIDHash && t.MaBiMatHash),
+          SoLuotQuet: soLuotQuet,
+          CoTheXoa: coTheXoa,
           HoTen: ctx.HoTen,
           SDT: ctx.SDT,
           MaPhong: ctx.MaPhong,
@@ -824,7 +843,10 @@ const TheRaVaoService = {
         };
       })
       .filter((item) => {
-        if (isQuanLy(user) && (!item.MaKhu || !allowedKhuIds.has(Number(item.MaKhu)))) {
+        if (
+          isQuanLy(user) &&
+          (!item.MaKhu || !allowedKhuIds.has(Number(item.MaKhu)))
+        ) {
           return false;
         }
         if (isChuTro(user) && maKhu && Number(item.MaKhu) !== Number(maKhu)) {
@@ -832,7 +854,8 @@ const TheRaVaoService = {
         }
         if (trangThai && item.TrangThai !== trangThai) return false;
         if (kw) {
-          const hay = `${item.HoTen} ${item.TenPhong || ""} ${item.TenKhu || ""} ${item.GhiChu || ""}`.toLowerCase();
+          const hay =
+            `${item.HoTen} ${item.TenPhong || ""} ${item.TenKhu || ""} ${item.GhiChu || ""}`.toLowerCase();
           if (!hay.includes(kw)) return false;
         }
         return true;
@@ -867,15 +890,16 @@ const TheRaVaoService = {
       if (usersWithCard.has(maND)) continue;
       const ctx = resolveUserContext(maND, ref);
       if (!ctx.MaKhu || !allowedKhuIds.has(Number(ctx.MaKhu))) continue;
-      if (isChuTro(user) && maKhu && Number(ctx.MaKhu) !== Number(maKhu)) continue;
+      if (isChuTro(user) && maKhu && Number(ctx.MaKhu) !== Number(maKhu))
+        continue;
       data.push(ctx);
     }
 
     data.sort((a, b) =>
       `${a.TenKhu || ""}_${a.TenPhong || ""}_${a.HoTen}`.localeCompare(
         `${b.TenKhu || ""}_${b.TenPhong || ""}_${b.HoTen}`,
-        "vi"
-      )
+        "vi",
+      ),
     );
 
     return {
@@ -887,22 +911,26 @@ const TheRaVaoService = {
   async getChiTietThe(user, maThe) {
     const the = await TheRaVaoModel.findById(maThe);
     if (!the) {
-      const err = new Error("Không tìm thấy thông tin thẻ.");
-      err.statusCode = 404;
-      throw err;
+      throw createServiceError("Không tìm thấy thông tin thẻ.", 404);
     }
 
-    const ref = await loadReferenceData();
+    const [ref, soLuotQuet] = await Promise.all([
+      loadReferenceData(),
+      LichSuTheModel.countByMaThe(maThe),
+    ]);
     const ctx = resolveUserContext(the.MaND, ref);
 
     if (isQuanLy(user)) {
       const allowed = ref.khuTros.some(
-        (k) => Number(k.MaND) === getUserId(user) && Number(k.MaKhu) === Number(ctx.MaKhu)
+        (k) =>
+          Number(k.MaND) === getUserId(user) &&
+          Number(k.MaKhu) === Number(ctx.MaKhu),
       );
       if (!allowed) {
-        const err = new Error("Bạn không có quyền truy cập thẻ thuộc cơ sở khác.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Bạn không có quyền truy cập thẻ thuộc cơ sở khác.",
+          403,
+        );
       }
     }
 
@@ -912,7 +940,9 @@ const TheRaVaoService = {
       NgayTao: the.NgayTao,
       TrangThai: the.TrangThai,
       GhiChu: the.GhiChu,
-      DaMaHoa: Boolean(the.GiaTri),
+      DaMaHoa: Boolean(the.MaUIDHash && the.MaBiMatHash),
+      SoLuotQuet: soLuotQuet,
+      CoTheXoa: ["BiKhoa", "ThuHoi"].includes(the.TrangThai) && soLuotQuet === 0,
       HoTen: ctx.HoTen,
       SDT: ctx.SDT,
       MaPhong: ctx.MaPhong,
@@ -927,9 +957,7 @@ const TheRaVaoService = {
     cleanupExpiredSessions();
 
     if (!["NEW", "REISSUE"].includes(mode)) {
-      const err = new Error("Chế độ cấp thẻ không hợp lệ.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Chế độ cấp thẻ không hợp lệ.", 400);
     }
 
     const ref = await loadReferenceData();
@@ -938,62 +966,58 @@ const TheRaVaoService = {
 
     if (mode === "REISSUE") {
       if (!targetMaThe) {
-        const err = new Error("Thiếu thông tin thẻ cần cấp lại.");
-        err.statusCode = 400;
-        throw err;
+        throw createServiceError("Thiếu thông tin thẻ cần cấp lại.", 400);
       }
       const existingCard = await TheRaVaoModel.findById(targetMaThe);
       if (!existingCard) {
-        const err = new Error("Thẻ cần cấp lại không tồn tại.");
-        err.statusCode = 404;
-        throw err;
+        throw createServiceError("Thẻ cần cấp lại không tồn tại.", 404);
       }
       targetMaND = Number(existingCard.MaND);
     } else {
       if (!targetMaND) {
-        const err = new Error("Vui lòng chọn người dùng cần cấp thẻ mới.");
-        err.statusCode = 400;
-        throw err;
+        throw createServiceError("Vui lòng chọn người dùng cần cấp thẻ mới.", 400);
       }
       const existingCards = await TheRaVaoModel.findByMaND(targetMaND);
       if (existingCards.length > 0) {
-        const err = new Error(
-          "Người dùng này đã có thẻ ra vào. Mỗi người chỉ được sở hữu 1 thẻ duy nhất, vui lòng dùng chức năng Cấp lại thẻ."
+        throw createServiceError(
+          "Người dùng này đã có thẻ ra vào. Mỗi người chỉ được sở hữu 1 thẻ duy nhất, vui lòng dùng chức năng Cấp lại thẻ.",
+          400,
         );
-        err.statusCode = 400;
-        throw err;
       }
     }
 
     const targetRole = ref.roleMap.get(targetMaND);
     const hasActiveRental = ref.activeRentalByMaND.has(targetMaND);
     const isManagerOfAnyKhu = ref.khuTros.some(
-      (k) => Number(k.MaND) === targetMaND
+      (k) => Number(k.MaND) === targetMaND,
     );
 
     if (targetRole !== "ChuTro" && !isManagerOfAnyKhu && !hasActiveRental) {
-      const err = new Error(
-        "Người dùng này hiện không có hợp đồng thuê còn hiệu lực để cấp/cấp lại thẻ."
+      throw createServiceError(
+        "Người dùng này hiện không có hợp đồng thuê còn hiệu lực để cấp/cấp lại thẻ.",
+        400,
       );
-      err.statusCode = 400;
-      throw err;
     }
 
     const ctx = resolveUserContext(targetMaND, ref);
     if (!ctx.MaKhu) {
-      const err = new Error("Người dùng này chưa thuộc cơ sở nào đang hoạt động.");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError(
+        "Người dùng này chưa thuộc cơ sở nào đang hoạt động.",
+        400,
+      );
     }
 
     if (isQuanLy(user)) {
       const allowed = ref.khuTros.some(
-        (k) => Number(k.MaND) === getUserId(user) && Number(k.MaKhu) === Number(ctx.MaKhu)
+        (k) =>
+          Number(k.MaND) === getUserId(user) &&
+          Number(k.MaKhu) === Number(ctx.MaKhu),
       );
       if (!allowed) {
-        const err = new Error("Bạn không có quyền cấp thẻ cho người thuộc cơ sở khác.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Bạn không có quyền cấp thẻ cho người thuộc cơ sở khác.",
+          403,
+        );
       }
     }
 
@@ -1078,74 +1102,133 @@ const TheRaVaoService = {
     return { cancelled: true };
   },
 
-  async khoaThe(user, maThe, lyDo) {
-    const the = await TheRaVaoModel.findById(maThe);
-    if (!the) {
-      const err = new Error("Không tìm thấy thẻ.");
-      err.statusCode = 404;
-      throw err;
+  // Cập nhật trạng thái thẻ linh hoạt: HoatDong | BiKhoa | ThuHoi
+  async capNhatTrangThaiThe(user, maThe, { trangThai, lyDo }) {
+    const allowedTransitions = ["HoatDong", "BiKhoa", "ThuHoi"];
+    if (!allowedTransitions.includes(trangThai)) {
+      throw createServiceError(
+        "Trạng thái cập nhật không hợp lệ (chỉ hỗ trợ Hoạt động, Bị khóa hoặc Thu hồi).",
+        400,
+      );
     }
 
+    const the = await TheRaVaoModel.findById(maThe);
+    if (!the) {
+      throw createServiceError("Không tìm thấy thẻ.", 404);
+    }
+
+    const ref = await loadReferenceData();
+    const ctx = resolveUserContext(the.MaND, ref);
+
     if (isQuanLy(user)) {
-      const ref = await loadReferenceData();
-      const ctx = resolveUserContext(the.MaND, ref);
       const allowed = ref.khuTros.some(
-        (k) => Number(k.MaND) === getUserId(user) && Number(k.MaKhu) === Number(ctx.MaKhu)
+        (k) =>
+          Number(k.MaND) === getUserId(user) &&
+          Number(k.MaKhu) === Number(ctx.MaKhu),
       );
       if (!allowed) {
-        const err = new Error("Bạn không có quyền khóa thẻ thuộc cơ sở khác.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Bạn không có quyền thao tác trên thẻ thuộc cơ sở khác.",
+          403,
+        );
       }
     }
+
+    if (trangThai === "HoatDong") {
+      const targetRole = ref.roleMap.get(Number(the.MaND));
+      const isManagerOfAnyKhu = ref.khuTros.some(
+        (k) => Number(k.MaND) === Number(the.MaND),
+      );
+      const hasActiveRental = ref.activeRentalByMaND.has(Number(the.MaND));
+      if (targetRole !== "ChuTro" && !isManagerOfAnyKhu && !hasActiveRental) {
+        throw createServiceError(
+          "Không thể mở khóa thẻ vì người dùng không còn hợp đồng thuê có hiệu lực.",
+          409,
+          "CONFLICT_EXPIRED_CONTRACT",
+        );
+      }
+    }
+
+    const defaultNote =
+      trangThai === "BiKhoa"
+        ? "Khóa thẻ bởi quản lý"
+        : trangThai === "ThuHoi"
+          ? "Thu hồi thẻ bởi quản lý"
+          : "Mở khóa thẻ hoạt động trở lại";
 
     await TheRaVaoModel.updateStatus(
       maThe,
-      "BiKhoa",
-      (lyDo || "Khóa thẻ bởi quản lý").trim()
+      trangThai,
+      (lyDo || defaultNote).trim(),
     );
-    return { maThe, trangThai: "BiKhoa" };
+
+    return { maThe, trangThai };
   },
 
+  async khoaThe(user, maThe, lyDo) {
+    return this.capNhatTrangThaiThe(user, maThe, {
+      trangThai: "BiKhoa",
+      lyDo: lyDo || "Khóa thẻ bởi quản lý",
+    });
+  },
+
+  async thuHoiThe(user, maThe, lyDo) {
+    return this.capNhatTrangThaiThe(user, maThe, {
+      trangThai: "ThuHoi",
+      lyDo: lyDo || "Thu hồi thẻ bởi quản lý",
+    });
+  },
+
+  async moKhoaThe(user, maThe, lyDo) {
+    return this.capNhatTrangThaiThe(user, maThe, {
+      trangThai: "HoatDong",
+      lyDo: lyDo || "Mở khóa thẻ bởi quản lý",
+    });
+  },
+
+  // Safe Referential-Check Delete -> 409 Conflict (chặn nếu đang HoatDong/ChoCapLai hoặc có LichSuThe)
   async xoaThe(user, maThe) {
     const the = await TheRaVaoModel.findById(maThe);
     if (!the) {
-      const err = new Error("Không tìm thấy thẻ cần xóa.");
-      err.statusCode = 404;
-      throw err;
-    }
-
-    if (!["BiKhoa", "ThuHoi"].includes(the.TrangThai)) {
-      const err = new Error("Chỉ được xóa thẻ khi thẻ đang ở trạng thái Bị khóa!");
-      err.statusCode = 400;
-      throw err;
+      throw createServiceError("Không tìm thấy thẻ cần xóa.", 404);
     }
 
     if (isQuanLy(user)) {
       const ref = await loadReferenceData();
       const ctx = resolveUserContext(the.MaND, ref);
       const allowed = ref.khuTros.some(
-        (k) => Number(k.MaND) === getUserId(user) && Number(k.MaKhu) === Number(ctx.MaKhu)
+        (k) =>
+          Number(k.MaND) === getUserId(user) &&
+          Number(k.MaKhu) === Number(ctx.MaKhu),
       );
       if (!allowed) {
-        const err = new Error("Bạn không có quyền xóa thẻ thuộc cơ sở khác.");
-        err.statusCode = 403;
-        throw err;
+        throw createServiceError(
+          "Bạn không có quyền xóa thẻ thuộc cơ sở khác.",
+          403,
+        );
       }
     }
 
-    await LichSuTheModel.deleteByMaThe(maThe);
-    await TheRaVaoModel.deleteById(maThe);
+    const delResult = await TheRaVaoModel.deleteSafe(maThe);
+    if (!delResult.deleted) {
+      throw createServiceError(
+        delResult.message || "Không thể xóa thẻ ra vào.",
+        delResult.statusCode || 409,
+        delResult.code,
+      );
+    }
 
     return { maThe, deleted: true };
   },
 
   async getLichSuRaVao(user, { maKhu, tuNgay, denNgay, keyword } = {}) {
-    const { data: cardsInScope, khuTroList } = await this.getDanhSachThe(user, { maKhu });
+    const { data: cardsInScope, khuTroList } = await this.getDanhSachThe(user, {
+      maKhu,
+    });
     const allowedKhuIds = new Set(khuTroList.map((k) => Number(k.MaKhu)));
     const canhBao = filterAlertsForScope(
       allowedKhuIds,
-      isChuTro(user) ? maKhu : undefined
+      isChuTro(user) ? maKhu : undefined,
     );
 
     if (cardsInScope.length === 0) {
@@ -1167,6 +1250,7 @@ const TheRaVaoService = {
         return {
           MaLS: ls.MaLS,
           MaThe: ls.MaThe,
+          ThoiGianQuet: ls.ThoiGianQuet,
           NgayQuetThe: ls.NgayQuetThe,
           GioQuetThe: ls.GioQuetThe,
           MaND: card?.MaND,

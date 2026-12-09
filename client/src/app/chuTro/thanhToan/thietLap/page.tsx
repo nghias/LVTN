@@ -32,7 +32,7 @@ export default function ThietLapThongTinThanhToanPage() {
   const [canEdit, setCanEdit] = useState<boolean>(false);
   const [showSecrets, setShowSecrets] = useState<boolean>(false);
 
-  const [maTT, setMaTT] = useState<number>(1);
+  const [maTTTT, setMaTTTT] = useState<number>(1);
   const [formData, setFormData] = useState<ThietLapThanhToanFormValues>({
     TenNganHang: '',
     STK: '',
@@ -42,7 +42,6 @@ export default function ThietLapThongTinThanhToanPage() {
     PayosChecksumKey: '',
   });
 
-  // Khai báo bộ luật validation cho cả Thông tin Ngân hàng & Bộ 3 khóa PayOS
   const validationRules = useMemo(
     () => ({
       TenNganHang: [
@@ -118,7 +117,7 @@ export default function ThietLapThongTinThanhToanPage() {
         if (res.success) {
           setCanEdit(Boolean(res.canEdit));
           if (res.data) {
-            setMaTT(res.data.MaTT || 1);
+            setMaTTTT(res.data.MaTTTT ?? res.data.MaTT ?? 1);
             setFormData({
               TenNganHang: res.data.TenNganHang || '',
               STK: res.data.STK || '',
@@ -156,7 +155,6 @@ export default function ThietLapThongTinThanhToanPage() {
       return;
     }
 
-    // Kiểm tra toàn bộ các ô input và hiện thẻ <small> dưới từng ô bị lỗi
     if (!validateAll(formData)) {
       return;
     }
@@ -172,7 +170,8 @@ export default function ThietLapThongTinThanhToanPage() {
         try {
           setSaving(true);
           const res = await thanhToanService.updateThongTinThanhToan({
-            MaTT: maTT,
+            MaTTTT: maTTTT,
+            MaTT: maTTTT,
             TenNganHang: formData.TenNganHang.trim(),
             STK: formData.STK.trim(),
             ChuTaiKhoan: formData.ChuTaiKhoan.trim().toUpperCase(),
@@ -224,7 +223,8 @@ export default function ThietLapThongTinThanhToanPage() {
               Chỉ Chủ Trọ Mới Được Thay Đổi Thông Tin Thanh Toán
             </h2>
             <p className="text-xs text-slate-600">
-              Quản lý cơ sở chỉ có quyền xem lịch sử và xác nhận thu tiền mặt, không có quyền thay đổi tài khoản ngân hàng nhận tiền.
+              Quản lý cơ sở chỉ có quyền xem lịch sử và xác nhận thu tiền mặt,
+              không có quyền thay đổi tài khoản ngân hàng nhận tiền.
             </p>
             <Link
               href="/chuTro/thanhToan"
@@ -255,7 +255,11 @@ export default function ThietLapThongTinThanhToanPage() {
                         handleFieldChange('TenNganHang', e.target.value)
                       }
                       onBlur={() =>
-                        validateField('TenNganHang', formData.TenNganHang, formData)
+                        validateField(
+                          'TenNganHang',
+                          formData.TenNganHang,
+                          formData
+                        )
                       }
                       placeholder="VD: MB Bank, Vietcombank, BIDV..."
                       className={`w-full px-4 py-2.5 border rounded-xl text-sm text-slate-900 focus:outline-none transition ${inputErrorClass(
@@ -323,7 +327,8 @@ export default function ThietLapThongTinThanhToanPage() {
                       2. Cấu hình khóa kết nối cổng PayOS
                     </h2>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Khi đổi sang tài khoản ngân hàng mới, hãy liên kết ngân hàng đó trên{' '}
+                      Khi đổi sang tài khoản ngân hàng mới, hãy liên kết ngân
+                      hàng đó trên{' '}
                       <a
                         href="https://my.payos.vn"
                         target="_blank"
@@ -332,7 +337,8 @@ export default function ThietLapThongTinThanhToanPage() {
                       >
                         my.payos.vn
                       </a>{' '}
-                      và dán bộ 3 khóa Kênh thanh toán vào dưới đây để hệ thống tự động sinh QR và gạch nợ sang tài khoản mới.
+                      và dán bộ 3 khóa Kênh thanh toán vào dưới đây để hệ thống
+                      tự động sinh QR và gạch nợ sang tài khoản mới.
                     </p>
                   </div>
 

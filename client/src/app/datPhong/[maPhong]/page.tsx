@@ -7,11 +7,12 @@ import Link from 'next/link';
 import HomeHeader from '@/components/layout/homeHeader';
 import AppFooter from '@/components/layout/AppFooter';
 import { datPhongService } from '@/services/datPhong.service';
+import { PhongDatCocInfo } from '@/types/datPhong.type';
 
 const formatVND = (amount: number) =>
   `${Math.round(amount || 0).toLocaleString('vi-VN')}đ`;
 
-const DEPOSIT_RATE = 0.15; // Đặt cọc cố định 15% giá trị phòng
+const DEPOSIT_RATE = 0.15;
 
 const calculateFixedDeposit = (giaPhong: number) => {
   const price = Number(giaPhong) || 0;
@@ -19,7 +20,6 @@ const calculateFixedDeposit = (giaPhong: number) => {
   return Math.round((price * DEPOSIT_RATE) / 1000) * 1000;
 };
 
-// Khung giờ hành chính, phút chỉ chọn :00 hoặc :30
 const MORNING_SLOTS = [
   '08:00',
   '08:30',
@@ -46,8 +46,8 @@ const AFTERNOON_SLOTS = [
 const BUSINESS_TIME_SLOTS = [...MORNING_SLOTS, ...AFTERNOON_SLOTS] as const;
 const VALID_SLOT_SET = new Set<string>(BUSINESS_TIME_SLOTS);
 
-const MIN_LEAD_MINUTES = 30; // Hẹn tối thiểu sau hiện tại 30 phút
-const MAX_VISIT_DAYS = 7; // Ngày hẹn xem phòng tối đa 7 ngày kể từ ngày đặt cọc
+const MIN_LEAD_MINUTES = 30;
+const MAX_VISIT_DAYS = 7;
 const MAX_NOTE_LENGTH = 300;
 
 const VIETNAM_NAME_REGEX = /^[a-zA-ZÀ-ỹ\s]+$/;
@@ -125,25 +125,12 @@ export default function DatPhongPage() {
 
   const [loadingRoom, setLoadingRoom] = useState(true);
   const [roomError, setRoomError] = useState<string | null>(null);
-  const [room, setRoom] = useState<{
-    MaPhong: number;
-    TenPhong: string;
-    DienTich: number;
-    Gia: number;
-    TrangThai: string;
-    TenKhu: string;
-    DiaChi: string;
-    TenQuanLy?: string;
-    SDTQuanLy?: string;
-  } | null>(null);
+  const [room, setRoom] = useState<PhongDatCocInfo | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-
-  // Đồng hồ client (cập nhật mỗi phút để giới hạn khung giờ chính xác, tránh lệch hydration)
   const [now, setNow] = useState<Date | null>(null);
 
-  // Dữ liệu form đặt phòng
   const [hoTenKhach, setHoTenKhach] = useState('');
   const [sdt, setSdt] = useState('');
   const [email, setEmail] = useState('');
@@ -151,7 +138,6 @@ export default function DatPhongPage() {
   const [gioHen, setGioHen] = useState('09:00');
   const [ghiChu, setGhiChu] = useState('');
 
-  // Trạng thái lỗi và đã tương tác từng trường
   const [errors, setErrors] = useState<FieldErrors>({});
   const [touched, setTouched] = useState<Partial<Record<FieldName, boolean>>>({});
 
@@ -163,7 +149,6 @@ export default function DatPhongPage() {
     ghiChu: useRef<HTMLTextAreaElement>(null),
   };
 
-  // Khởi tạo ngày hẹn mặc định (ngày mai 09:00 luôn thuộc giờ hành chính & nằm trong hạn 7 ngày)
   useEffect(() => {
     const current = new Date();
     setNow(current);
@@ -181,7 +166,7 @@ export default function DatPhongPage() {
 
   useEffect(() => {
     if (!maPhong || Number.isNaN(maPhong)) {
-      setRoomError('Mã phòng không hợp lệ.');
+      setRoomError('Thông tin phòng không hợp lệ.');
       setLoadingRoom(false);
       return;
     }
@@ -199,13 +184,11 @@ export default function DatPhongPage() {
       .finally(() => setLoadingRoom(false));
   }, [maPhong]);
 
-  // Số tiền cọc cố định = 15% giá trị phòng
   const fixedDeposit = useMemo(() => {
     if (!room) return 0;
-    return calculateFixedDeposit(room.Gia);
+    return room.SoTienCocQuyDinh ?? calculateFixedDeposit(room.Gia);
   }, [room]);
 
-  // Tính ngày nhỏ nhất & lớn nhất có ít nhất 1 khung giờ hành chính hợp lệ trong tối đa 7 ngày
   const { minVisitDate, maxVisitDate } = useMemo(() => {
     if (!now) return { minVisitDate: '', maxVisitDate: '' };
 
@@ -237,7 +220,6 @@ export default function DatPhongPage() {
     return getAvailableSlotsForDate(ngayHen, now);
   }, [now, ngayHen]);
 
-  // Hàm validate chuẩn từng trường
   const validateField = (
     field: FieldName,
     overrides?: {
@@ -478,8 +460,19 @@ export default function DatPhongPage() {
   };
 
   const isRoomEmpty = room
-    ? String(room.TrangThai || '').trim() === 'Trong'
+    ? typeof room.CoTheDatCoc === 'boolean'
+      ? room.CoTheDatCoc
+      : String(room.TrangThai || '').trim() === 'Trong'
     : false;
+
+  const unavailableLabel =
+    room?.DangDuocGiuCoc || room?.DangChoLapHopDong || room?.TrangThai === 'DaDatCoc'
+      ? 'Đang được giữ chỗ'
+      : room?.TrangThai === 'DangThue'
+        ? 'Đang cho thuê'
+        : room?.TrangThai === 'BaoTri'
+          ? 'Đang bảo trì'
+          : 'Không còn trống';
 
   const getInputClass = (hasError: boolean, extra = '') =>
     `w-full rounded-xl border px-3.5 py-2.5 text-sm transition focus:outline-none ${
@@ -489,14 +482,14 @@ export default function DatPhongPage() {
     } ${extra}`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F1F5F9] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <HomeHeader />
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 sm:py-10 space-y-5">
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
-            className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
+            className="text-xs font-bold text-slate-600 hover:text-teal-700 no-underline"
           >
             ← Quay lại danh sách phòng trống
           </Link>
@@ -507,13 +500,13 @@ export default function DatPhongPage() {
             Đang tải thông tin phòng...
           </div>
         ) : roomError || !room ? (
-          <div className="rounded-3xl border border-rose-200 bg-rose-50 p-8 text-center space-y-2">
+          <div className="rounded-3xl border border-rose-200 bg-rose-50 p-8 text-center space-y-3">
             <h1 className="text-base font-bold text-rose-800">
               {roomError || 'Không tìm thấy phòng trọ.'}
             </h1>
             <Link
               href="/"
-              className="inline-block rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white no-underline"
+              className="inline-block rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-5 py-2.5 text-xs font-bold text-slate-900 no-underline"
             >
               Về trang chủ
             </Link>
@@ -521,9 +514,7 @@ export default function DatPhongPage() {
         ) : !isRoomEmpty ? (
           <div className="rounded-3xl border border-amber-200 bg-amber-50 p-8 text-center space-y-2.5">
             <span className="inline-block rounded-full bg-amber-200 px-3 py-1 text-xs font-bold text-amber-900">
-              {room.TrangThai === 'DaDatCoc'
-                ? 'Đang được giữ chỗ'
-                : room.TrangThai}
+              {unavailableLabel}
             </span>
             <h1 className="text-lg font-extrabold text-slate-900">
               Phòng {room.TenPhong} ({room.TenKhu}) hiện không còn trống
@@ -533,15 +524,15 @@ export default function DatPhongPage() {
             </p>
             <Link
               href="/"
-              className="inline-block rounded-xl bg-[#00F5C4] px-5 py-2.5 text-xs font-bold text-slate-900 no-underline"
+              className="inline-block rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-5 py-2.5 text-xs font-bold text-slate-900 no-underline"
             >
               Xem các phòng đang trống khác
             </Link>
           </div>
         ) : (
           <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-            <div className="bg-[#00FFCC] px-6 py-5 text-slate-900">
-              <span className="inline-block rounded-full bg-slate-900/10 px-3 py-0.5 text-[11px] font-bold">
+            <div className="bg-[#00FFCC] border-b border-teal-300 px-6 py-5 text-slate-900">
+              <span className="inline-block rounded-full bg-white/70 border border-teal-300 px-3 py-0.5 text-[11px] font-bold text-slate-900">
                 {room.TenKhu}
               </span>
               <h1 className="mt-1.5 text-xl sm:text-2xl font-bold">
@@ -573,7 +564,6 @@ export default function DatPhongPage() {
                   </div>
                 )}
 
-                {/* Họ và tên + Số điện thoại */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label
@@ -657,7 +647,6 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
-                {/* Email + Ngày giờ hẹn xem phòng */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label
@@ -789,7 +778,6 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
-                {/* Số tiền đặt cọc cố định 15% giá trị phòng */}
                 <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-4 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -814,7 +802,6 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
-                {/* Cảnh báo chuyển khoản đúng số tiền */}
                 <div
                   role="note"
                   className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed space-y-1"
@@ -837,7 +824,6 @@ export default function DatPhongPage() {
                   </ul>
                 </div>
 
-                {/* Ghi chú */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label
@@ -898,7 +884,7 @@ export default function DatPhongPage() {
                   <button
                     type="submit"
                     disabled={submitting || fixedDeposit <= 0}
-                    className="rounded-xl bg-[#00F5C4] hover:bg-[#00E0B0] px-6 py-2.5 text-xs font-bold text-slate-900 shadow-xs disabled:opacity-60 cursor-pointer"
+                    className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-6 py-2.5 text-xs font-bold text-slate-900 shadow-xs disabled:opacity-60 cursor-pointer"
                   >
                     {submitting
                       ? 'Đang tạo mã VietQR...'

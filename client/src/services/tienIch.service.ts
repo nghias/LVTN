@@ -1,10 +1,5 @@
 // client/src/services/tienIch.service.ts
-import {
-  ArchiveStatusFilter,
-  DeleteModeResult,
-  RoomStatus,
-  TienIchStatus,
-} from '../types/phongTro.type';
+import { RoomStatus, TienIchStatus } from '../types/phongTro.type';
 import { clearClientAuthToken, getClientAuthToken } from './auth.service';
 
 export interface TienIchItem {
@@ -12,7 +7,6 @@ export interface TienIchItem {
   TenTI: string;
   MoTa: string;
   TrangThai: TienIchStatus;
-  DeletedAt: string | null;
   SoPhongSuDung: number;
   TongSoPhongApDung: number;
   SoPhongApDungTrongQuyen: number;
@@ -47,7 +41,11 @@ export interface TienIchPayload {
 
 export interface TienIchApiResponse<T> {
   success: boolean;
+  status?: number;
+  code?: string;
   message?: string;
+  suggestedTrangThai?: TienIchStatus;
+  linkedCounts?: Record<string, number>;
   data?: T;
 }
 
@@ -81,10 +79,15 @@ async function requestTienIch<T>(
     clearClientAuthToken();
   }
 
-  return res.json().catch(() => ({
+  const body = await res.json().catch(() => ({
     success: false,
     message: 'Phản hồi từ máy chủ không hợp lệ.',
   }));
+
+  return {
+    ...body,
+    status: res.status,
+  };
 }
 
 export const tienIchService = {
@@ -94,10 +97,12 @@ export const tienIchService = {
       phongList: PhongTienIchOption[];
     }>('/phong-ap-dung-options', { method: 'GET' }),
 
-  getList: (params?: { search?: string; status?: ArchiveStatusFilter }) => {
+  getList: (params?: { search?: string; trangThai?: TienIchStatus | 'ALL' | '' }) => {
     const query = new URLSearchParams();
     if (params?.search?.trim()) query.set('search', params.search.trim());
-    if (params?.status) query.set('status', params.status);
+    if (params?.trangThai && params.trangThai !== 'ALL') {
+      query.set('trangThai', params.trangThai);
+    }
     const qs = query.toString() ? `?${query.toString()}` : '';
     return requestTienIch<TienIchItem[]>(qs, { method: 'GET' });
   },
@@ -117,9 +122,12 @@ export const tienIchService = {
       body: JSON.stringify(payload),
     }),
 
-  delete: (maTI: number | string) =>
-    requestTienIch<DeleteModeResult>(`/${maTI}`, { method: 'DELETE' }),
+  updateTrangThai: (maTI: number | string, trangThai: TienIchStatus) =>
+    requestTienIch<TienIchItem>(`/${maTI}/trang-thai`, {
+      method: 'PATCH',
+      body: JSON.stringify({ TrangThai: trangThai }),
+    }),
 
-  restore: (maTI: number | string) =>
-    requestTienIch<TienIchItem>(`/${maTI}/restore`, { method: 'PATCH' }),
+  delete: (maTI: number | string) =>
+    requestTienIch<null>(`/${maTI}`, { method: 'DELETE' }),
 };

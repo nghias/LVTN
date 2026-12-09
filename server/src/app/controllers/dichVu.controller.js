@@ -9,16 +9,17 @@ const GENERIC_SERVER_ERROR_MESSAGE =
 const VALID_CACH_TINH = ['TheoPhong', 'TheoNguoi', 'TheoSoLuong'];
 const VALID_TRANG_THAI = ['DangApDung', 'NgungApDung'];
 
-function normalizeStatusQuery(raw) {
-  if (raw === 'archived' || raw === 'all') return raw;
-  return 'active';
-}
-
 function parseMaKhuInput(raw) {
   if (raw === undefined) {
     return { provided: false, valid: true, value: null };
   }
-  if (raw === null || raw === '' || raw === 'GLOBAL' || raw === 0 || raw === '0') {
+  if (
+    raw === null ||
+    raw === '' ||
+    raw === 'GLOBAL' ||
+    raw === 0 ||
+    raw === '0'
+  ) {
     return { provided: true, valid: true, value: null };
   }
   const num = Number(raw);
@@ -72,49 +73,35 @@ async function getScopeForUser(user) {
   const maND = Number(user?.maND || user?.MaND || 0);
 
   if (quyen === 'ChuTro') {
-    const [activeKhus, allKhus] = await Promise.all([
-      KhuTroModel.getAll({ status: 'active' }),
-      KhuTroModel.getAll({ status: 'all' }),
-    ]);
+    const khus = sanitizeKhuList(await KhuTroModel.getAll());
     return {
       quyen,
       maND,
-      activeKhus: sanitizeKhuList(activeKhus),
-      allKhuIds: allKhus.map((k) => Number(k.MaKhu)),
-      activeKhuIds: activeKhus.map((k) => Number(k.MaKhu)),
+      khus,
+      khuIds: khus.map((k) => Number(k.MaKhu)),
     };
   }
 
   if (quyen === 'QuanLy' && maND > 0) {
-    const [activeKhus, allKhus] = await Promise.all([
-      KhuTroModel.getByMaND(maND, { status: 'active' }),
-      KhuTroModel.getByMaND(maND, { status: 'all' }),
-    ]);
+    const khus = sanitizeKhuList(await KhuTroModel.getByMaND(maND));
     return {
       quyen,
       maND,
-      activeKhus: sanitizeKhuList(activeKhus),
-      allKhuIds: allKhus.map((k) => Number(k.MaKhu)),
-      activeKhuIds: activeKhus.map((k) => Number(k.MaKhu)),
+      khus,
+      khuIds: khus.map((k) => Number(k.MaKhu)),
     };
   }
 
   return {
     quyen: '',
     maND: 0,
-    activeKhus: [],
-    allKhuIds: [],
-    activeKhuIds: [],
+    khus: [],
+    khuIds: [],
   };
 }
 
-// Kiểm tra quyền ghi (Thêm/Sửa/Xóa/Khôi phục) theo MaKhu mục tiêu
-async function validateBranchWriteScope(
-  targetMaKhu,
-  user,
-  req,
-  { requireActiveKhu = true } = {}
-) {
+// Kiểm tra quyền ghi (Thêm/Sửa/Đổi trạng thái/Xóa) theo MaKhu mục tiêu
+async function validateBranchWriteScope(targetMaKhu, user, req) {
   const quyen = user?.quyen || user?.Quyen || '';
   const maND = Number(user?.maND || user?.MaND || 0);
 
@@ -129,7 +116,11 @@ async function validateBranchWriteScope(
   // Dịch vụ chung toàn hệ thống (MaKhu = NULL) chỉ Chủ trọ được chỉnh sửa
   if (targetMaKhu === null) {
     if (quyen !== 'ChuTro') {
-      logServerWarn('DichVuController.validateBranchWriteScope', req, 'FORBIDDEN_GLOBAL');
+      logServerWarn(
+        'DichVuController.validateBranchWriteScope',
+        req,
+        'FORBIDDEN_GLOBAL'
+      );
       return {
         error:
           'Chỉ Chủ trọ mới có quyền thêm, sửa hoặc xóa phí dịch vụ áp dụng chung toàn hệ thống!',
@@ -140,7 +131,7 @@ async function validateBranchWriteScope(
     return { error: null, status: 200, khuTro: null };
   }
 
-  const khuTro = await KhuTroModel.getById(targetMaKhu, { includeDeleted: true });
+  const khuTro = await KhuTroModel.getById(targetMaKhu);
   if (!khuTro) {
     return {
       error: 'Không tìm thấy cơ sở được chọn!',
@@ -163,20 +154,11 @@ async function validateBranchWriteScope(
     };
   }
 
-  if (requireActiveKhu && khuTro.DeletedAt !== null) {
-    return {
-      error:
-        'Cơ sở được chọn đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
-      status: 400,
-      khuTro,
-    };
-  }
-
   return { error: null, status: 200, khuTro };
 }
 
 const DichVuController = {
-  // 1. [GET] /api/dich-vu (?search=&status=active|archived|all&maKhu=&nhomDichVu=&cachTinh=&trangThai=)
+  // 1. [GET] /api/dich-vu (?search=&maKhu=&nhomDichVu=&cachTinh=&trangThai=)
   //    & [GET] /api/dich-vu/public
   getDanhSachDichVu: async (req, res) => {
     try {
@@ -189,9 +171,6 @@ const DichVuController = {
         trangThai = '',
       } = req.query || {};
 
-      const status = isPublic
-        ? 'active'
-        : normalizeStatusQuery(req.query?.status);
       const effectiveTrangThai = isPublic ? 'DangApDung' : trangThai;
 
       let scope = null;
@@ -200,13 +179,13 @@ const DichVuController = {
       if (!isPublic) {
         scope = await getScopeForUser(req.user);
         if (scope.quyen === 'QuanLy') {
-          allowedMaKhuIds = scope.allKhuIds;
+          allowedMaKhuIds = scope.khuIds;
           if (
             maKhu &&
             maKhu !== 'ALL' &&
             maKhu !== 'GLOBAL' &&
             Number(maKhu) > 0 &&
-            !scope.allKhuIds.includes(Number(maKhu))
+            !scope.khuIds.includes(Number(maKhu))
           ) {
             return res.status(403).json({
               success: false,
@@ -219,7 +198,6 @@ const DichVuController = {
       const [dsDichVu, dsChiTiet] = await Promise.all([
         PhiDichVuModel.getAll({
           search,
-          status,
           maKhu,
           nhomDichVu,
           cachTinh,
@@ -240,7 +218,7 @@ const DichVuController = {
         const canEdit = isPublic
           ? false
           : scope.quyen === 'ChuTro' ||
-            (dv.MaKhu !== null && scope.allKhuIds.includes(Number(dv.MaKhu)));
+            (dv.MaKhu !== null && scope.khuIds.includes(Number(dv.MaKhu)));
 
         return {
           ...dv,
@@ -249,7 +227,8 @@ const DichVuController = {
           CachTinh: dv.CachTinh || 'TheoPhong',
           TrangThai: dv.TrangThai || 'DangApDung',
           PhamViApDung: dv.MaKhu === null ? 'ToanHeThong' : 'RiengCoSo',
-          TenPhamVi: dv.MaKhu === null ? 'Toàn hệ thống' : dv.TenKhu || `Cơ sở #${dv.MaKhu}`,
+          TenPhamVi:
+            dv.MaKhu === null ? 'Toàn hệ thống' : dv.TenKhu || 'Cơ sở riêng',
           ...(isPublic
             ? {}
             : {
@@ -263,7 +242,7 @@ const DichVuController = {
       return res.status(200).json({
         success: true,
         data,
-        ...(isPublic ? {} : { khuTroList: scope.activeKhus }),
+        ...(isPublic ? {} : { khuTroList: scope.khus }),
       });
     } catch (error) {
       logServerError('DichVuController.getDanhSachDichVu', req, error);
@@ -285,7 +264,7 @@ const DichVuController = {
         });
       }
 
-      const dichVu = await PhiDichVuModel.getById(maDV, { includeDeleted: true });
+      const dichVu = await PhiDichVuModel.getById(maDV);
       if (!dichVu) {
         return res.status(404).json({
           success: false,
@@ -297,7 +276,7 @@ const DichVuController = {
       if (
         scope.quyen === 'QuanLy' &&
         dichVu.MaKhu !== null &&
-        !scope.allKhuIds.includes(Number(dichVu.MaKhu))
+        !scope.khuIds.includes(Number(dichVu.MaKhu))
       ) {
         return res.status(404).json({
           success: false,
@@ -312,7 +291,7 @@ const DichVuController = {
 
       const canEdit =
         scope.quyen === 'ChuTro' ||
-        (dichVu.MaKhu !== null && scope.allKhuIds.includes(Number(dichVu.MaKhu)));
+        (dichVu.MaKhu !== null && scope.khuIds.includes(Number(dichVu.MaKhu)));
 
       return res.status(200).json({
         success: true,
@@ -326,7 +305,7 @@ const DichVuController = {
           TenPhamVi:
             dichVu.MaKhu === null
               ? 'Toàn hệ thống'
-              : dichVu.TenKhu || `Cơ sở #${dichVu.MaKhu}`,
+              : dichVu.TenKhu || 'Cơ sở riêng',
           SoHopDongApDung: soConHieuLuc,
           TongHopDongLichSu: (dsChiTiet || []).length,
           CoTheChinhSua: canEdit,
@@ -401,7 +380,9 @@ const DichVuController = {
         });
       }
 
-      const targetTrangThai = TrangThai ? String(TrangThai).trim() : 'DangApDung';
+      const targetTrangThai = TrangThai
+        ? String(TrangThai).trim()
+        : 'DangApDung';
       if (!VALID_TRANG_THAI.includes(targetTrangThai)) {
         return res.status(400).json({
           success: false,
@@ -421,9 +402,11 @@ const DichVuController = {
         });
       }
 
-      const perm = await validateBranchWriteScope(parsedKhu.value, req.user, req, {
-        requireActiveKhu: true,
-      });
+      const perm = await validateBranchWriteScope(
+        parsedKhu.value,
+        req.user,
+        req
+      );
       if (perm.error) {
         return res.status(perm.status).json({
           success: false,
@@ -439,7 +422,7 @@ const DichVuController = {
         const scopeLabel =
           parsedKhu.value === null
             ? 'phạm vi Toàn hệ thống'
-            : `cơ sở "${perm.khuTro?.TenKhu || `#${parsedKhu.value}`}"`;
+            : `cơ sở "${perm.khuTro?.TenKhu || 'đã chọn'}"`;
         return res.status(400).json({
           success: false,
           message: `Phí dịch vụ "${cleanTenDV}" đã tồn tại trong ${scopeLabel}.`,
@@ -528,9 +511,7 @@ const DichVuController = {
         });
       }
 
-      const currentDV = await PhiDichVuModel.getById(maDV, {
-        includeDeleted: true,
-      });
+      const currentDV = await PhiDichVuModel.getById(maDV);
       if (!currentDV) {
         return res.status(404).json({
           success: false,
@@ -538,22 +519,17 @@ const DichVuController = {
         });
       }
 
-      const currentMaKhu = currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
-      const permCurrent = await validateBranchWriteScope(currentMaKhu, req.user, req, {
-        requireActiveKhu: false,
-      });
+      const currentMaKhu =
+        currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
+      const permCurrent = await validateBranchWriteScope(
+        currentMaKhu,
+        req.user,
+        req
+      );
       if (permCurrent.error) {
         return res.status(permCurrent.status).json({
           success: false,
           message: permCurrent.error,
-        });
-      }
-
-      if (currentDV.DeletedAt !== null) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Phí dịch vụ này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
         });
       }
 
@@ -566,14 +542,13 @@ const DichVuController = {
       }
 
       const targetMaKhu = parsedKhu.provided ? parsedKhu.value : currentMaKhu;
-
       let targetKhuTro = permCurrent.khuTro;
+
       if (targetMaKhu !== currentMaKhu) {
         const permTarget = await validateBranchWriteScope(
           targetMaKhu,
           req.user,
-          req,
-          { requireActiveKhu: true }
+          req
         );
         if (permTarget.error) {
           return res.status(permTarget.status).json({
@@ -636,7 +611,7 @@ const DichVuController = {
         const scopeLabel =
           targetMaKhu === null
             ? 'phạm vi Toàn hệ thống'
-            : `cơ sở "${targetKhuTro?.TenKhu || `#${targetMaKhu}`}"`;
+            : `cơ sở "${targetKhuTro?.TenKhu || 'đã chọn'}"`;
         return res.status(400).json({
           success: false,
           message: `Tên phí dịch vụ "${cleanTenDV}" đã tồn tại trong ${scopeLabel}.`,
@@ -675,7 +650,66 @@ const DichVuController = {
     }
   },
 
-  // 5. [DELETE] /api/dich-vu/:maDV (Phân nhánh Xóa mềm vs Xóa cứng theo chuẩn qltro_v2)
+  // 5. [PATCH] /api/dich-vu/:maDV/trang-thai (Đổi nhanh DangApDung <-> NgungApDung)
+  capNhatTrangThaiDichVu: async (req, res) => {
+    try {
+      const maDV = Number(req.params.maDV);
+      if (!Number.isInteger(maDV) || maDV <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin phí dịch vụ không hợp lệ.',
+        });
+      }
+
+      const nextTrangThai = String(
+        req.body?.TrangThai ?? req.body?.trangThai ?? ''
+      ).trim();
+      if (!VALID_TRANG_THAI.includes(nextTrangThai)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Trạng thái phí dịch vụ phải là DangApDung hoặc NgungApDung.',
+        });
+      }
+
+      const currentDV = await PhiDichVuModel.getById(maDV);
+      if (!currentDV) {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy phí dịch vụ này.',
+        });
+      }
+
+      const currentMaKhu =
+        currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
+      const perm = await validateBranchWriteScope(currentMaKhu, req.user, req);
+      if (perm.error) {
+        return res.status(perm.status).json({
+          success: false,
+          message: perm.error,
+        });
+      }
+
+      await PhiDichVuModel.updateTrangThai(maDV, nextTrangThai);
+      const updated = await PhiDichVuModel.getById(maDV);
+      return res.status(200).json({
+        success: true,
+        message:
+          nextTrangThai === 'NgungApDung'
+            ? `Đã chuyển phí dịch vụ "${currentDV.TenDV}" sang trạng thái Ngừng áp dụng!`
+            : `Đã kích hoạt lại phí dịch vụ "${currentDV.TenDV}"!`,
+        data: updated,
+      });
+    } catch (error) {
+      logServerError('DichVuController.capNhatTrangThaiDichVu', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // 6. [DELETE] /api/dich-vu/:maDV (Safe Referential-Check Delete -> 409 Conflict nếu dính dữ liệu)
   xoaDichVu: async (req, res) => {
     try {
       const maDV = Number(req.params.maDV);
@@ -686,9 +720,7 @@ const DichVuController = {
         });
       }
 
-      const currentDV = await PhiDichVuModel.getById(maDV, {
-        includeDeleted: true,
-      });
+      const currentDV = await PhiDichVuModel.getById(maDV);
       if (!currentDV) {
         return res.status(404).json({
           success: false,
@@ -696,10 +728,9 @@ const DichVuController = {
         });
       }
 
-      const currentMaKhu = currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
-      const perm = await validateBranchWriteScope(currentMaKhu, req.user, req, {
-        requireActiveKhu: false,
-      });
+      const currentMaKhu =
+        currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
+      const perm = await validateBranchWriteScope(currentMaKhu, req.user, req);
       if (perm.error) {
         return res.status(perm.status).json({
           success: false,
@@ -707,128 +738,55 @@ const DichVuController = {
         });
       }
 
-      if (currentDV.DeletedAt !== null) {
-        return res.status(400).json({
+      const delRes = await PhiDichVuModel.safeDelete(maDV);
+
+      if (delRes.reason === 'NOT_FOUND') {
+        return res.status(404).json({
           success: false,
-          message: 'Phí dịch vụ này đã nằm trong mục Lưu trữ.',
+          message: 'Không tìm thấy phí dịch vụ cần xóa.',
         });
       }
 
-      const { hasLinked, counts } = await PhiDichVuModel.hasAnyLinkedData(maDV);
-
-      if (hasLinked) {
-        await PhiDichVuModel.softDelete(maDV);
-        return res.status(200).json({
-          success: true,
-          message: `Phí dịch vụ "${currentDV.TenDV}" đã phát sinh dữ liệu (${counts.chiTietPhiDichVu} hợp đồng, ${counts.chiTietHoaDonDichVu} dòng hóa đơn) nên đã được chuyển sang mục Lưu trữ để bảo toàn lịch sử!`,
-          data: { mode: 'soft', MaDV: maDV },
-        });
-      }
-
-      try {
-        await PhiDichVuModel.hardDelete(maDV);
-      } catch (dbErr) {
-        if (
-          dbErr &&
-          (dbErr.code === 'ER_ROW_IS_REFERENCED_2' || dbErr.errno === 1451)
-        ) {
-          await PhiDichVuModel.softDelete(maDV);
-          return res.status(200).json({
-            success: true,
-            message: `Phí dịch vụ "${currentDV.TenDV}" đang được sử dụng trong dữ liệu lịch sử nên đã được chuyển sang mục Lưu trữ!`,
-            data: { mode: 'soft', MaDV: maDV },
-          });
+      if (delRes.hasLinked) {
+        const counts = delRes.linkedCounts || {};
+        const items = [];
+        if (counts.chiTietPhiDichVu > 0) {
+          items.push(`${counts.chiTietPhiDichVu} hợp đồng thuê`);
         }
-        throw dbErr;
+        if (counts.chiTietHoaDonDichVu > 0) {
+          items.push(`${counts.chiTietHoaDonDichVu} dòng chi tiết hóa đơn`);
+        }
+
+        const detailText =
+          items.length > 0 ? items.join(', ') : 'dữ liệu nghiệp vụ liên quan';
+
+        return res.status(409).json({
+          success: false,
+          code: 'REFERENTIAL_CONFLICT',
+          message: `Không thể xóa phí dịch vụ "${currentDV.TenDV}" vì đang có dữ liệu liên quan: ${detailText}. Bạn có thể chuyển phí dịch vụ sang trạng thái "Ngừng áp dụng" thay vì xóa.`,
+          suggestedTrangThai: 'NgungApDung',
+          linkedCounts: counts,
+        });
       }
 
       return res.status(200).json({
         success: true,
-        message: 'Đã xóa vĩnh viễn phí dịch vụ thành công!',
-        data: { mode: 'hard', MaDV: maDV },
+        message: 'Đã xóa phí dịch vụ thành công!',
       });
     } catch (error) {
       logServerError('DichVuController.xoaDichVu', req, error);
-      return res.status(500).json({
-        success: false,
-        message: GENERIC_SERVER_ERROR_MESSAGE,
-      });
-    }
-  },
-
-  // 6. [PATCH] /api/dich-vu/:maDV/restore
-  khoiPhucDichVu: async (req, res) => {
-    try {
-      const maDV = Number(req.params.maDV);
-      if (!Number.isInteger(maDV) || maDV <= 0) {
-        return res.status(400).json({
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(409).json({
           success: false,
-          message: 'Thông tin phí dịch vụ không hợp lệ.',
+          code: 'REFERENTIAL_CONFLICT',
+          message:
+            'Không thể xóa phí dịch vụ này vì đang được sử dụng trong hợp đồng hoặc hóa đơn. Bạn có thể chuyển sang trạng thái "Ngừng áp dụng" thay vì xóa.',
+          suggestedTrangThai: 'NgungApDung',
         });
       }
-
-      const currentDV = await PhiDichVuModel.getById(maDV, {
-        includeDeleted: true,
-      });
-      if (!currentDV) {
-        return res.status(404).json({
-          success: false,
-          message: 'Không tìm thấy phí dịch vụ cần khôi phục.',
-        });
-      }
-
-      const currentMaKhu = currentDV.MaKhu === null ? null : Number(currentDV.MaKhu);
-      const perm = await validateBranchWriteScope(currentMaKhu, req.user, req, {
-        requireActiveKhu: false,
-      });
-      if (perm.error) {
-        return res.status(perm.status).json({
-          success: false,
-          message: perm.error,
-        });
-      }
-
-      const restoreRes = await PhiDichVuModel.restore(maDV);
-      if (!restoreRes.restored) {
-        if (restoreRes.reason === 'NOT_FOUND') {
-          return res.status(404).json({
-            success: false,
-            message: 'Không tìm thấy phí dịch vụ cần khôi phục.',
-          });
-        }
-        if (restoreRes.reason === 'NOT_ARCHIVED') {
-          return res.status(400).json({
-            success: false,
-            message: 'Phí dịch vụ này hiện đang hoạt động.',
-          });
-        }
-        if (restoreRes.reason === 'PARENT_KHU_ARCHIVED') {
-          return res.status(400).json({
-            success: false,
-            message:
-              'Cơ sở áp dụng của dịch vụ này đang nằm trong mục Lưu trữ. Vui lòng khôi phục cơ sở trước!',
-          });
-        }
-        if (restoreRes.reason === 'DUPLICATE_NAME') {
-          return res.status(409).json({
-            success: false,
-            message: `Không thể khôi phục vì trong cùng phạm vi đã có dịch vụ đang hoạt động trùng tên "${restoreRes.TenDV}"!`,
-          });
-        }
-        return res.status(400).json({
-          success: false,
-          message: 'Không thể khôi phục phí dịch vụ này.',
-        });
-      }
-
-      const restored = await PhiDichVuModel.getById(maDV);
-      return res.status(200).json({
-        success: true,
-        message: 'Đã khôi phục phí dịch vụ thành công!',
-        data: restored,
-      });
-    } catch (error) {
-      logServerError('DichVuController.khoiPhucDichVu', req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,

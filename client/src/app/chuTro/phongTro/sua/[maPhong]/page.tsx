@@ -100,7 +100,7 @@ export default function SuaPhongTroPage() {
     const loadRoomData = async () => {
       try {
         const [khuRes, tiRes, roomRes] = await Promise.all([
-          KhuTroService.getList({ status: 'active' }),
+          KhuTroService.getList(),
           PhongTroService.getAllTienIch(),
           PhongTroService.getById(maPhong),
         ]);
@@ -110,16 +110,6 @@ export default function SuaPhongTroPage() {
 
         const room = roomRes.data;
         if (room) {
-          if (room.DeletedAt) {
-            showError(
-              'Phòng này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
-              'Không thể chỉnh sửa',
-              2.5
-            );
-            router.replace('/chuTro/phongTro');
-            return;
-          }
-
           setMaKhu(room.MaKhu);
           setTenPhong(room.TenPhong || '');
           setDienTich(cleanDecimalString(room.DienTich));
@@ -132,7 +122,9 @@ export default function SuaPhongTroPage() {
           const imgs = room.DanhSachAnh || [];
           setExistingImages(imgs);
           const currentMain = imgs.find((i) => Number(i.AnhChinh) === 1);
-          setMainMaAnh(currentMain ? currentMain.MaAnh : imgs[0]?.MaAnh ?? null);
+          setMainMaAnh(
+            currentMain ? currentMain.MaAnh : imgs[0]?.MaAnh ?? null
+          );
         }
       } catch (err: unknown) {
         if (err instanceof Error) showError(err.message);
@@ -161,7 +153,9 @@ export default function SuaPhongTroPage() {
   const handleAddNewFiles = (filesArr: File[]) => {
     const updated = [...newFiles, ...filesArr];
     if (updated.length > 8) {
-      setImageError('Chỉ được tải thêm tối đa 8 ảnh mới trong một lần cập nhật.');
+      setImageError(
+        'Chỉ được tải thêm tối đa 8 ảnh mới trong một lần cập nhật.'
+      );
       return;
     }
     setImageError(null);
@@ -170,7 +164,8 @@ export default function SuaPhongTroPage() {
       ...prev,
       ...filesArr.map((f) => URL.createObjectURL(f)),
     ]);
-    if (existingImages.length === 0 && newMainIndex === null) setNewMainIndex(0);
+    if (existingImages.length === 0 && newMainIndex === null)
+      setNewMainIndex(0);
   };
 
   const handleRemoveNewFile = (idx: number) => {
@@ -275,6 +270,9 @@ export default function SuaPhongTroPage() {
                 {khuTroList.map((khu) => (
                   <option key={khu.MaKhu} value={khu.MaKhu}>
                     {khu.TenKhu}
+                    {khu.TrangThai === 'NgungHoatDong'
+                      ? ' (Tạm ngừng hoạt động)'
+                      : ''}
                   </option>
                 ))}
               </select>

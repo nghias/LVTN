@@ -5,15 +5,13 @@ const { hashPassword, normalizePiiValue } = require('../../utils/crypto.util');
 
 const GENERIC_SERVER_ERROR_MESSAGE =
   'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
-const GENERIC_TENANT_ACCESS_ERROR =
-  'Không tìm thấy tài khoản khách thuê hoặc bạn không có quyền thao tác!';
+const GENERIC_ACCOUNT_ACCESS_ERROR =
+  'Không tìm thấy tài khoản hoặc bạn không có quyền thao tác!';
 const GENERIC_DUPLICATE_PII_MESSAGE =
   'Thông tin Số điện thoại, CCCD hoặc Email đã được sử dụng bởi tài khoản khác!';
-const ARCHIVED_DUPLICATE_PII_MESSAGE =
-  'Thông tin Số điện thoại, CCCD hoặc Email đang thuộc về một tài khoản trong mục Lưu trữ. Vui lòng khôi phục tài khoản cũ thay vì tạo mới!';
 
-const VALID_LIST_STATUSES = new Set(['active', 'archived', 'all']);
 const VALID_ACCOUNT_STATUSES = ['HoatDong', 'BiKhoa', 'NgungHoatDong'];
+const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -51,37 +49,30 @@ function logServerWarn(context, req, reason, extra = {}) {
 }
 
 const KhachThueController = {
-  // Lấy danh sách MaKhu đang hoạt động mà người dùng hiện tại được phép quản lý (Fail-closed)
+  // Lấy danh sách MaKhu mà người dùng hiện tại được phép quản lý (Fail-closed)
   getAllowedKhuIds: async (userQuyen, userMaND) => {
     if (userQuyen === 'QuanLy') {
       const [rows] = await db.query(
-        `SELECT MaKhu FROM KhuTro WHERE MaND = ? AND DeletedAt IS NULL ORDER BY MaKhu ASC`,
+        `SELECT MaKhu FROM KhuTro WHERE MaND = ? ORDER BY MaKhu ASC`,
         [Number(userMaND)]
       );
       return rows.map((r) => Number(r.MaKhu));
     }
     if (userQuyen === 'ChuTro') {
-      const [rows] = await db.query(
-        `SELECT MaKhu FROM KhuTro WHERE DeletedAt IS NULL ORDER BY MaKhu ASC`
-      );
+      const [rows] = await db.query(`SELECT MaKhu FROM KhuTro ORDER BY MaKhu ASC`);
       return rows.map((r) => Number(r.MaKhu));
     }
     return [];
   },
 
-  // Kiểm tra quyền thao tác trên 1 khách thuê (gộp 404/403 chống dò ID)
-  verifyKhachThuePermission: async (
-    maND,
-    user,
-    req = null,
-    { includeArchived = false } = {}
-  ) => {
+  // Kiểm tra quyền thao tác trên tài khoản Khách thuê / Nhân sự (gộp 404/403 chống dò ID)
+  verifyAccountPermission: async (maND, user, req = null) => {
     const userQuyen = user?.quyen || user?.Quyen;
     const userMaND = Number(user?.maND || user?.MaND);
 
     if (!['ChuTro', 'QuanLy'].includes(userQuyen)) {
       logServerWarn(
-        'KhachThueController.verifyKhachThuePermission',
+        'KhachThueController.verifyAccountPermission',
         req,
         'FORBIDDEN_ROLE',
         { targetMaND: maND, userQuyen }
@@ -89,54 +80,75 @@ const KhachThueController = {
       return {
         error: 'Bạn không có quyền thực hiện thao tác này!',
         status: 403,
-        tenant: null,
+        account: null,
       };
     }
 
-    const allTenants = await NguoiDungModel.getAllKhachThueWithRoom({
-      status: includeArchived ? 'all' : 'active',
-    });
-    const tenant = allTenants.find((t) => Number(t.MaND) === Number(maND));
-
-    if (!tenant) {
+    const baseAccount = await NguoiDungModel.findById(maND);
+    if (!baseAccount || !['KhachThue', 'QuanLy'].includes(baseAccount.Quyen)) {
       logServerWarn(
-        'KhachThueController.verifyKhachThuePermission',
+        'KhachThueController.verifyAccountPermission',
         req,
         'NOT_FOUND',
-        { targetMaND: maND, includeArchived }
+        { targetMaND: maND }
       );
       return {
-        error: GENERIC_TENANT_ACCESS_ERROR,
+        error: GENERIC_ACCOUNT_ACCESS_ERROR,
         status: 404,
-        tenant: null,
+        account: null,
       };
     }
+
+    // Chỉ Chủ trọ mới được phép xem/sửa/xóa tài khoản Nhân sự Quản lý
+    if (baseAccount.Quyen === 'QuanLy') {
+      if (userQuyen !== 'ChuTro') {
+        logServerWarn(
+          'KhachThueController.verifyAccountPermission',
+          req,
+          'FORBIDDEN_STAFF_ACCESS',
+          { targetMaND: maND }
+        );
+        return {
+          error: GENERIC_ACCOUNT_ACCESS_ERROR,
+          status: 404,
+          account: null,
+        };
+      }
+      return { error: null, status: 200, account: baseAccount };
+    }
+
+    // Với Khách thuê: lấy kèm thông tin phòng/cơ sở đang ở để kiểm tra phạm vi phụ trách
+    const allTenants = await NguoiDungModel.getAllKhachThueWithRoom({
+      trangThai: 'all',
+    });
+    const tenant =
+      allTenants.find((t) => Number(t.MaND) === Number(maND)) || baseAccount;
 
     if (userQuyen === 'QuanLy') {
       if (tenant.MaKhu && Number(tenant.MaQuanLyKhu) !== userMaND) {
         logServerWarn(
-          'KhachThueController.verifyKhachThuePermission',
+          'KhachThueController.verifyAccountPermission',
           req,
           'FORBIDDEN_OTHER_BRANCH',
           { targetMaND: maND, targetMaKhu: tenant.MaKhu }
         );
         return {
-          error: GENERIC_TENANT_ACCESS_ERROR,
+          error: GENERIC_ACCOUNT_ACCESS_ERROR,
           status: 404,
-          tenant: null,
+          account: null,
         };
       }
     }
 
-    return { error: null, status: 200, tenant };
+    return { error: null, status: 200, account: tenant };
   },
 
-  // 1. [GET] /api/khach-thue/danh-sach?status=active|archived|all
+  // 1. [GET] /api/khach-thue/danh-sach?maKhu=...&trangThaiPhong=...&trangThai=...&keyword=...
   getList: async (req, res) => {
     try {
       const userQuyen = req.user?.quyen || req.user?.Quyen;
       const userMaND = Number(req.user?.maND || req.user?.MaND);
-      const { maKhu, trangThaiPhong, keyword, status } = req.query;
+      const { maKhu, trangThaiPhong, trangThai, keyword } = req.query;
 
       if (!['ChuTro', 'QuanLy'].includes(userQuyen)) {
         return res.status(403).json({
@@ -145,18 +157,19 @@ const KhachThueController = {
         });
       }
 
-      const rawStatus = String(status || 'active').trim().toLowerCase();
-      const listStatus = VALID_LIST_STATUSES.has(rawStatus)
-        ? rawStatus
-        : 'active';
+      const rawTrangThai = String(trangThai || 'all').trim();
+      const statusFilter = VALID_ACCOUNT_STATUSES.includes(rawTrangThai)
+        ? rawTrangThai
+        : 'all';
 
       const [allowedMaKhuIds, allTenants] = await Promise.all([
         KhachThueController.getAllowedKhuIds(userQuyen, userMaND),
-        NguoiDungModel.getAllKhachThueWithRoom({ status: listStatus }),
+        NguoiDungModel.getAllKhachThueWithRoom({ trangThai: statusFilter }),
       ]);
 
       let tenants = allTenants;
 
+      // Quản lý chỉ xem khách thuộc cơ sở mình phụ trách + khách chưa xếp phòng
       if (userQuyen === 'QuanLy') {
         tenants = tenants.filter(
           (t) => !t.MaKhu || allowedMaKhuIds.includes(Number(t.MaKhu))
@@ -207,12 +220,66 @@ const KhachThueController = {
         message: 'Lấy danh sách khách thuê thành công!',
         data: tenants,
         meta: {
-          status: listStatus,
+          trangThai: statusFilter,
           total: tenants.length,
         },
       });
     } catch (error) {
       logServerError('KhachThueController.getList', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // 1b. [GET] /api/khach-thue/nhan-su (Danh sách Nhân sự Quản lý — chỉ Chủ trọ được truy cập)
+  getNhanSuList: async (req, res) => {
+    try {
+      const userQuyen = req.user?.quyen || req.user?.Quyen;
+      if (userQuyen !== 'ChuTro') {
+        return res.status(403).json({
+          success: false,
+          message: 'Chỉ Chủ trọ mới có quyền xem danh sách nhân sự quản lý!',
+        });
+      }
+
+      const { trangThai, keyword } = req.query;
+      const rawTrangThai = String(trangThai || 'all').trim();
+      const statusFilter = VALID_ACCOUNT_STATUSES.includes(rawTrangThai)
+        ? rawTrangThai
+        : 'all';
+
+      let staffList = await NguoiDungModel.getAllNhanSu({
+        trangThai: statusFilter,
+      });
+
+      if (keyword && keyword.trim() !== '') {
+        const kw = keyword.trim().toLowerCase();
+        staffList = staffList.filter(
+          (s) =>
+            (s.HoTen && s.HoTen.toLowerCase().includes(kw)) ||
+            (s.SDT && s.SDT.toLowerCase().includes(kw)) ||
+            (s.CCCD && s.CCCD.toLowerCase().includes(kw)) ||
+            (s.Email && s.Email.toLowerCase().includes(kw)) ||
+            (s.TenTK && s.TenTK.toLowerCase().includes(kw)) ||
+            (s.DanhSachKhu && s.DanhSachKhu.toLowerCase().includes(kw)) ||
+            (s.NgheNghiep && s.NgheNghiep.toLowerCase().includes(kw)) ||
+            (s.DiaChi && s.DiaChi.toLowerCase().includes(kw))
+        );
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Lấy danh sách nhân sự quản lý thành công!',
+        data: staffList,
+        meta: {
+          trangThai: statusFilter,
+          total: staffList.length,
+        },
+      });
+    } catch (error) {
+      logServerError('KhachThueController.getNhanSuList', req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,
@@ -227,26 +294,23 @@ const KhachThueController = {
       if (!Number.isInteger(maND) || maND <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+          message: 'Thông tin tài khoản không hợp lệ!',
         });
       }
 
-      const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(
-          maND,
-          req.user,
-          req,
-          { includeArchived: true }
-        );
+      const { error, status, account } =
+        await KhachThueController.verifyAccountPermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
       }
 
+      const { MatKhau, ...safeAccount } = account;
+
       return res.status(200).json({
         success: true,
-        message: 'Lấy chi tiết khách thuê thành công!',
-        data: tenant,
+        message: 'Lấy chi tiết hồ sơ thành công!',
+        data: safeAccount,
       });
     } catch (error) {
       logServerError('KhachThueController.getDetail', req, error);
@@ -257,12 +321,13 @@ const KhachThueController = {
     }
   },
 
-  // 3. [POST] /api/khach-thue (Hệ thống tự sinh TenTK — bỏ qua TenTK nếu FE gửi lên)
+  // 3. [POST] /api/khach-thue (Hệ thống tự sinh TenTK — chỉ Chủ trọ được tạo quyền QuanLy)
   create: async (req, res) => {
     try {
       const {
         MatKhau,
         Quyen,
+        TrangThai,
         HoTen,
         GioiTinh,
         NamSinh,
@@ -287,6 +352,29 @@ const KhachThueController = {
           success: false,
           message: 'Mật khẩu phải có ít nhất 6 ký tự!',
         });
+      }
+
+      if (
+        GioiTinh !== undefined &&
+        GioiTinh !== '' &&
+        !VALID_GENDERS.includes(GioiTinh)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Giới tính không hợp lệ (chỉ chấp nhận Nam, Nữ hoặc Khác)!',
+        });
+      }
+
+      let parsedNamSinh = null;
+      if (NamSinh !== undefined && NamSinh !== null && String(NamSinh).trim() !== '') {
+        const yearNum = Number(NamSinh);
+        if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
+          return res.status(400).json({
+            success: false,
+            message: 'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!',
+          });
+        }
+        parsedNamSinh = yearNum;
       }
 
       const cleanSDT = normalizePiiValue(SDT, 'sdt');
@@ -314,16 +402,12 @@ const KhachThueController = {
           matchedFields.push('Email');
         }
 
-        const isArchivedDuplicate = duplicate.DeletedAt !== null;
         logServerWarn('KhachThueController.create', req, 'DUPLICATE_PII', {
           matchedFields,
-          isArchivedDuplicate,
         });
         return res.status(400).json({
           success: false,
-          message: isArchivedDuplicate
-            ? ARCHIVED_DUPLICATE_PII_MESSAGE
-            : GENERIC_DUPLICATE_PII_MESSAGE,
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
         });
       }
 
@@ -336,17 +420,22 @@ const KhachThueController = {
         isChuTro && ['KhachThue', 'QuanLy'].includes(Quyen)
           ? Quyen
           : 'KhachThue';
+      const initialStatus = VALID_ACCOUNT_STATUSES.includes(TrangThai)
+        ? TrangThai
+        : 'HoatDong';
 
       const {
         MaND: newMaND,
         TenTK: generatedTenTK,
         Quyen: savedQuyen,
+        TrangThai: savedTrangThai,
       } = await NguoiDungModel.createKhachThue({
         MatKhau: hashedPassword,
         Quyen: allowedRole,
+        TrangThai: initialStatus,
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || 'Nam',
-        NamSinh: NamSinh ? Number(NamSinh) : null,
+        NamSinh: parsedNamSinh,
         CCCD: cleanCCCD || null,
         NgayCap: NgayCap || null,
         NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
@@ -363,6 +452,7 @@ const KhachThueController = {
           MaND: newMaND,
           TenTK: generatedTenTK,
           Quyen: savedQuyen || allowedRole,
+          TrangThai: savedTrangThai || initialStatus,
         },
       });
     } catch (error) {
@@ -380,35 +470,23 @@ const KhachThueController = {
     }
   },
 
-  // 4. [PUT] /api/khach-thue/:maND (KHÓA BẤT BIẾN TenTK — chỉ Chủ trọ được thăng/đổi quyền)
+  // 4. [PUT] /api/khach-thue/:maND (KHÓA BẤT BIẾN TenTK — chỉ Chủ trọ được đổi Quyen)
   update: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
+      const callerMaND = Number(req.user?.maND || req.user?.MaND);
       if (!Number.isInteger(maND) || maND <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+          message: 'Thông tin tài khoản không hợp lệ!',
         });
       }
 
-      const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(
-          maND,
-          req.user,
-          req,
-          { includeArchived: true }
-        );
+      const { error, status } =
+        await KhachThueController.verifyAccountPermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
-      }
-
-      if (tenant.DeletedAt !== null) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Tài khoản đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
-        });
       }
 
       const {
@@ -430,6 +508,40 @@ const KhachThueController = {
         return res.status(400).json({
           success: false,
           message: 'Họ tên và Số điện thoại không được để trống!',
+        });
+      }
+
+      if (
+        GioiTinh !== undefined &&
+        GioiTinh !== '' &&
+        !VALID_GENDERS.includes(GioiTinh)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Giới tính không hợp lệ (chỉ chấp nhận Nam, Nữ hoặc Khác)!',
+        });
+      }
+
+      let parsedNamSinh = null;
+      if (NamSinh !== undefined && NamSinh !== null && String(NamSinh).trim() !== '') {
+        const yearNum = Number(NamSinh);
+        if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
+          return res.status(400).json({
+            success: false,
+            message: 'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!',
+          });
+        }
+        parsedNamSinh = yearNum;
+      }
+
+      if (
+        maND === callerMaND &&
+        TrangThai &&
+        TrangThai !== 'HoatDong'
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: 'Bạn không thể tự khóa hoặc ngừng hoạt động tài khoản của chính mình!',
         });
       }
 
@@ -461,17 +573,13 @@ const KhachThueController = {
           matchedFields.push('Email');
         }
 
-        const isArchivedDuplicate = duplicate.DeletedAt !== null;
         logServerWarn('KhachThueController.update', req, 'DUPLICATE_PII', {
           targetMaND: maND,
           matchedFields,
-          isArchivedDuplicate,
         });
         return res.status(400).json({
           success: false,
-          message: isArchivedDuplicate
-            ? ARCHIVED_DUPLICATE_PII_MESSAGE
-            : GENERIC_DUPLICATE_PII_MESSAGE,
+          message: GENERIC_DUPLICATE_PII_MESSAGE,
         });
       }
 
@@ -489,7 +597,7 @@ const KhachThueController = {
         ...(statusToUpdate ? { TrangThai: statusToUpdate } : {}),
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || 'Nam',
-        NamSinh: NamSinh ? Number(NamSinh) : null,
+        NamSinh: parsedNamSinh,
         CCCD: cleanCCCD || null,
         NgayCap: NgayCap || null,
         NoiCap: NoiCap ? String(NoiCap).trim() : 'Cục Cảnh sát QLHC về TTXH',
@@ -501,7 +609,7 @@ const KhachThueController = {
 
       return res.status(200).json({
         success: true,
-        message: 'Cập nhật thông tin khách thuê thành công!',
+        message: 'Cập nhật thông tin tài khoản thành công!',
       });
     } catch (error) {
       logServerError('KhachThueController.update', req, error);
@@ -518,36 +626,88 @@ const KhachThueController = {
     }
   },
 
-  // 5. [PUT] /api/khach-thue/:maND/cap-lai-mat-khau (Tự tăng TokenVersion +1 để đá phiên cũ)
+  // 4b. [PATCH] /api/khach-thue/:maND/trang-thai (Đổi trạng thái HoatDong / BiKhoa / NgungHoatDong)
+  updateTrangThai: async (req, res) => {
+    try {
+      const maND = Number(req.params.maND);
+      const callerMaND = Number(req.user?.maND || req.user?.MaND);
+      const nextTrangThai = String(
+        req.body?.TrangThai || req.body?.trangThai || ''
+      ).trim();
+
+      if (!Number.isInteger(maND) || maND <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tài khoản không hợp lệ!',
+        });
+      }
+
+      if (!VALID_ACCOUNT_STATUSES.includes(nextTrangThai)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Trạng thái tài khoản không hợp lệ (chỉ chấp nhận Hoạt động, Bị khóa hoặc Ngừng hoạt động)!',
+        });
+      }
+
+      if (maND === callerMaND && nextTrangThai !== 'HoatDong') {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Bạn không thể tự khóa hoặc ngừng hoạt động tài khoản của chính mình!',
+        });
+      }
+
+      const { error, status } =
+        await KhachThueController.verifyAccountPermission(maND, req.user, req);
+      if (error) {
+        return res.status(status).json({ success: false, message: error });
+      }
+
+      await NguoiDungModel.updateTrangThai(maND, nextTrangThai);
+
+      const statusLabelMap = {
+        HoatDong: 'Hoạt động',
+        BiKhoa: 'Bị khóa',
+        NgungHoatDong: 'Ngừng hoạt động',
+      };
+
+      const extraNote =
+        nextTrangThai !== 'HoatDong'
+          ? ' và đã thu hồi toàn bộ phiên đăng nhập hiện tại'
+          : '';
+
+      return res.status(200).json({
+        success: true,
+        message: `Đã chuyển trạng thái tài khoản sang "${statusLabelMap[nextTrangThai]}"${extraNote}!`,
+        data: { TrangThai: nextTrangThai },
+      });
+    } catch (error) {
+      logServerError('KhachThueController.updateTrangThai', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // 5. [PUT] /api/khach-thue/:maND/cap-lai-mat-khau (Tự tăng TokenVersion +1 để thu hồi phiên cũ)
   resetPassword: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
       if (!Number.isInteger(maND) || maND <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+          message: 'Thông tin tài khoản không hợp lệ!',
         });
       }
 
       const rawNewPass = req.body?.matKhauMoi || req.body?.MatKhauMoi;
 
-      const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(
-          maND,
-          req.user,
-          req,
-          { includeArchived: true }
-        );
+      const { error, status } =
+        await KhachThueController.verifyAccountPermission(maND, req.user, req);
       if (error) {
         return res.status(status).json({ success: false, message: error });
-      }
-
-      if (tenant.DeletedAt !== null) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Tài khoản đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi cấp lại mật khẩu!',
-        });
       }
 
       if (!rawNewPass || String(rawNewPass).trim().length < 6) {
@@ -565,7 +725,7 @@ const KhachThueController = {
       return res.status(200).json({
         success: true,
         message:
-          'Đã cấp lại mật khẩu mới và đăng xuất các phiên cũ của khách thuê thành công!',
+          'Đã cấp lại mật khẩu mới và đăng xuất các phiên cũ thành công!',
       });
     } catch (error) {
       logServerError('KhachThueController.resetPassword', req, error);
@@ -576,77 +736,66 @@ const KhachThueController = {
     }
   },
 
-  // 6. [DELETE] /api/khach-thue/:maND (Xóa mềm nếu có dữ liệu liên kết, Xóa cứng nếu tài khoản trắng)
+  // 6. [DELETE] /api/khach-thue/:maND (Safe Referential-Check Delete: 409 Conflict nếu dính 7 bảng liên quan)
   delete: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
+      const callerMaND = Number(req.user?.maND || req.user?.MaND);
+
       if (!Number.isInteger(maND) || maND <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+          message: 'Thông tin tài khoản không hợp lệ!',
         });
       }
 
-      const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(
-          maND,
-          req.user,
-          req,
-          { includeArchived: true }
-        );
+      if (maND === callerMaND) {
+        return res.status(400).json({
+          success: false,
+          message: 'Bạn không thể tự xóa tài khoản đang đăng nhập của chính mình!',
+        });
+      }
+
+      const { error, status } =
+        await KhachThueController.verifyAccountPermission(maND, req.user, req);
 
       if (error) {
         return res.status(status).json({ success: false, message: error });
       }
 
-      if (tenant.DeletedAt !== null) {
-        return res.status(400).json({
+      const result = await NguoiDungModel.safeDeleteUser(maND, {
+        allowedRoles: ['KhachThue', 'QuanLy'],
+      });
+
+      if (result.notFound) {
+        return res.status(404).json({
           success: false,
-          message: 'Tài khoản khách thuê này đã được chuyển vào mục Lưu trữ trước đó!',
+          message: GENERIC_ACCOUNT_ACCESS_ERROR,
         });
       }
 
-      if (tenant.MaPhong) {
-        return res.status(400).json({
+      if (result.forbiddenRole) {
+        return res.status(403).json({
           success: false,
-          message: `Khách thuê đang ở phòng ${tenant.TenPhong} (${tenant.TenKhu}). Vui lòng thanh lý hợp đồng trước khi xóa tài khoản!`,
+          message: result.message,
         });
       }
 
-      const hasActive = await NguoiDungModel.hasActiveContract(maND);
-      if (hasActive) {
-        return res.status(400).json({
+      if (result.conflict) {
+        return res.status(409).json({
           success: false,
-          message:
-            'Khách thuê đang có hợp đồng chờ hiệu lực hoặc còn hiệu lực. Vui lòng xử lý hợp đồng trước khi xóa tài khoản!',
-        });
-      }
-
-      const { hasLinks, details } = await NguoiDungModel.hasAnyLinkedData(maND);
-
-      if (hasLinks) {
-        await NguoiDungModel.softDeleteKhachThue(maND);
-        return res.status(200).json({
-          success: true,
-          message:
-            'Tài khoản đã có lịch sử dữ liệu nên đã được chuyển vào mục Lưu trữ (có thể khôi phục) và thu hồi phiên đăng nhập!',
+          message: result.message,
           data: {
-            mode: 'soft',
-            MaND: maND,
-            linkedDetails: details,
+            linkedItems: result.linkedItems,
+            counts: result.counts,
+            suggestedStatuses: ['BiKhoa', 'NgungHoatDong'],
           },
         });
       }
 
-      await NguoiDungModel.hardDeleteKhachThue(maND);
-
       return res.status(200).json({
         success: true,
-        message: 'Đã xóa vĩnh viễn tài khoản khách thuê chưa phát sinh dữ liệu liên kết!',
-        data: {
-          mode: 'hard',
-          MaND: maND,
-        },
+        message: 'Đã xóa vĩnh viễn tài khoản và hồ sơ cá nhân thành công!',
       });
     } catch (error) {
       logServerError('KhachThueController.delete', req, error);
@@ -654,73 +803,12 @@ const KhachThueController = {
         error &&
         (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
       ) {
-        try {
-          await NguoiDungModel.softDeleteKhachThue(Number(req.params.maND));
-          return res.status(200).json({
-            success: true,
-            message:
-              'Tài khoản đang có dữ liệu liên kết nên đã được chuyển vào mục Lưu trữ và thu hồi phiên đăng nhập!',
-            data: {
-              mode: 'soft',
-              MaND: Number(req.params.maND),
-            },
-          });
-        } catch (fallbackErr) {
-          logServerError('KhachThueController.delete.softFallback', req, fallbackErr);
-        }
-      }
-      return res.status(500).json({
-        success: false,
-        message: GENERIC_SERVER_ERROR_MESSAGE,
-      });
-    }
-  },
-
-  // 7. [PATCH] /api/khach-thue/:maND/restore (Khôi phục tài khoản từ mục Lưu trữ)
-  restore: async (req, res) => {
-    try {
-      const maND = Number(req.params.maND);
-      if (!Number.isInteger(maND) || maND <= 0) {
-        return res.status(400).json({
+        return res.status(409).json({
           success: false,
-          message: 'Thông tin tài khoản khách thuê không hợp lệ!',
+          message:
+            'Không thể xóa tài khoản vì đang phát sinh dữ liệu liên quan trong hệ thống. Vui lòng chuyển trạng thái tài khoản sang Bị khóa hoặc Ngừng hoạt động thay vì xóa.',
         });
       }
-
-      const { error, status, tenant } =
-        await KhachThueController.verifyKhachThuePermission(
-          maND,
-          req.user,
-          req,
-          { includeArchived: true }
-        );
-
-      if (error) {
-        return res.status(status).json({ success: false, message: error });
-      }
-
-      if (tenant.DeletedAt === null) {
-        return res.status(400).json({
-          success: false,
-          message: 'Tài khoản này hiện đang hoạt động, không cần khôi phục!',
-        });
-      }
-
-      const restored = await NguoiDungModel.restoreKhachThue(maND);
-      if (!restored) {
-        return res.status(400).json({
-          success: false,
-          message: 'Không thể khôi phục tài khoản này. Vui lòng thử lại!',
-        });
-      }
-
-      return res.status(200).json({
-        success: true,
-        message: 'Đã khôi phục tài khoản khách thuê về trạng thái Hoạt động!',
-        data: { MaND: maND },
-      });
-    } catch (error) {
-      logServerError('KhachThueController.restore', req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,

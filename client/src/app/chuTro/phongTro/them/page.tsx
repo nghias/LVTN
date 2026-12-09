@@ -14,7 +14,7 @@ import { KhuTroService } from '@/services/khuTro.service';
 import { PhongTroService } from '@/services/phongTro.service';
 import {
   KhuTroItem,
-  RoomStatus,
+  ManualRoomStatus,
   TienIchOptionItem,
 } from '@/types/phongTro.type';
 import {
@@ -37,7 +37,7 @@ function ThemPhongTroContent() {
   const [dienTich, setDienTich] = useState('');
   const [gia, setGia] = useState('');
   const [soNguoiToiDa, setSoNguoiToiDa] = useState('2');
-  const [trangThai, setTrangThai] = useState<RoomStatus>('Trong');
+  const [trangThai, setTrangThai] = useState<ManualRoomStatus>('Trong');
   const [selectedTienIch, setSelectedTienIch] = useState<number[]>([]);
 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -83,10 +83,7 @@ function ThemPhongTroContent() {
   const { errors, validateField, validateAll } = useFormValidation(rules);
 
   useEffect(() => {
-    Promise.all([
-      KhuTroService.getList({ status: 'active' }),
-      PhongTroService.getAllTienIch(),
-    ])
+    Promise.all([KhuTroService.getList(), PhongTroService.getAllTienIch()])
       .then(([khuRes, tiRes]) => {
         const khus = khuRes.data || [];
         setKhuTroList(khus);
@@ -194,6 +191,9 @@ function ThemPhongTroContent() {
                 {khuTroList.map((khu) => (
                   <option key={khu.MaKhu} value={khu.MaKhu}>
                     {khu.TenKhu}
+                    {khu.TrangThai === 'NgungHoatDong'
+                      ? ' (Tạm ngừng hoạt động)'
+                      : ''}
                   </option>
                 ))}
               </select>
@@ -275,7 +275,9 @@ function ThemPhongTroContent() {
             <FormField label="Trạng thái ban đầu">
               <select
                 value={trangThai}
-                onChange={(e) => setTrangThai(e.target.value as RoomStatus)}
+                onChange={(e) =>
+                  setTrangThai(e.target.value as ManualRoomStatus)
+                }
                 className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
               >
                 <option value="Trong">Đang trống</option>

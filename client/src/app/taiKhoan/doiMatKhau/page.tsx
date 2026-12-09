@@ -8,7 +8,7 @@ import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { AuthService } from '@/services/auth.service';
+import { AuthService, clearClientAuthToken } from '@/services/auth.service';
 import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 
 export default function DoiMatKhauPage() {
@@ -69,6 +69,7 @@ export default function DoiMatKhauPage() {
       });
 
       clearRememberedCredentials();
+      clearClientAuthToken();
 
       setOldPass('');
       setNewPass('');
@@ -105,7 +106,7 @@ export default function DoiMatKhauPage() {
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy', 'KhachThue']}>
       {(user) => (
-        <div className="flex-1 flex flex-col bg-white text-slate-900">
+        <div className="min-h-screen flex-1 flex flex-col bg-slate-50 text-slate-900">
           {user.Quyen === 'KhachThue' ? (
             <NguoiThueHeader user={user} />
           ) : (
@@ -169,7 +170,7 @@ export default function DoiMatKhauPage() {
                   onChange={(e) => setOldPass(e.target.value)}
                   disabled={submitting}
                   placeholder="Nhập mật khẩu đang sử dụng..."
-                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
               </div>
 
@@ -183,7 +184,7 @@ export default function DoiMatKhauPage() {
                   onChange={(e) => setNewPass(e.target.value)}
                   disabled={submitting}
                   placeholder="Nhập mật khẩu mới..."
-                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
 
                 <div className="mt-3 p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-1.5">
@@ -222,7 +223,7 @@ export default function DoiMatKhauPage() {
                   onChange={(e) => setConfirmPass(e.target.value)}
                   disabled={submitting}
                   placeholder="Nhập lại mật khẩu mới..."
-                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
                 {confirmPass.length > 0 && !isConfirmMatched && (
                   <p className="mt-1.5 text-xs font-semibold text-red-600">
@@ -246,14 +247,14 @@ export default function DoiMatKhauPage() {
                   type="button"
                   onClick={() => router.back()}
                   disabled={submitting}
-                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
+                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !isPasswordValid}
-                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer transition"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shadow-xs cursor-pointer transition"
                 >
                   {submitting ? 'Đang cập nhật...' : 'Cập Nhật Mật Khẩu'}
                 </button>

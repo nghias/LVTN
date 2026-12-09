@@ -5,7 +5,11 @@ import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { datPhongService } from '@/services/datPhong.service';
-import { DatPhongItem, TrangThaiDatPhong } from '@/types/datPhong.type';
+import {
+  DatPhongItem,
+  GiaoDichDatCocItem,
+  TrangThaiDatPhong,
+} from '@/types/datPhong.type';
 
 type DatPhongReceiptItem = DatPhongItem & {
   EmailQuanLy?: string | null;
@@ -56,7 +60,6 @@ const escapeHtml = (val: unknown) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 
-// Nhận diện chuỗi AES-256-CBC (ivHex:encryptedHex) nếu Backend chưa giải mã kịp
 const isEncryptedCipherText = (val?: string | null): boolean => {
   if (!val) return false;
   return /^[0-9a-f]{32}:[0-9a-f]{16,}$/i.test(String(val).trim());
@@ -73,7 +76,6 @@ const getCleanDialPhone = (raw?: string | null): string => {
   const safe = getSafePhone(raw);
   if (!safe) return '';
   const digits = safe.replace(/[^\d]/g, '');
-  // Chỉ chấp nhận số điện thoại hợp lệ (8 - 15 chữ số)
   return digits.length >= 8 && digits.length <= 15 ? digits : '';
 };
 
@@ -82,6 +84,18 @@ const getSafeEmail = (raw?: string | null): string => {
   const str = String(raw).trim();
   if (isEncryptedCipherText(str)) return '';
   return str;
+};
+
+const TX_METHOD_LABEL: Record<GiaoDichDatCocItem['PhuongThuc'], string> = {
+  PayOS: 'PayOS VietQR',
+  ChuyenKhoan: 'Chuyển khoản',
+  TienMat: 'Tiền mặt',
+};
+
+const TX_STATUS_LABEL: Record<GiaoDichDatCocItem['TrangThai'], string> = {
+  ChoXacNhan: 'Chờ xác nhận',
+  ThanhCong: 'Thành công',
+  TuChoi: 'Đã hủy / Từ chối',
 };
 
 const STATUS_META: Record<
@@ -138,7 +152,6 @@ function HoaDonDatCocContent() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isManager, setIsManager] = useState<boolean>(false);
 
-  // Kiểm tra ngầm vai trò người dùng hiện tại (nếu là ChuTro / QuanLy thì đổi link quay về)
   useEffect(() => {
     let isMounted = true;
 
@@ -160,7 +173,7 @@ function HoaDonDatCocContent() {
           setIsManager(true);
         }
       } catch {
-        // Khách vãng lai chưa đăng nhập -> giữ mặc định quay về Trang chủ
+        // Khách vãng lai chưa đăng nhập
       }
     };
 
@@ -214,11 +227,29 @@ function HoaDonDatCocContent() {
   const managerPhone = getSafePhone(booking?.SDTQuanLy);
   const managerEmail = getSafeEmail(booking?.EmailQuanLy);
   const cleanManagerPhone = getCleanDialPhone(booking?.SDTQuanLy);
+  const confirmedTransactions = (booking?.LichSuGiaoDich || []).filter(
+    (gd) => gd.TrangThai === 'ThanhCong'
+  );
+  const actualDepositDisplay =
+    booking?.SoTienThucThu && booking.SoTienThucThu > 0
+      ? booking.SoTienThucThu
+      : booking?.SoTienCoc || 0;
 
-  // Tải trực tiếp file hóa đơn về máy (.html chuẩn in A4, mở offline được trên mọi thiết bị)
   const handleDownloadInvoice = () => {
     if (!booking) return;
     const status = STATUS_META[booking.TrangThai];
+    const txRowsHtml = confirmedTransactions
+      .map(
+        (gd) => `
+          <tr>
+            <td class="label">${gd.LoaiGiaoDich === 'ThuCoc' ? 'Thu cọc' : 'Hoàn cọc'} (${escapeHtml(
+              TX_METHOD_LABEL[gd.PhuongThuc] || gd.PhuongThuc
+            )}) — ${escapeHtml(formatDateTimeVN(gd.ThoiGianGiaoDich))}</td>
+            <td class="val">${escapeHtml(formatVND(gd.SoTien))}</td>
+          </tr>`
+      )
+      .join('');
+
     const htmlContent = `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -239,7 +270,7 @@ function HoaDonDatCocContent() {
     .row { display: flex; justify-content: space-between; gap: 8px; margin: 7px 0; }
     table { width: 100%; border-collapse: collapse; border: 1px solid #e2e8f0; font-size: 13px; }
     td { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; }
-    td.label { background: #f8fafc; color: #64748b; width: 45%; }
+    td.label { background: #f8fafc; color: #64748b; width: 50%; }
     td.val { text-align: right; font-weight: bold; }
     tr.total td { background: rgba(0, 255, 204, 0.25); font-size: 15px; color: #0f172a; border-top: 1px solid #5eead4; }
     tr.total td.val { color: #0f766e; font-size: 18px; }
@@ -252,7 +283,11 @@ function HoaDonDatCocContent() {
     <div class="header">
       <div>
         <h1>Biên Lai Đặt Cọc Giữ Phòng</h1>
-        <p class="sub">Mã tra cứu: <b>${escapeHtml(booking.MaTraCuu)}</b> • Mã GD PayOS: <b>${escapeHtml(booking.OrderCode)}</b></p>
+        <p class="sub">Mã tra cứu: <b>${escapeHtml(booking.MaTraCuu)}</b>${
+          booking.OrderCode
+            ? ` • Mã GD PayOS: <b>${escapeHtml(booking.OrderCode)}</b>`
+            : ''
+        }</p>
       </div>
       <span class="badge">${escapeHtml(status.label)}</span>
     </div>
@@ -288,7 +323,8 @@ function HoaDonDatCocContent() {
             ? `<tr><td class="label">Tài khoản nhận cọc</td><td class="val">${escapeHtml(booking.ThongTinNganHangNhan.TenNganHang)} • ${escapeHtml(booking.ThongTinNganHangNhan.STK)} (${escapeHtml(booking.ThongTinNganHangNhan.ChuTaiKhoan)})</td></tr>`
             : ''
         }
-        <tr class="total"><td><b>SỐ TIỀN ĐÃ ĐẶT CỌC</b></td><td class="val">${escapeHtml(formatVND(booking.SoTienCoc))}</td></tr>
+        ${txRowsHtml}
+        <tr class="total"><td><b>SỐ TIỀN ĐÃ ĐẶT CỌC</b></td><td class="val">${escapeHtml(formatVND(actualDepositDisplay))}</td></tr>
       </table>
       <div class="footer">
         <span>Biên lai điện tử có giá trị đối soát trực tiếp tại cơ sở Xóm Trọ.</span>
@@ -339,7 +375,6 @@ function HoaDonDatCocContent() {
       `}</style>
 
       <div className="mx-auto max-w-5xl space-y-6">
-        {/* Thanh công cụ phía trên */}
         <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-xs">
           <Link
             href={backHref}
@@ -395,7 +430,6 @@ function HoaDonDatCocContent() {
           </div>
         )}
 
-        {/* Tờ Biên lai đặt cọc chuẩn in A4 */}
         {!loading && booking && statusMeta && (
           <article className="print-sheet rounded-3xl border border-slate-200 bg-white shadow-xs overflow-hidden">
             <div className="border-b border-teal-300 bg-[#00FFCC] px-6 sm:px-8 py-5 sm:py-6 text-slate-900 flex flex-wrap items-center justify-between gap-4">
@@ -404,8 +438,13 @@ function HoaDonDatCocContent() {
                   Biên Lai Đặt Cọc Giữ Phòng
                 </h1>
                 <p className="mt-1.5 text-xs sm:text-sm text-slate-800">
-                  Mã tra cứu: <b className="text-slate-950">{booking.MaTraCuu}</b> • Mã GD PayOS:{' '}
-                  <b className="text-slate-950">{booking.OrderCode}</b>
+                  Mã tra cứu: <b className="text-slate-950">{booking.MaTraCuu}</b>
+                  {booking.OrderCode ? (
+                    <>
+                      {' '}• Mã GD PayOS:{' '}
+                      <b className="text-slate-950">{booking.OrderCode}</b>
+                    </>
+                  ) : null}
                 </p>
               </div>
               <span
@@ -473,7 +512,7 @@ function HoaDonDatCocContent() {
                 </div>
               </div>
 
-              {/* Khối thông tin liên hệ quản lý để hỗ trợ / giải quyết */}
+              {/* Khối thông tin liên hệ quản lý */}
               <div className="rounded-2xl border border-teal-200 bg-[#00FFCC]/15 p-5 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-4">
                 <div className="space-y-1">
                   <p className="text-[11px] font-bold uppercase tracking-wider text-teal-900">
@@ -484,8 +523,7 @@ function HoaDonDatCocContent() {
                     <b>{managerPhone || 'Chưa cập nhật'}</b>
                     {managerEmail ? (
                       <>
-                        {' '}
-                        • Email: <b className="break-all">{managerEmail}</b>
+                        {' '}• Email: <b className="break-all">{managerEmail}</b>
                       </>
                     ) : null}
                   </p>
@@ -547,12 +585,49 @@ function HoaDonDatCocContent() {
                         SỐ TIỀN ĐÃ ĐẶT CỌC
                       </td>
                       <td className="px-5 py-3.5 font-bold text-teal-900 text-lg sm:text-xl text-right">
-                        {formatVND(booking.SoTienCoc)}
+                        {formatVND(actualDepositDisplay)}
                       </td>
                     </tr>
                   </tbody>
                 </table>
               </div>
+
+              {/* Lịch sử giao dịch thu/hoàn cọc đã xác nhận */}
+              {confirmedTransactions.length > 0 && (
+                <div className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+                  <div className="bg-slate-50 px-5 py-3 border-b border-slate-200">
+                    <h3 className="text-[11px] font-bold uppercase tracking-wider text-teal-700">
+                      Lịch sử giao dịch thu / hoàn cọc
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-slate-100">
+                    {confirmedTransactions.map((gd) => (
+                      <div
+                        key={gd.MaGD}
+                        className="px-5 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                      >
+                        <div>
+                          <span className="font-bold text-slate-900">
+                            {gd.LoaiGiaoDich === 'ThuCoc' ? 'Thu cọc' : 'Hoàn cọc'}
+                          </span>
+                          <span className="text-slate-500">
+                            {' '}• {TX_METHOD_LABEL[gd.PhuongThuc] || gd.PhuongThuc} •{' '}
+                            {formatDateTimeVN(gd.ThoiGianGiaoDich)}
+                          </span>
+                          {gd.TenNguoiXuLy && (
+                            <span className="block text-[11px] text-slate-500">
+                              Xử lý bởi: {gd.TenNguoiXuLy} ({TX_STATUS_LABEL[gd.TrangThai]})
+                            </span>
+                          )}
+                        </div>
+                        <span className="font-bold text-teal-800">
+                          {formatVND(gd.SoTien)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {booking.ThoiGianHoanCoc && (
                 <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 space-y-1.5 text-xs sm:text-sm">

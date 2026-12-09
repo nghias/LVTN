@@ -1,4 +1,5 @@
 // client/src/services/hoaDon.service.ts
+import { clearClientAuthToken, getClientAuthToken } from './auth.service';
 
 const RAW_ENV_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
@@ -19,9 +20,11 @@ export interface PhongOption {
 }
 
 export interface DichVuTrongHoaDon {
-  MaDV: number;
+  MaCTHD?: number;
+  MaDV: number | null;
   TenDV: string;
   DonGia: number;
+  DonGiaApDung?: number;
   DonViTinh: string;
   SoLuong: number;
   ThanhTien: number;
@@ -32,17 +35,19 @@ export interface PhatSinhItem {
   MaHD?: number;
   TenPS: string;
   Gia: number | string;
-  GhiChu?: string;
+  GhiChu?: string | null;
 }
 
 export interface HoaDonItem {
   MaHD: number;
-  MaCS: number;
+  MaCS: number | null;
+  MaHDT?: number;
   MaPhong: number;
   TenPhong: string;
   MaKhu: number;
   TenKhu: string;
   MaGia: number;
+  SoNgayO?: number;
   TienPhong: number;
   TienDien: number;
   TienNuoc: number;
@@ -52,7 +57,8 @@ export interface HoaDonItem {
   TienDaTra: number;
   ConNo: number;
   NgayTinh: string;
-  NgayGhi?: string;
+  GhiChu?: string | null;
+  NgayGhi?: string | null;
   SoDienCu: number;
   SoDienMoi: number;
   SoNuocCu: number;
@@ -65,7 +71,7 @@ export interface HoaDonChiTiet extends HoaDonItem {
   DiaChiKhu?: string;
   DienTieuThu: number;
   NuocTieuThu: number;
-  NgayGhiChiSo?: string;
+  NgayGhiChiSo?: string | null;
   GiaDien: number;
   GiaNuoc: number;
   DanhSachDichVu: DichVuTrongHoaDon[];
@@ -79,6 +85,9 @@ export interface PhongTinhHoaDonPreview {
   TenKhu: string;
   TrangThaiPhong: string;
   MaHDT: number | null;
+  TrangThaiHopDong?: string;
+  NgayBDHopDong?: string | null;
+  NgayKTHopDong?: string | null;
   MaCS: number | null;
   NgayGhiChiSo: string | null;
   SoDienCu: number;
@@ -90,6 +99,7 @@ export interface PhongTinhHoaDonPreview {
   MaGia: number;
   GiaDien: number;
   GiaNuoc: number;
+  SoNgayO?: number;
   TienPhong: number;
   TienDien: number;
   TienNuoc: number;
@@ -103,11 +113,12 @@ export interface PhongTinhHoaDonPreview {
 
 export interface ApiResponse<T = any> {
   success: boolean;
+  status?: number;
+  code?: string;
   message?: string;
   data?: T;
 }
 
-// Hàm tiện ích tạo chuỗi Query Params
 const buildQueryString = (params?: Record<string, any>): string => {
   if (!params) return '';
   const searchParams = new URLSearchParams();
@@ -120,31 +131,40 @@ const buildQueryString = (params?: Record<string, any>): string => {
   return query ? `?${query}` : '';
 };
 
-// Hàm gọi API dùng chung bằng fetch kèm Cookie xác thực
 const requestHoaDon = async <T = any>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> => {
   try {
+    const token = getClientAuthToken();
     const res = await fetch(`${HOA_DON_API_URL}${endpoint}`, {
       ...options,
       credentials: 'include',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
     });
+
+    if (res.status === 401) {
+      clearClientAuthToken();
+    }
 
     const json = await res.json().catch(() => null);
     if (!json) {
       return {
         success: false,
+        status: res.status,
         message: 'Phản hồi từ máy chủ không hợp lệ.',
       };
     }
 
     return {
       success: Boolean(res.ok && json.success !== false),
+      status: res.status,
+      code: json.code,
       message: json.message,
       data: json.data,
     };
@@ -190,6 +210,8 @@ export const hoaDonService = {
     ngayTinh: string;
     danhSachPhongTao: Array<{
       MaPhong: number;
+      SoNgayO?: number;
+      GhiChu?: string | null;
       PhatSinhList: Array<{ TenPS: string; Gia: number; GhiChu?: string }>;
     }>;
   }) => {
@@ -204,13 +226,23 @@ export const hoaDonService = {
     return requestHoaDon<HoaDonChiTiet>(`/${maHD}`, { method: 'GET' });
   },
 
-  // 5. Sửa hóa đơn (sửa nhanh chỉ số điện nước + thêm/bỏ phí phát sinh)
+  // 5. Sửa hóa đơn (sửa chỉ số điện nước, số ngày ở, ghi chú, dịch vụ chụp & phí phát sinh)
   update: async (
     maHD: number,
     payload: {
       SoDienMoi: number;
       SoNuocMoi: number;
+      SoNgayO?: number;
       NgayTinh: string;
+      GhiChu?: string | null;
+      DanhSachDichVu?: Array<{
+        MaDV?: number | null;
+        TenDV: string;
+        DonViTinh?: string;
+        DonGiaApDung?: number;
+        DonGia?: number;
+        SoLuong: number;
+      }>;
       PhatSinhList: Array<{ TenPS: string; Gia: number; GhiChu?: string }>;
     }
   ) => {
@@ -220,9 +252,16 @@ export const hoaDonService = {
     });
   },
 
-  // 6. Xóa hóa đơn
+  // 6. Xóa an toàn hóa đơn (trả 409 Conflict nếu đã có thanh toán)
   delete: async (maHD: number) => {
     return requestHoaDon(`/${maHD}`, {
+      method: 'DELETE',
+    });
+  },
+
+  // 7. Xóa an toàn 1 khoản phí phát sinh
+  deletePhatSinh: async (maPS: number) => {
+    return requestHoaDon(`/phat-sinh/${maPS}`, {
       method: 'DELETE',
     });
   },

@@ -1,10 +1,8 @@
 // client/src/services/dienNuoc.service.ts
-import {
-  ArchiveStatusFilter,
-  DeleteModeResult,
-  PhamViApDung,
-} from '../types/phongTro.type';
+import { PhamViApDung } from '../types/phongTro.type';
 import { clearClientAuthToken, getClientAuthToken } from './auth.service';
+
+export type LoaiChiSo = 'BanGiao' | 'DinhKy' | 'ThayDongHo' | 'ChotTraPhong';
 
 export interface ChiSoDienNuocItem {
   MaCS: number;
@@ -14,6 +12,9 @@ export interface ChiSoDienNuocItem {
   SoNuocCu: number;
   SoNuocMoi: number;
   NgayGhi: string;
+  LoaiChiSo?: LoaiChiSo;
+  GhiChu?: string | null;
+  DaLapHoaDon?: boolean;
   TenPhong: string;
   MaKhu: number | null;
   TenKhu: string;
@@ -34,8 +35,6 @@ export interface GiaDienNuocItem {
   GiaNuoc: number;
   NgayApDung: string;
   GhiChu: string | null;
-  CreatedAt?: string;
-  DeletedAt: string | null;
   PhamViApDung: PhamViApDung;
   TenPhamVi: string;
   CoTheChinhSua?: boolean;
@@ -63,20 +62,28 @@ export interface PhongDienNuocOption {
     SoNuocCu: number;
     SoNuocMoi: number;
     NgayGhi: string;
+    LoaiChiSo?: LoaiChiSo;
+    GhiChu?: string | null;
   } | null;
 }
 
 export interface ChiSoPayload {
   MaPhong: number;
+  SoDienCu?: number;
   SoDienMoi: number;
+  SoNuocCu?: number;
   SoNuocMoi: number;
   NgayGhi: string;
+  LoaiChiSo?: LoaiChiSo;
+  GhiChu?: string | null;
 }
 
 export interface BulkChiSoItemPayload {
   MaPhong: number;
   SoDienMoi: number;
   SoNuocMoi: number;
+  LoaiChiSo?: LoaiChiSo;
+  GhiChu?: string | null;
 }
 
 export interface GiaDienNuocPayload {
@@ -88,12 +95,12 @@ export interface GiaDienNuocPayload {
 }
 
 export interface GiaListParams {
-  status?: ArchiveStatusFilter;
   maKhu?: 'ALL' | 'GLOBAL' | number | string;
 }
 
 export interface DienNuocListResponse {
   success: boolean;
+  status?: number;
   message?: string;
   data: ChiSoDienNuocItem[];
   giaHienTai?: GiaDienNuocItem | null;
@@ -103,6 +110,7 @@ export interface DienNuocListResponse {
 
 export interface GiaListResponse {
   success: boolean;
+  status?: number;
   message?: string;
   data?: {
     giaHienTai: GiaDienNuocItem | null;
@@ -113,7 +121,10 @@ export interface GiaListResponse {
 
 export interface DienNuocSingleResponse<T> {
   success: boolean;
+  status?: number;
+  code?: string;
   message?: string;
+  linkedCounts?: Record<string, number>;
   data?: T;
 }
 
@@ -147,10 +158,15 @@ async function requestDienNuoc<T>(
     clearClientAuthToken();
   }
 
-  return res.json().catch(() => ({
+  const body = await res.json().catch(() => ({
     success: false,
     message: 'Phản hồi từ máy chủ không hợp lệ.',
-  })) as Promise<T>;
+  }));
+
+  return {
+    ...body,
+    status: res.status,
+  } as T;
 }
 
 export const dienNuocService = {
@@ -169,12 +185,14 @@ export const dienNuocService = {
     maKhu?: string | number;
     maPhong?: string | number;
     thangNam?: string;
+    loaiChiSo?: LoaiChiSo | string;
     search?: string;
   }) => {
     const query = new URLSearchParams();
     if (params?.maKhu) query.set('maKhu', String(params.maKhu));
     if (params?.maPhong) query.set('maPhong', String(params.maPhong));
     if (params?.thangNam) query.set('thangNam', params.thangNam);
+    if (params?.loaiChiSo) query.set('loaiChiSo', String(params.loaiChiSo));
     if (params?.search?.trim()) query.set('search', params.search.trim());
     const qs = query.toString() ? `?${query.toString()}` : '';
     return requestDienNuoc<DienNuocListResponse>(qs, { method: 'GET' });
@@ -194,6 +212,7 @@ export const dienNuocService = {
 
   createBulkChiSo: (payload: {
     NgayGhi: string;
+    LoaiChiSo?: LoaiChiSo;
     DanhSachChiSo: BulkChiSoItemPayload[];
   }) =>
     requestDienNuoc<DienNuocSingleResponse<{ SoPhongDaLuu: number }>>(
@@ -206,7 +225,13 @@ export const dienNuocService = {
 
   updateChiSo: (
     maCS: number | string,
-    payload: { SoDienMoi: number; SoNuocMoi: number; NgayGhi: string }
+    payload: {
+      SoDienMoi: number;
+      SoNuocMoi: number;
+      NgayGhi: string;
+      LoaiChiSo?: LoaiChiSo;
+      GhiChu?: string | null;
+    }
   ) =>
     requestDienNuoc<DienNuocSingleResponse<null>>(`/chi-so/${maCS}`, {
       method: 'PUT',
@@ -220,7 +245,6 @@ export const dienNuocService = {
 
   getGiaList: (params?: GiaListParams) => {
     const query = new URLSearchParams();
-    if (params?.status) query.set('status', params.status);
     if (
       params?.maKhu !== undefined &&
       params.maKhu !== '' &&
@@ -245,15 +269,9 @@ export const dienNuocService = {
     }),
 
   deleteGia: (maGia: number | string) =>
-    requestDienNuoc<DienNuocSingleResponse<DeleteModeResult>>(`/gia/${maGia}`, {
+    requestDienNuoc<DienNuocSingleResponse<null>>(`/gia/${maGia}`, {
       method: 'DELETE',
     }),
-
-  restoreGia: (maGia: number | string) =>
-    requestDienNuoc<DienNuocSingleResponse<GiaDienNuocItem>>(
-      `/gia/${maGia}/restore`,
-      { method: 'PATCH' }
-    ),
 
   getMyList: (params?: {
     maPhong?: string | number;

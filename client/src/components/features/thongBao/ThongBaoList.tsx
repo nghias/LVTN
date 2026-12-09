@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState, useMemo } from "react";
+import { Bell } from "lucide-react";
 import { thongBaoService } from "@/services/thongBao.service";
 import {
   ThongBaoChiTiet,
@@ -67,7 +68,7 @@ export default function ThongBaoList({
 
   // State lưu số lượng phản hồi & trạng thái đã đọc cục bộ khi cập nhật Real-time
   const [replyCountMap, setReplyCountMap] = useState<Record<number, number>>(
-    {},
+    {}
   );
   const [readMap, setReadMap] = useState<Record<number, boolean>>({});
 
@@ -83,8 +84,7 @@ export default function ThongBaoList({
       if (!existing) {
         groupMap.set(groupKey, {
           ...item,
-          mergedUnreadIds:
-            item.TrangThai === "ChuaDoc" ? [item.MaTB] : [],
+          mergedUnreadIds: item.TrangThai === "ChuaDoc" ? [item.MaTB] : [],
         });
         continue;
       }
@@ -104,7 +104,7 @@ export default function ThongBaoList({
 
       const mergedSoPhanHoi = Math.max(
         existing.SoPhanHoi ?? 0,
-        item.SoPhanHoi ?? 0,
+        item.SoPhanHoi ?? 0
       );
 
       // Ưu tiên giữ lại thông báo gốc (không có tiền tố "Phản hồi:") làm đại diện hiển thị
@@ -137,6 +137,7 @@ export default function ThongBaoList({
       phanHoi: ThongBaoReplyItem;
     }) => {
       const rootId = Number(payload.rootMaTB);
+      let updatedCountForOpenDetail: number | null = null;
 
       // Cập nhật chi tiết đang mở ở cột phải (nếu trùng thông báo)
       setSelectedDetail((prev) => {
@@ -145,18 +146,18 @@ export default function ThongBaoList({
           return prev;
         }
         const updatedReplies = [...prev.dsPhanHoi, payload.phanHoi];
-        setReplyCountMap((mapPrev) => ({
-          ...mapPrev,
-          [rootId]: updatedReplies.length,
-        }));
+        updatedCountForOpenDetail = updatedReplies.length;
         return {
           ...prev,
           dsPhanHoi: updatedReplies,
         };
       });
 
-      // Cập nhật bộ đếm ở danh sách bên trái nếu đang không mở thông báo đó
+      // Cập nhật bộ đếm tách biệt khỏi updater của selectedDetail (an toàn với StrictMode)
       setReplyCountMap((prev) => {
+        if (updatedCountForOpenDetail !== null) {
+          return { ...prev, [rootId]: updatedCountForOpenDetail };
+        }
         if (selectedDetail?.MaTB === rootId) return prev;
         const baseItem = filteredItems.find((i) => i.MaTB === rootId);
         const currentCount = prev[rootId] ?? baseItem?.SoPhanHoi ?? 0;
@@ -168,9 +169,7 @@ export default function ThongBaoList({
     };
 
     const handleDeleteNoti = ({ MaTB }: { MaTB: number }) => {
-      setSelectedDetail((prev) =>
-        prev?.MaTB === Number(MaTB) ? null : prev,
-      );
+      setSelectedDetail((prev) => (prev?.MaTB === Number(MaTB) ? null : prev));
     };
 
     socket.on("phan_hoi_thong_bao", handleNewReply);
@@ -225,28 +224,34 @@ export default function ThongBaoList({
     try {
       setSendingReply(true);
       setReplyMessage(null);
+      const rootId = selectedDetail.MaTB;
       const newReply = await thongBaoService.traLoiThongBao(
-        selectedDetail.MaTB,
-        replyText.trim(),
+        rootId,
+        replyText.trim()
       );
 
+      let nextCount: number | null = null;
       setSelectedDetail((prev) => {
         if (!prev) return null;
         const exists = prev.dsPhanHoi.some((r) => r.MaTB === newReply.MaTB);
         const updatedReplies = exists
           ? prev.dsPhanHoi
           : [...prev.dsPhanHoi, newReply];
-
-        setReplyCountMap((mapPrev) => ({
-          ...mapPrev,
-          [prev.MaTB]: updatedReplies.length,
-        }));
+        nextCount = updatedReplies.length;
 
         return {
           ...prev,
           dsPhanHoi: updatedReplies,
         };
       });
+
+      if (nextCount !== null) {
+        const finalCount = nextCount;
+        setReplyCountMap((mapPrev) => ({
+          ...mapPrev,
+          [rootId]: finalCount,
+        }));
+      }
 
       setReplyText("");
       setReplyMessage({
@@ -262,7 +267,7 @@ export default function ThongBaoList({
     }
   };
 
-  // Xác nhận xóa thông báo
+  // Xác nhận xóa thông báo (hiển thị rõ lỗi 409 Conflict từ Safe Delete nếu còn phản hồi con)
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return;
     try {
@@ -319,8 +324,8 @@ export default function ThongBaoList({
                       isSelected
                         ? "bg-[#00FFCC]/25 border-l-4 border-teal-500"
                         : isUnread
-                        ? "bg-[#00FFCC]/10 hover:bg-[#00FFCC]/20"
-                        : "bg-white hover:bg-slate-50"
+                          ? "bg-[#00FFCC]/10 hover:bg-[#00FFCC]/20"
+                          : "bg-white hover:bg-slate-50"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -400,8 +405,8 @@ export default function ThongBaoList({
             </div>
           ) : !selectedDetail ? (
             <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-              <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-[#00FFCC] flex items-center justify-center text-slate-700 mb-3 font-bold">
-                🔔
+              <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-teal-300 flex items-center justify-center text-teal-700 mb-3">
+                <Bell className="w-5 h-5" />
               </div>
               <p className="text-sm font-bold text-slate-800">
                 Chọn một thông báo để xem chi tiết
@@ -417,7 +422,7 @@ export default function ThongBaoList({
               <div className="p-5 bg-slate-50 border-b border-slate-200">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
                       {selectedDetail.TenLTB}
                     </span>
                     {selectedDetail.SoNguoiNhan !== undefined && (
@@ -535,7 +540,7 @@ export default function ThongBaoList({
                   <button
                     type="submit"
                     disabled={sendingReply || !replyText.trim()}
-                    className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold shrink-0 cursor-pointer transition"
+                    className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shrink-0 cursor-pointer transition"
                   >
                     {sendingReply ? "Đang gửi..." : "Gửi trả lời"}
                   </button>
@@ -548,7 +553,7 @@ export default function ThongBaoList({
 
       {/* Modal xác nhận xóa thông báo */}
       {deleteTarget && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <h3 className="text-sm font-bold text-slate-900">
@@ -576,7 +581,8 @@ export default function ThongBaoList({
                 <strong className="text-slate-900">
                   &ldquo;{deleteTarget.TieuDe}&rdquo;
                 </strong>
-                ? Hành động này không thể hoàn tác.
+                ? Nếu thông báo đang có phản hồi liên quan, hệ thống sẽ giữ lại
+                để bảo toàn lịch sử trao đổi.
               </p>
 
               <div className="flex items-center justify-end gap-2 pt-2">

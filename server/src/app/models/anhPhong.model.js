@@ -102,7 +102,7 @@ const AnhPhongModel = {
     return result.affectedRows > 0;
   },
 
-  // Đổi ảnh chính nguyên tử — xác minh ảnh thuộc phòng TRƯỚC khi hạ cờ ảnh chính cũ
+  // Đổi ảnh chính — xác minh ảnh thuộc phòng TRƯỚC khi hạ cờ ảnh chính cũ
   setMainImageAtomic: async (maPhong, maAnh, conn = null) => {
     const idPhong = Number(maPhong);
     const idAnh = Number(maAnh);

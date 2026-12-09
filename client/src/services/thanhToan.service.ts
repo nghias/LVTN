@@ -1,4 +1,5 @@
 // client/src/services/thanhToan.service.ts
+import { clearClientAuthToken, getClientAuthToken } from './auth.service';
 
 const RAW_ENV_URL =
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
@@ -15,6 +16,7 @@ export interface KhuTroOption {
 
 export interface ThongTinThanhToan {
   MaTT: number;
+  MaTTTT?: number;
   MaND: number;
   TenNganHang: string;
   STK: string;
@@ -28,6 +30,8 @@ export interface ThongTinThanhToan {
 export interface GiaoDichThanhToan {
   MaTT: number;
   MaHD: number;
+  NguoiXacNhan?: number | null;
+  TenNguoiXacNhan?: string | null;
   NgayTT: string;
   SoTien: number;
   PhuongThuc: 'ChuyenKhoan' | 'TienMat' | string;
@@ -42,13 +46,17 @@ export interface GiaoDichThanhToan {
   NgayTinhHoaDon?: string;
   TongTienHoaDon?: number;
   OrderCode?: number | null;
+  orderCode?: number | null;
+  isPayOSAuto?: boolean;
 }
 
 export interface HoaDonThanhToanItem {
   MaHD: number;
-  MaCS: number;
+  MaCS: number | null;
+  MaHDT?: number | null;
   MaPhong: number;
   MaGia: number;
+  SoNgayO?: number;
   TienPhong: number;
   TienDien: number;
   TienNuoc: number;
@@ -57,7 +65,9 @@ export interface HoaDonThanhToanItem {
   TongTien: number;
   TienDaTra: number;
   ConNo: number;
+  TienThua?: number;
   NgayTinh: string;
+  GhiChu?: string | null;
   TrangThaiThanhToan: 'ChuaThanhToan' | 'MotPhan' | 'DaThanhToan';
   CoGiaoDichChoXacNhan: boolean;
   MaKhu: number | null;
@@ -70,6 +80,8 @@ export interface HoaDonThanhToanItem {
 export interface PayOSQrData {
   MaTT: number;
   MaHD: number;
+  MaHDT?: number | null;
+  OrderCode?: number;
   orderCode: number;
   amount: number;
   description: string;
@@ -79,21 +91,31 @@ export interface PayOSQrData {
   accountName: string;
   bin?: string;
   thongTinNganHang?: ThongTinThanhToan | null;
+  payosCreated?: boolean;
   payosNote?: string;
 }
 
 export interface ApiResponse<T = any> {
   success: boolean;
+  httpStatus?: number;
+  code?: string;
   message?: string;
   data?: T;
   canEdit?: boolean;
   list?: ThongTinThanhToan[];
+  // Các trường dành cho phản hồi kiểm tra trạng thái PayOS tự động (giữ nguyên)
   paid?: boolean;
+  partialPaid?: boolean;
   status?: string;
+  orderCode?: number | null;
+  amountPaid?: number;
+  amountRemaining?: number;
+  newlyRecordedAmount?: number;
   tienDaTra?: number;
+  conNo?: number;
+  tienThua?: number;
 }
 
-// Hàm tiện ích tạo chuỗi Query Params
 const buildQueryString = (params?: Record<string, any>): string => {
   if (!params) return '';
   const searchParams = new URLSearchParams();
@@ -106,31 +128,39 @@ const buildQueryString = (params?: Record<string, any>): string => {
   return query ? `?${query}` : '';
 };
 
-// Hàm gọi API dùng chung bằng fetch kèm Cookie xác thực
 const requestThanhToan = async <T = any>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> => {
   try {
+    const token = getClientAuthToken();
     const res = await fetch(`${THANH_TOAN_API_URL}${endpoint}`, {
       ...options,
       credentials: 'include',
+      cache: 'no-store',
       headers: {
         'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options.headers || {}),
       },
     });
+
+    if (res.status === 401) {
+      clearClientAuthToken();
+    }
 
     const json = await res.json().catch(() => null);
     if (!json) {
       return {
         success: false,
+        httpStatus: res.status,
         message: 'Phản hồi từ máy chủ không hợp lệ.',
       };
     }
 
     return {
       ...json,
+      httpStatus: res.status,
       success: Boolean(res.ok && json.success !== false),
       message: json.message,
       data: json.data,
@@ -153,6 +183,7 @@ export const thanhToanService = {
 
   // 2. Cập nhật thông tin tài khoản nhận thanh toán & cấu hình khóa PayOS (Chỉ Chủ trọ mới có quyền)
   updateThongTinThanhToan: async (payload: {
+    MaTTTT?: number;
     MaTT?: number;
     TenNganHang: string;
     STK: string;
@@ -193,15 +224,19 @@ export const thanhToanService = {
     }>(`/hoa-don/${maHD}`, { method: 'GET' });
   },
 
-  // 5. Tạo giao dịch chuyển khoản & sinh mã QR tự động qua PayOS
-  taoLinkPayOS: async (payload: { MaHD: number; SoTien?: number }) => {
+  // 5. Tạo giao dịch chuyển khoản & sinh mã QR tự động qua PayOS (Giữ nguyên 100%)
+  taoLinkPayOS: async (payload: {
+    MaHD: number;
+    SoTien?: number;
+    forceNew?: boolean;
+  }) => {
     return requestThanhToan<PayOSQrData>('/tao-link-payos', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
 
-  // 6. Kiểm tra trạng thái thanh toán tự động từ PayOS theo MaTT
+  // 6. Kiểm tra trạng thái thanh toán tự động từ PayOS theo MaTT (Giữ nguyên 100%)
   kiemTraPayOS: async (maTT: number | string) => {
     return requestThanhToan(`/kiem-tra-payos/${maTT}`, {
       method: 'GET',
@@ -250,6 +285,13 @@ export const thanhToanService = {
     }>(`/duyet/${maTT}`, {
       method: 'PUT',
       body: JSON.stringify(payload),
+    });
+  },
+
+  // 10. Xóa an toàn giao dịch thanh toán (Safe Referential-Check Delete -> 409 Conflict nếu đã xác nhận)
+  deleteGiaoDich: async (maTT: number | string) => {
+    return requestThanhToan<null>(`/${maTT}`, {
+      method: 'DELETE',
     });
   },
 };

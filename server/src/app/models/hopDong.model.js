@@ -1,6 +1,29 @@
 // server/src/app/models/hopDong.model.js
 const db = require('../../database/db');
 const { getTodayVN } = require('../../utils/tamTru.util');
+const { decryptAES } = require('../../utils/crypto.util');
+
+const safeDecrypt = (value) => {
+  if (value === null || value === undefined || value === '') return value;
+  const str = String(value).trim();
+  if (!str) return value;
+  try {
+    return decryptAES(str);
+  } catch {
+    return str;
+  }
+};
+
+const decryptFields = (row, fields = []) => {
+  if (!row || typeof row !== 'object') return row;
+  const out = { ...row };
+  for (const field of fields) {
+    if (field in out && out[field]) {
+      out[field] = safeDecrypt(out[field]);
+    }
+  }
+  return out;
+};
 
 const HopDongModel = {
   // =========================================================================
@@ -33,7 +56,8 @@ const HopDongModel = {
               DATE_FORMAT(h.NgayKy, '%Y-%m-%d') AS NgayKy,
               DATE_FORMAT(h.NgayKetThucThucTe, '%Y-%m-%d') AS NgayKetThucThucTe,
               p.MaKhu, p.TenPhong, p.SoNguoiToiDa, p.Gia AS GiaPhongHienTai,
-              kt.TenKhu, kt.MaND AS MaQuanLyKhu
+              p.TrangThai AS TrangThaiPhong,
+              kt.TenKhu, kt.MaND AS MaQuanLyKhu, kt.TrangThai AS TrangThaiKhu
        FROM HopDongThue h
        INNER JOIN Phong p ON h.MaPhong = p.MaPhong
        INNER JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
@@ -68,9 +92,9 @@ const HopDongModel = {
 
   getNguoiDungById: async (maND, conn = db) => {
     const [rows] = await conn.execute(
-      `SELECT MaND, TenTK, Quyen, TrangThai, DeletedAt
+      `SELECT MaND, TenTK, Quyen, TrangThai
        FROM NguoiDung
-       WHERE MaND = ? AND DeletedAt IS NULL
+       WHERE MaND = ?
        LIMIT 1`,
       [Number(maND)]
     );
@@ -81,9 +105,11 @@ const HopDongModel = {
     if (!Array.isArray(ids) || ids.length === 0) return [];
     const placeholders = ids.map(() => '?').join(',');
     const [rows] = await conn.execute(
-      `SELECT MaND, Quyen, TrangThai, DeletedAt
-       FROM NguoiDung
-       WHERE MaND IN (${placeholders})`,
+      `SELECT nd.MaND, nd.TenTK, nd.Quyen, nd.TrangThai,
+              COALESCE(tt.HoTen, nd.TenTK) AS HoTen
+       FROM NguoiDung nd
+       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+       WHERE nd.MaND IN (${placeholders})`,
       ids.map(Number)
     );
     return rows;
@@ -98,7 +124,7 @@ const HopDongModel = {
       `SELECT 1
        FROM Phong p
        INNER JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
-       WHERE p.MaPhong = ? AND kt.MaND = ? AND p.DeletedAt IS NULL AND kt.DeletedAt IS NULL
+       WHERE p.MaPhong = ? AND kt.MaND = ?
        LIMIT 1`,
       [Number(maPhong), Number(maND)]
     );
@@ -155,8 +181,8 @@ const HopDongModel = {
     const placeholders = sortedIds.map(() => '?').join(',');
     const lockSql = forUpdate ? 'FOR UPDATE' : '';
     const [rows] = await conn.execute(
-      `SELECT p.MaPhong, p.MaKhu, p.TenPhong, p.Gia, p.SoNguoiToiDa, p.TrangThai, p.DeletedAt,
-              kt.TenKhu, kt.TrangThai AS TrangThaiKhu, kt.DeletedAt AS DeletedAtKhu
+      `SELECT p.MaPhong, p.MaKhu, p.TenPhong, p.Gia, p.SoNguoiToiDa, p.TrangThai,
+              kt.TenKhu, kt.TrangThai AS TrangThaiKhu
        FROM Phong p
        INNER JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
        WHERE p.MaPhong IN (${placeholders})
@@ -242,31 +268,60 @@ const HopDongModel = {
     };
   },
 
-  findFirstLinkedRecordsForDelete: async (maHDT, conn = db) => {
+  // Kiểm tra toàn bộ 4 nhóm ràng buộc tham chiếu trước khi xóa hẳn hợp đồng (V2-Clean Safe Delete)
+  getDeleteBlockers: async (maHDT, conn = db) => {
     const id = Number(maHDT);
-    const [[childRows], [hoaDonRows], [datPhongRows], [tamTruRows]] =
-      await Promise.all([
-        conn.execute(`SELECT MaHDT FROM HopDongThue WHERE MaHDTCu = ? LIMIT 1`, [id]),
-        conn.execute(`SELECT MaHD FROM HoaDon WHERE MaHDT = ? LIMIT 1`, [id]),
-        conn.execute(`SELECT MaDP FROM DatPhong WHERE MaHDT = ? LIMIT 1`, [id]),
-        conn.execute(
-          `SELECT ct.MaND, h.TrangThai, COALESCE(tt.HoTen, nd.TenTK) AS HoTen
-           FROM ChiTietHopDongThue ct
-           INNER JOIN HoSoTamTru h ON h.MaCTHDT = ct.MaCTHDT
-           INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
-           LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
-           WHERE ct.MaHDT = ?
-             AND h.TrangThai IN ('DaDangKy', 'DaGiaHan', 'CanXoaTamTru', 'DaHuyTamTru')
-           LIMIT 1`,
-          [id]
-        ),
-      ]);
+
+    const [childRows] = await conn.execute(
+      `SELECT MaHDT, LoaiLienKet, TrangThai
+       FROM HopDongThue
+       WHERE MaHDTCu = ?
+       ORDER BY MaHDT ASC`,
+      [id]
+    );
+
+    const [hoaDonRows] = await conn.execute(
+      `SELECT COUNT(*) AS cnt FROM HoaDon WHERE MaHDT = ?`,
+      [id]
+    );
+
+    const [datPhongRows] = await conn.execute(
+      `SELECT COUNT(*) AS cnt FROM DatPhong WHERE MaHDT = ?`,
+      [id]
+    );
+
+    const [tamTruRows] = await conn.execute(
+      `SELECT
+         h.TrangThai,
+         COALESCE(tt.HoTen, nd.TenTK) AS HoTen
+       FROM ChiTietHopDongThue ct
+       INNER JOIN HoSoTamTru h ON h.MaCTHDT = ct.MaCTHDT
+       INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
+       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+       WHERE ct.MaHDT = ?
+         AND h.TrangThai <> 'ChuaDangKy'`,
+      [id]
+    );
 
     return {
-      childContract: childRows[0] || null,
-      hoaDon: hoaDonRows[0] || null,
-      datPhong: datPhongRows[0] || null,
-      registeredTamTru: tamTruRows[0] || null,
+      childContracts: childRows,
+      soHopDongNoiTiep: childRows.length,
+      soHoaDon: Number(hoaDonRows[0]?.cnt || 0),
+      soDatPhong: Number(datPhongRows[0]?.cnt || 0),
+      soHoSoTamTruDaPhatSinh: tamTruRows.length,
+      danhSachTamTruDaPhatSinh: tamTruRows,
+    };
+  },
+
+  // Giữ alias tương thích ngược nếu có nơi gọi tên cũ
+  findFirstLinkedRecordsForDelete: async (maHDT, conn = db) => {
+    const blockers = await HopDongModel.getDeleteBlockers(maHDT, conn);
+    return {
+      childContract: blockers.childContracts[0] || null,
+      hoaDon: blockers.soHoaDon > 0 ? { cnt: blockers.soHoaDon } : null,
+      datPhong: blockers.soDatPhong > 0 ? { cnt: blockers.soDatPhong } : null,
+      registeredTamTru: blockers.danhSachTamTruDaPhatSinh[0] || null,
+      ...blockers,
     };
   },
 
@@ -376,7 +431,7 @@ const HopDongModel = {
     `;
 
     const [rows] = await db.execute(sql, params);
-    return rows;
+    return rows.map((row) => decryptFields(row, ['SDTDaiDien', 'CCCDDaiDien']));
   },
 
   getChiTietBaseById: async (maHDT) => {
@@ -400,8 +455,6 @@ const HopDongModel = {
         hdt.SoTienKhauTruCoc,
         hdt.LyDoKetThuc,
         hdt.TrangThai,
-        hdt.CreatedAt,
-        hdt.UpdatedAt,
         p.TenPhong, p.DienTich, p.TrangThai AS TrangThaiPhong,
         kt.MaKhu, kt.TenKhu, kt.DiaChi AS DiaChiKhuTro,
         chuTro.MaND AS MaChuTro,
@@ -425,7 +478,14 @@ const HopDongModel = {
       LIMIT 1`,
       [Number(maHDT)]
     );
-    return rows[0] || null;
+    if (!rows[0]) return null;
+    return decryptFields(rows[0], [
+      'CCCDChuTro',
+      'NoiCapChuTro',
+      'SDTChuTro',
+      'EmailChuTro',
+      'DiaChiChuTro',
+    ]);
   },
 
   getThongTinNganHangChuTro: async (maChuTro) => {
@@ -433,8 +493,8 @@ const HopDongModel = {
       `SELECT tt.TenNganHang, tt.STK, tt.ChuTaiKhoan
        FROM ThongTinThanhToan tt
        INNER JOIN NguoiDung nd ON tt.MaND = nd.MaND
-       WHERE (tt.MaND = ? OR nd.Quyen = 'ChuTro') AND nd.DeletedAt IS NULL
-       ORDER BY (tt.MaND = ?) DESC, (nd.MaND = 1) DESC, tt.MaTTTT ASC
+       WHERE tt.MaND = ? OR nd.Quyen = 'ChuTro'
+       ORDER BY (tt.MaND = ?) DESC, (nd.TrangThai = 'HoatDong') DESC, tt.MaTTTT ASC
        LIMIT 1`,
       [Number(maChuTro), Number(maChuTro)]
     );
@@ -443,10 +503,10 @@ const HopDongModel = {
 
   getTienIchByMaPhong: async (maPhong) => {
     const [rows] = await db.execute(
-      `SELECT ti.MaTI, ti.TenTI, ti.MoTa
+      `SELECT ti.MaTI, ti.TenTI, ti.MoTa, ti.TrangThai
        FROM ChiTietTienIch ctti
        INNER JOIN TienIch ti ON ctti.MaTI = ti.MaTI
-       WHERE ctti.MaPhong = ? AND ti.DeletedAt IS NULL`,
+       WHERE ctti.MaPhong = ?`,
       [Number(maPhong)]
     );
     return rows;
@@ -480,7 +540,9 @@ const HopDongModel = {
   getHoaDonMoiNhatByMaHDT: async (maHDT) => {
     const [rows] = await db.execute(
       `SELECT
-         hd.*,
+         hd.MaHD, hd.MaCS, hd.MaHDT, hd.MaGia, hd.SoNgayO,
+         hd.TienPhong, hd.TienDien, hd.TienNuoc, hd.TienPhuPhi,
+         hd.TienPhatSinh, hd.TongTien, hd.TienDaTra, hd.GhiChu,
          DATE_FORMAT(hd.NgayTinh, '%Y-%m-%d') AS NgayTinh,
          csdn.SoDienCu, csdn.SoDienMoi, csdn.SoNuocCu, csdn.SoNuocMoi,
          DATE_FORMAT(csdn.NgayGhi, '%Y-%m-%d') AS NgayGhi,
@@ -513,7 +575,7 @@ const HopDongModel = {
         ) AS ChiSoNuocGanNhat
       FROM Phong p
       INNER JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
-      WHERE p.DeletedAt IS NULL AND kt.DeletedAt IS NULL AND kt.TrangThai = 'HoatDong'
+      WHERE kt.TrangThai = 'HoatDong'
     `;
     const params = [];
     if (quyen && quyen !== 'ChuTro') {
@@ -535,10 +597,12 @@ const HopDongModel = {
         ttcn.NoiCap, ttcn.NamSinh, ttcn.SDT, ttcn.Email, ttcn.DiaChi, ttcn.NgheNghiep
       FROM NguoiDung nd
       LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
-      WHERE nd.Quyen = 'KhachThue' AND nd.DeletedAt IS NULL AND nd.TrangThai = 'HoatDong'
+      WHERE nd.Quyen = 'KhachThue' AND nd.TrangThai = 'HoatDong'
       ORDER BY ttcn.HoTen ASC, nd.MaND DESC
     `);
-    return rows;
+    return rows.map((row) =>
+      decryptFields(row, ['CCCD', 'NoiCap', 'SDT', 'Email', 'DiaChi'])
+    );
   },
 
   getPhiDichVuApDung: async (maND = null, quyen = '') => {
@@ -550,7 +614,7 @@ const HopDongModel = {
         dv.MoTa AS GhiChu, dv.MoTa
       FROM PhiDichVu dv
       LEFT JOIN KhuTro k ON dv.MaKhu = k.MaKhu
-      WHERE dv.DeletedAt IS NULL AND dv.TrangThai = 'DangApDung'
+      WHERE dv.TrangThai = 'DangApDung'
     `;
     const params = [];
     if (quyen && quyen !== 'ChuTro') {
@@ -681,7 +745,11 @@ const HopDongModel = {
     `;
 
     const [rows] = await db.execute(sql, params);
-    return rows.map((row) => ({ ...row, DaGuiYeuCauHuy: Boolean(row.DaGuiYeuCauHuy) }));
+    return rows.map((row) => ({
+      ...row,
+      SDTQuanLy: safeDecrypt(row.SDTQuanLy),
+      DaGuiYeuCauHuy: Boolean(row.DaGuiYeuCauHuy),
+    }));
   },
 
   getNguoiNhanYeuCauHuyHopDong: async (maHDT, excludeMaND) => {
@@ -696,12 +764,11 @@ const HopDongModel = {
       ),
       db.execute(
         `SELECT MaND FROM NguoiDung
-         WHERE Quyen = 'ChuTro' AND DeletedAt IS NULL AND TrangThai = 'HoatDong' AND MaND != ?`,
+         WHERE Quyen = 'ChuTro' AND TrangThai = 'HoatDong' AND MaND != ?`,
         [Number(excludeMaND)]
       ),
       db.execute(
         `SELECT MaLTB FROM LoaiThongBao
-         WHERE DeletedAt IS NULL
          ORDER BY CASE
            WHEN TenLTB LIKE '%hợp đồng%' OR TenLTB LIKE '%Hợp đồng%' THEN 0
            WHEN TenLTB LIKE '%phản ánh%' OR TenLTB LIKE '%sự cố%' OR TenLTB LIKE '%yêu cầu%' THEN 1
@@ -728,7 +795,7 @@ const HopDongModel = {
       tenPhong: khuRows[0]?.TenPhong || '',
       tenKhu: khuRows[0]?.TenKhu || '',
       tenNguoiGui: senderRows[0]?.HoTen || 'Khách thuê',
-      sdtNguoiGui: senderRows[0]?.SDT || '',
+      sdtNguoiGui: safeDecrypt(senderRows[0]?.SDT) || '',
     };
   },
 
@@ -919,7 +986,7 @@ const HopDongModel = {
 
   getPhongTrangThai: async (maPhong, conn = db) => {
     const [rows] = await conn.execute(
-      `SELECT TrangThai, DeletedAt FROM Phong WHERE MaPhong = ? LIMIT 1`,
+      `SELECT TrangThai FROM Phong WHERE MaPhong = ? LIMIT 1`,
       [Number(maPhong)]
     );
     return rows[0] || null;
@@ -990,8 +1057,7 @@ const HopDongModel = {
            GhiChu = COALESCE(CONCAT(GhiChu, ' | ', ?), ?)
        WHERE MaND = ?
          AND (MaKhu = ? OR MaKhu IS NULL)
-         AND TrangThai = 'HoatDong'
-         AND DeletedAt IS NULL`,
+         AND TrangThai = 'HoatDong'`,
       [lyDo, lyDo, Number(maND), Number(maKhu)]
     );
     return Number(res.affectedRows || 0);

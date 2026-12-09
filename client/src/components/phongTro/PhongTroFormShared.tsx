@@ -23,7 +23,7 @@ export function TienIchSelector({
       </label>
       {tienIchList.length === 0 ? (
         <p className="text-xs text-slate-400 italic">
-          Chưa có tiện ích nào đang hoạt động trong danh mục.
+          Chưa có tiện ích nào đang sử dụng trong danh mục.
         </p>
       ) : (
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -163,7 +163,7 @@ export function RoomImageManager({
                   className="w-full h-32 object-cover"
                 />
                 {existingImages.length > 0 && (
-                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-slate-900/80 text-[#00FFCC] text-[10px] font-bold">
+                  <span className="absolute top-2 left-2 px-2 py-0.5 rounded bg-[#00FFCC] text-slate-900 border border-teal-400 text-[10px] font-bold shadow-xs">
                     Ảnh mới
                   </span>
                 )}

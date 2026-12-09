@@ -60,11 +60,13 @@ const AuthService = {
       throw error;
     }
 
-    // Chặn tài khoản đã xóa mềm hoặc bị khóa/ngừng hoạt động
-    if (account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
-      const error = new Error(
-        'Tài khoản đã bị khóa hoặc ngừng hoạt động. Vui lòng liên hệ Chủ trọ!'
-      );
+    // Chỉ cho phép đăng nhập khi TrangThai = 'HoatDong'
+    if (account.TrangThai !== 'HoatDong') {
+      const message =
+        account.TrangThai === 'BiKhoa'
+          ? 'Tài khoản đã bị khóa. Vui lòng liên hệ Chủ trọ!'
+          : 'Tài khoản đã ngừng hoạt động. Vui lòng liên hệ Chủ trọ!';
+      const error = new Error(message);
       error.statusCode = 403;
       throw error;
     }
@@ -96,7 +98,7 @@ const AuthService = {
     }
 
     const account = await NguoiDungModel.findById(maND);
-    if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
+    if (!account || account.TrangThai !== 'HoatDong') {
       const error = new Error('Tài khoản không tồn tại hoặc đã bị thu hồi!');
       error.statusCode = 401;
       throw error;
@@ -106,7 +108,7 @@ const AuthService = {
     return mergeAccountAndProfile(account, profile);
   },
 
-  // 3. Đổi mật khẩu (tự động tăng TokenVersion +1 trong NguoiDungModel.updatePassword)
+  // 3. Đổi mật khẩu (tự động tăng TokenVersion + 1 để đăng xuất mọi thiết bị)
   changePassword: async (maND, matKhauCu, matKhauMoi) => {
     if (!STRONG_PASSWORD_REGEX.test(String(matKhauMoi || ''))) {
       const error = new Error(
@@ -117,7 +119,7 @@ const AuthService = {
     }
 
     const account = await NguoiDungModel.findById(maND);
-    if (!account || account.DeletedAt !== null || account.TrangThai !== 'HoatDong') {
+    if (!account || account.TrangThai !== 'HoatDong') {
       const error = new Error('Phiên đăng nhập không hợp lệ!');
       error.statusCode = 401;
       throw error;
@@ -142,6 +144,15 @@ const AuthService = {
       bumpTokenVersion: true,
     });
     return true;
+  },
+
+  // 4. Đăng xuất khỏi mọi thiết bị (tăng TokenVersion + 1)
+  logoutAllDevices: async (maND) => {
+    const id = Number(maND);
+    if (!Number.isInteger(id) || id <= 0) {
+      return false;
+    }
+    return NguoiDungModel.incrementTokenVersion(id);
   },
 };
 

@@ -7,8 +7,11 @@ import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
 import {
+  KhachThueAccountStatus,
   KhachThueItem,
   KhachThueService,
+  KhachThueStatusFilter,
+  SafeDeleteConflictError,
 } from '@/services/khachThue.service';
 
 interface KhuTroItem {
@@ -16,25 +19,10 @@ interface KhuTroItem {
   TenKhu: string;
 }
 
-type ViewTab = 'active' | 'archived';
-
 const getApiBaseUrl = () => {
   const raw = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
   const trimmed = raw.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
   return trimmed.endsWith('/api') ? trimmed : `${trimmed}/api`;
-};
-
-const formatDateTimeVN = (value?: string | null) => {
-  if (!value) return '—';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return String(value).slice(0, 10);
-  return d.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
 };
 
 const dedupeByMaND = (list: KhachThueItem[]) => {
@@ -48,16 +36,21 @@ const dedupeByMaND = (list: KhachThueItem[]) => {
   return Array.from(uniqueMap.values());
 };
 
+const STATUS_LABEL_MAP: Record<KhachThueAccountStatus, string> = {
+  HoatDong: 'Hoạt động',
+  BiKhoa: 'Bị khóa',
+  NgungHoatDong: 'Ngừng hoạt động',
+};
+
 export default function QuanLyKhachThuePage() {
   const { showSuccess, showError, showConfirm } = useAlertModal();
 
-  const [activeList, setActiveList] = useState<KhachThueItem[]>([]);
-  const [archivedList, setArchivedList] = useState<KhachThueItem[]>([]);
+  const [tenantList, setTenantList] = useState<KhachThueItem[]>([]);
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const [viewTab, setViewTab] = useState<ViewTab>('active');
   const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<KhachThueStatusFilter>('all');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
   // Modal cấp lại mật khẩu
@@ -66,7 +59,14 @@ export default function QuanLyKhachThuePage() {
   );
   const [newPassword, setNewPassword] = useState<string>('');
   const [submittingReset, setSubmittingReset] = useState<boolean>(false);
-  const [restoringId, setRestoringId] = useState<number | null>(null);
+
+  // Modal xử lý xung đột 409 khi xóa (gợi ý chuyển TrangThai)
+  const [conflictUser, setConflictUser] = useState<{
+    item: KhachThueItem;
+    message: string;
+    linkedItems: string[];
+  } | null>(null);
+  const [updatingStatusId, setUpdatingStatusId] = useState<number | null>(null);
 
   const fetchAllData = async () => {
     try {
@@ -84,9 +84,8 @@ export default function QuanLyKhachThuePage() {
       };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const [activeRes, archivedRes, khuRes] = await Promise.all([
-        KhachThueService.getList({ status: 'active' }),
-        KhachThueService.getList({ status: 'archived' }),
+      const [tenantsRes, khuRes] = await Promise.all([
+        KhachThueService.getList({ trangThai: 'all' }),
         fetch(`${getApiBaseUrl()}/khu-tro`, {
           method: 'GET',
           headers,
@@ -96,8 +95,7 @@ export default function QuanLyKhachThuePage() {
           .catch(() => ({ data: [] })),
       ]);
 
-      setActiveList(dedupeByMaND(activeRes));
-      setArchivedList(dedupeByMaND(archivedRes));
+      setTenantList(dedupeByMaND(tenantsRes));
 
       const listKhu = Array.isArray(khuRes?.data)
         ? khuRes.data
@@ -120,16 +118,16 @@ export default function QuanLyKhachThuePage() {
     fetchAllData();
   }, []);
 
-  const currentSourceList = viewTab === 'active' ? activeList : archivedList;
-
   const filteredList = useMemo(() => {
-    return currentSourceList.filter((item) => {
-      if (viewTab === 'active') {
-        if (selectedFilter === 'UNASSIGNED') {
-          if (item.MaPhong) return false;
-        } else if (selectedFilter !== 'ALL') {
-          if (String(item.MaKhu) !== selectedFilter) return false;
-        }
+    return tenantList.filter((item) => {
+      if (statusFilter !== 'all') {
+        if ((item.TrangThai || 'HoatDong') !== statusFilter) return false;
+      }
+
+      if (selectedFilter === 'UNASSIGNED') {
+        if (item.MaPhong) return false;
+      } else if (selectedFilter !== 'ALL') {
+        if (String(item.MaKhu) !== selectedFilter) return false;
       }
 
       if (!searchTerm.trim()) return true;
@@ -144,26 +142,57 @@ export default function QuanLyKhachThuePage() {
         (item.TenPhong || '').toLowerCase().includes(q)
       );
     });
-  }, [currentSourceList, viewTab, selectedFilter, searchTerm]);
+  }, [tenantList, statusFilter, selectedFilter, searchTerm]);
+
+  const handleChangeStatus = async (
+    item: KhachThueItem,
+    nextStatus: KhachThueAccountStatus
+  ) => {
+    try {
+      setUpdatingStatusId(item.MaND);
+      const res = await KhachThueService.updateTrangThai(item.MaND, nextStatus);
+      showSuccess(
+        res.message ||
+          `Đã cập nhật trạng thái của "${item.HoTen || item.TenTK}" sang "${
+            STATUS_LABEL_MAP[nextStatus]
+          }".`
+      );
+      setConflictUser(null);
+      await fetchAllData();
+    } catch (err: unknown) {
+      showError(
+        err instanceof Error
+          ? err.message
+          : 'Không thể cập nhật trạng thái tài khoản lúc này.'
+      );
+    } finally {
+      setUpdatingStatusId(null);
+    }
+  };
 
   const handleDelete = (item: KhachThueItem) => {
     showConfirm(
-      `Bạn có chắc chắn muốn xóa tài khoản khách thuê "${
+      `Bạn có chắc chắn muốn xóa vĩnh viễn tài khoản khách thuê "${
         item.HoTen || item.TenTK
-      }" không? Nếu tài khoản đã phát sinh hợp đồng hoặc dữ liệu liên kết, hệ thống sẽ chuyển vào mục Lưu trữ (có thể khôi phục) và thu hồi phiên đăng nhập ngay lập tức.`,
-      'Xác nhận xóa / lưu trữ tài khoản',
+      }" không? Hệ thống sẽ kiểm tra ràng buộc dữ liệu trước khi xóa.`,
+      'Xác nhận xóa tài khoản',
       () => {
         void (async () => {
           try {
             const res = await KhachThueService.delete(item.MaND);
             showSuccess(
-              res.message ||
-                (res.data?.mode === 'soft'
-                  ? 'Đã chuyển tài khoản khách thuê vào mục Lưu trữ!'
-                  : 'Đã xóa vĩnh viễn tài khoản khách thuê thành công!')
+              res.message || 'Đã xóa tài khoản khách thuê thành công!'
             );
-            fetchAllData();
+            await fetchAllData();
           } catch (err: unknown) {
+            if (err instanceof SafeDeleteConflictError) {
+              setConflictUser({
+                item,
+                message: err.message,
+                linkedItems: err.linkedItems,
+              });
+              return;
+            }
             showError(
               err instanceof Error
                 ? err.message
@@ -172,38 +201,7 @@ export default function QuanLyKhachThuePage() {
           }
         })();
       },
-      'Xác nhận',
-      'Hủy'
-    );
-  };
-
-  const handleRestore = (item: KhachThueItem) => {
-    showConfirm(
-      `Khôi phục tài khoản khách thuê "${
-        item.HoTen || item.TenTK
-      }" (${item.TenTK}) về trạng thái Đang hoạt động?`,
-      'Xác nhận khôi phục tài khoản',
-      () => {
-        void (async () => {
-          try {
-            setRestoringId(item.MaND);
-            const res = await KhachThueService.restore(item.MaND);
-            showSuccess(
-              res.message || 'Đã khôi phục tài khoản khách thuê thành công!'
-            );
-            await fetchAllData();
-          } catch (err: unknown) {
-            showError(
-              err instanceof Error
-                ? err.message
-                : 'Không thể khôi phục tài khoản lúc này.'
-            );
-          } finally {
-            setRestoringId(null);
-          }
-        })();
-      },
-      'Khôi phục',
+      'Xóa',
       'Hủy'
     );
   };
@@ -251,110 +249,87 @@ export default function QuanLyKhachThuePage() {
                   Quản Lý Hồ Sơ & Tài Khoản Khách Thuê
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Quản lý tài khoản đăng nhập, hồ sơ định danh cá nhân và danh sách tài khoản đã lưu trữ.
+                  Quản lý tài khoản đăng nhập, trạng thái hoạt động và hồ sơ định danh cá nhân.
                 </p>
               </div>
 
               <Link
                 href="/chuTro/khachThue/them"
-                className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8] text-center no-underline"
+                className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] px-5 py-2.5 text-xs font-bold text-slate-900 border border-teal-300 shadow-2xs transition text-center no-underline"
               >
-                Tạo tài khoản khách thuê
+                + Tạo tài khoản khách thuê
               </Link>
             </div>
 
-            {/* Tab chuyển đổi Đang hoạt động / Lưu trữ */}
-            <div className="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3">
-              <button
-                type="button"
-                onClick={() => setViewTab('active')}
-                className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer inline-flex items-center gap-2 ${
-                  viewTab === 'active'
-                    ? 'bg-slate-900 text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <span>Đang hoạt động</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    viewTab === 'active'
-                      ? 'bg-[#00FFCC] text-slate-900'
-                      : 'bg-slate-100 text-slate-600'
-                  }`}
-                >
-                  {activeList.length}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setViewTab('archived')}
-                className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer inline-flex items-center gap-2 ${
-                  viewTab === 'archived'
-                    ? 'bg-amber-500 text-white shadow-xs'
-                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                }`}
-              >
-                <span>Lưu trữ</span>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[11px] font-bold ${
-                    viewTab === 'archived'
-                      ? 'bg-white text-amber-700'
-                      : 'bg-amber-50 text-amber-700'
-                  }`}
-                >
-                  {archivedList.length}
-                </span>
-              </button>
-            </div>
-
-            {/* Các nút lọc theo cơ sở (chỉ hiện ở tab Đang hoạt động) */}
-            {viewTab === 'active' ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setSelectedFilter('ALL')}
-                  className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
-                    selectedFilter === 'ALL'
-                      ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
-                      : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
-                  }`}
-                >
-                  Tất cả trong quyền
-                </button>
-
-                {khuTroList.map((khu) => (
+            {/* Lọc theo trạng thái tài khoản (nền sáng) */}
+            <div className="flex flex-wrap items-center gap-2">
+              {(
+                [
+                  { key: 'all', label: 'Tất cả trạng thái' },
+                  { key: 'HoatDong', label: 'Hoạt động' },
+                  { key: 'BiKhoa', label: 'Bị khóa' },
+                  { key: 'NgungHoatDong', label: 'Ngừng hoạt động' },
+                ] as const
+              ).map((tab) => {
+                const active = statusFilter === tab.key;
+                return (
                   <button
-                    key={khu.MaKhu}
+                    key={tab.key}
                     type="button"
-                    onClick={() => setSelectedFilter(String(khu.MaKhu))}
+                    onClick={() => setStatusFilter(tab.key)}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
-                      selectedFilter === String(khu.MaKhu)
-                        ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                      active
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                         : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
-                    {khu.TenKhu}
+                    {tab.label}
                   </button>
-                ))}
+                );
+              })}
+            </div>
 
+            {/* Các nút lọc theo cơ sở */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSelectedFilter('ALL')}
+                className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
+                  selectedFilter === 'ALL'
+                    ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Tất cả trong quyền
+              </button>
+
+              {khuTroList.map((khu) => (
                 <button
+                  key={khu.MaKhu}
                   type="button"
-                  onClick={() => setSelectedFilter('UNASSIGNED')}
+                  onClick={() => setSelectedFilter(String(khu.MaKhu))}
                   className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
-                    selectedFilter === 'UNASSIGNED'
-                      ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                    selectedFilter === String(khu.MaKhu)
+                      ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
                       : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
-                  Chưa xếp phòng
+                  {khu.TenKhu}
                 </button>
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-xs text-amber-900">
-                Các tài khoản trong mục <strong>Lưu trữ</strong> đã bị ngừng hoạt động và thu hồi phiên đăng nhập để bảo toàn lịch sử hợp đồng, hóa đơn. Bạn có thể bấm <strong>Khôi phục</strong> nếu khách quay lại thuê phòng.
-              </div>
-            )}
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setSelectedFilter('UNASSIGNED')}
+                className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
+                  selectedFilter === 'UNASSIGNED'
+                    ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
+                    : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
+                }`}
+              >
+                Chưa xếp phòng
+              </button>
+            </div>
 
             {/* Thanh tìm kiếm */}
             <div className="bg-white rounded-2xl border border-slate-200/80 p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
@@ -370,7 +345,7 @@ export default function QuanLyKhachThuePage() {
                 <strong className="font-bold text-slate-900">
                   {filteredList.length}
                 </strong>{' '}
-                {viewTab === 'active' ? 'khách thuê' : 'tài khoản lưu trữ'}
+                khách thuê
               </div>
             </div>
 
@@ -381,9 +356,7 @@ export default function QuanLyKhachThuePage() {
               </div>
             ) : filteredList.length === 0 ? (
               <div className="bg-white rounded-2xl border border-slate-200/80 p-10 text-center text-xs text-slate-500">
-                {viewTab === 'active'
-                  ? 'Không tìm thấy khách thuê nào phù hợp với bộ lọc hiện tại.'
-                  : 'Chưa có tài khoản khách thuê nào trong mục Lưu trữ.'}
+                Không tìm thấy khách thuê nào phù hợp với bộ lọc hiện tại.
               </div>
             ) : (
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
@@ -395,15 +368,13 @@ export default function QuanLyKhachThuePage() {
                           Khách thuê
                         </th>
                         <th className="py-3.5 px-4 whitespace-nowrap">
-                          Tài khoản
+                          Tài khoản & Trạng thái
                         </th>
                         <th className="py-3.5 px-4 whitespace-nowrap">
                           Liên hệ & CCCD
                         </th>
                         <th className="py-3.5 px-4 whitespace-nowrap">
-                          {viewTab === 'active'
-                            ? 'Phòng / Cơ sở'
-                            : 'Trạng thái lưu trữ'}
+                          Phòng / Cơ sở
                         </th>
                         <th className="py-3.5 px-4 text-right whitespace-nowrap">
                           Thao tác
@@ -411,51 +382,66 @@ export default function QuanLyKhachThuePage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-xs">
-                      {filteredList.map((item) => (
-                        <tr
-                          key={item.MaND}
-                          className="hover:bg-slate-50/80 transition"
-                        >
-                          <td className="py-3.5 px-4">
-                            <div className="font-bold text-slate-900">
-                              {item.HoTen || 'Chưa cập nhật'}
-                            </div>
-                            <div className="text-xs text-slate-500 mt-0.5">
-                              {item.GioiTinh || '—'}{' '}
-                              {item.NamSinh ? `• Sinh năm ${item.NamSinh}` : ''}
-                              {item.NgheNghiep ? ` • ${item.NgheNghiep}` : ''}
-                            </div>
-                          </td>
+                      {filteredList.map((item) => {
+                        const currentStatus: KhachThueAccountStatus =
+                          (item.TrangThai as KhachThueAccountStatus) ||
+                          'HoatDong';
+                        const isBusy = updatingStatusId === item.MaND;
 
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <div className="flex flex-col items-start gap-1">
-                              <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 font-semibold text-xs">
-                                {item.TenTK}
-                              </span>
-                              {viewTab === 'active' &&
-                                item.TrangThai &&
-                                item.TrangThai !== 'HoatDong' && (
-                                  <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-bold text-[10px]">
-                                    {item.TrangThai === 'BiKhoa'
-                                      ? 'Đang bị khóa'
-                                      : 'Ngừng hoạt động'}
+                        return (
+                          <tr
+                            key={item.MaND}
+                            className="hover:bg-slate-50/80 transition"
+                          >
+                            <td className="py-3.5 px-4">
+                              <div className="font-bold text-slate-900">
+                                {item.HoTen || 'Chưa cập nhật'}
+                              </div>
+                              <div className="text-xs text-slate-500 mt-0.5">
+                                {item.GioiTinh || '—'}{' '}
+                                {item.NamSinh
+                                  ? `• Sinh năm ${item.NamSinh}`
+                                  : ''}
+                                {item.NgheNghiep
+                                  ? ` • ${item.NgheNghiep}`
+                                  : ''}
+                              </div>
+                            </td>
+
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <div className="flex flex-col items-start gap-1">
+                                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 font-semibold text-xs">
+                                  {item.TenTK}
+                                </span>
+                                {currentStatus === 'HoatDong' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                    Hoạt động
                                   </span>
                                 )}
-                            </div>
-                          </td>
+                                {currentStatus === 'BiKhoa' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200 font-bold text-[10px]">
+                                    Bị khóa
+                                  </span>
+                                )}
+                                {currentStatus === 'NgungHoatDong' && (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-[10px]">
+                                    Ngừng hoạt động
+                                  </span>
+                                )}
+                              </div>
+                            </td>
 
-                          <td className="py-3.5 px-4">
-                            <div className="font-semibold text-slate-800">
-                              SĐT: {item.SDT || '—'}
-                            </div>
-                            <div className="text-xs text-slate-500">
-                              CCCD: {item.CCCD || 'Chưa cập nhật'}
-                            </div>
-                          </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-semibold text-slate-800">
+                                SĐT: {item.SDT || '—'}
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                CCCD: {item.CCCD || 'Chưa cập nhật'}
+                              </div>
+                            </td>
 
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            {viewTab === 'active' ? (
-                              item.MaPhong ? (
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              {item.MaPhong ? (
                                 <div>
                                   <span className="px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-bold text-xs">
                                     {item.TenPhong}
@@ -468,28 +454,42 @@ export default function QuanLyKhachThuePage() {
                                 <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-semibold text-xs">
                                   Chưa xếp phòng
                                 </span>
-                              )
-                            ) : (
-                              <div>
-                                <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 font-bold text-xs">
-                                  Đã lưu trữ
-                                </span>
-                                <div className="text-[11px] text-slate-500 mt-1">
-                                  Ngày lưu: {formatDateTimeVN(item.DeletedAt)}
-                                </div>
-                              </div>
-                            )}
-                          </td>
+                              )}
+                            </td>
 
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            {viewTab === 'active' ? (
-                              <div className="inline-flex items-center justify-end gap-2">
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center justify-end gap-1.5">
                                 <Link
                                   href={`/chuTro/khachThue/sua/${item.MaND}`}
                                   className="px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs transition no-underline"
                                 >
                                   Sửa
                                 </Link>
+
+                                {currentStatus === 'HoatDong' ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleChangeStatus(item, 'BiKhoa')
+                                    }
+                                    className="px-3 py-1.5 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    Khóa TK
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() =>
+                                      void handleChangeStatus(item, 'HoatDong')
+                                    }
+                                    className="px-3 py-1.5 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                                  >
+                                    Mở khóa
+                                  </button>
+                                )}
+
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -500,6 +500,7 @@ export default function QuanLyKhachThuePage() {
                                 >
                                   Cấp lại MK
                                 </button>
+
                                 <button
                                   type="button"
                                   onClick={() => handleDelete(item)}
@@ -508,21 +509,10 @@ export default function QuanLyKhachThuePage() {
                                   Xóa
                                 </button>
                               </div>
-                            ) : (
-                              <button
-                                type="button"
-                                disabled={restoringId === item.MaND}
-                                onClick={() => handleRestore(item)}
-                                className="px-4 py-1.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 font-bold text-xs transition cursor-pointer disabled:opacity-50"
-                              >
-                                {restoringId === item.MaND
-                                  ? 'Đang khôi phục...'
-                                  : 'Khôi phục'}
-                              </button>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -538,7 +528,8 @@ export default function QuanLyKhachThuePage() {
                   Cấp lại mật khẩu cho {resetModalUser.HoTen}
                 </h3>
                 <p className="text-xs text-slate-500 mt-1">
-                  Tài khoản: <strong>{resetModalUser.TenTK}</strong> (mọi phiên đăng nhập cũ sẽ tự động đăng xuất)
+                  Tài khoản: <strong>{resetModalUser.TenTK}</strong> (mọi phiên
+                  đăng nhập cũ sẽ tự động đăng xuất)
                 </p>
 
                 <form
@@ -569,12 +560,68 @@ export default function QuanLyKhachThuePage() {
                     <button
                       type="submit"
                       disabled={submittingReset}
-                      className="px-5 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-xs font-bold text-slate-900 cursor-pointer disabled:opacity-50"
+                      className="px-5 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 text-xs font-bold text-slate-900 cursor-pointer disabled:opacity-50"
                     >
                       {submittingReset ? 'Đang lưu...' : 'Lưu mật khẩu mới'}
                     </button>
                   </div>
                 </form>
+              </div>
+            </div>
+          )}
+
+          {/* Modal Gợi ý chuyển trạng thái khi xóa gặp ràng buộc (409 Conflict) */}
+          {conflictUser && (
+            <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+              <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl border border-amber-200 space-y-4">
+                <div>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Không thể xóa tài khoản của {conflictUser.item.HoTen}
+                  </h3>
+                  <p className="text-xs text-slate-600 mt-1.5 leading-relaxed">
+                    {conflictUser.message}
+                  </p>
+                  {conflictUser.linkedItems.length > 0 && (
+                    <ul className="mt-2 list-disc list-inside text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1">
+                      {conflictUser.linkedItems.map((entry, idx) => (
+                        <li key={idx}>{entry}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConflictUser(null)}
+                    className="px-4 py-2 rounded-full border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100 cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingStatusId === conflictUser.item.MaND}
+                    onClick={() =>
+                      void handleChangeStatus(conflictUser.item, 'BiKhoa')
+                    }
+                    className="px-4 py-2 rounded-full bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Chuyển sang Bị khóa
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingStatusId === conflictUser.item.MaND}
+                    onClick={() =>
+                      void handleChangeStatus(
+                        conflictUser.item,
+                        'NgungHoatDong'
+                      )
+                    }
+                    className="px-4 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+                  >
+                    Chuyển Ngừng hoạt động
+                  </button>
+                </div>
               </div>
             </div>
           )}

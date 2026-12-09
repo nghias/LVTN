@@ -1,8 +1,9 @@
-// src/components/home/HomePageClient.tsx
+// client/src/components/home/HomePageClient.tsx
 "use client";
 
 import { useEffect, useState, useCallback, useMemo } from "react";
 import HomeHeader from "@/components/layout/homeHeader";
+import AppFooter from "@/components/layout/AppFooter";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import {
   HomeService,
@@ -23,7 +24,6 @@ import KhuTroSection from "@/components/home/KhuTroSection";
 import BangGiaSection from "@/components/home/BangGiaSection";
 import ContactRoomModal from "@/components/home/ContactRoomModal";
 import AiChatbotWidget from "@/components/home/AiChatbotWidget";
-import Appfooter from "@/components/layout/AppFooter";
 
 export interface HomePageClientProps {
   initialTinDangList: TinDangItem[];
@@ -139,7 +139,14 @@ export default function HomePageClient({
   };
 
   const scrollToSection = (id: string) => {
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" });
+    const target =
+      document.getElementById(id) ||
+      (id === "danh-sach-phong"
+        ? document.getElementById("tin-dang")
+        : id === "tin-dang"
+          ? document.getElementById("danh-sach-phong")
+          : null);
+    target?.scrollIntoView({ behavior: "smooth" });
   };
 
   const handleCopyPhone = (phone: string, tenQuanLy: string) => {
@@ -181,14 +188,13 @@ export default function HomePageClient({
           onChangeDienTich={setSelectedDienTich}
           onResetFilters={handleResetFilters}
           onSelectContactRoom={setContactRoom}
-
         />
 
         <KhuTroSection
           khuTroList={khuTroList}
           onSelectKhuAndScroll={(maKhu) => {
             setSelectedKhu(maKhu);
-            scrollToSection("danh-sach-phong");
+            scrollToSection("tin-dang");
           }}
         />
 
@@ -215,7 +221,7 @@ export default function HomePageClient({
         giaDienNuoc={giaDienNuoc}
       />
 
-      <Appfooter />
+      <AppFooter />
     </div>
   );
 }

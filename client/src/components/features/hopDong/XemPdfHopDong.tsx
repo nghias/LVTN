@@ -56,8 +56,8 @@ export default function XemPdfHopDongModal({
 
   if (dangTai) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50">
-        <div className="rounded-2xl border border-emerald-200 bg-white px-6 py-4 text-sm font-semibold text-[#059669] shadow-lg">
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-[1px]">
+        <div className="rounded-2xl border border-teal-200 bg-white px-6 py-4 text-sm font-semibold text-teal-800 shadow-lg">
           Đang tải bản xem PDF hợp đồng #{maHDT}...
         </div>
       </div>

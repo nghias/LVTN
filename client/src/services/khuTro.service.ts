@@ -1,14 +1,16 @@
 // client/src/services/khuTro.service.ts
 import { ApiResponse } from '../types/auth.type';
 import {
-  ArchiveStatusFilter,
-  DeleteModeResult,
   KhuTroCreatePayload,
   KhuTroItem,
+  KhuTroStatus,
   KhuTroUpdatePayload,
   QuanLyUserItem,
+  SafeDeleteConflictError,
 } from '../types/phongTro.type';
 import { clearClientAuthToken, getClientAuthToken } from './auth.service';
+
+export { SafeDeleteConflictError };
 
 const RAW_API_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
@@ -45,6 +47,18 @@ async function requestKhuTro<T>(
     message: 'Phản hồi từ máy chủ không hợp lệ!',
   }));
 
+  if (res.status === 409 && data.code === 'REFERENTIAL_CONFLICT') {
+    throw new SafeDeleteConflictError(
+      data.message ||
+        'Không thể xóa cơ sở vì đang có dữ liệu liên quan. Bạn có thể chuyển cơ sở sang trạng thái Ngừng hoạt động.',
+      {
+        code: data.code,
+        suggestedTrangThai: data.suggestedTrangThai || 'NgungHoatDong',
+        linkedCounts: data.linkedCounts,
+      }
+    );
+  }
+
   if (!res.ok || !data.success) {
     throw new Error(data.message || 'Thao tác thất bại!');
   }
@@ -53,9 +67,11 @@ async function requestKhuTro<T>(
 }
 
 export const KhuTroService = {
-  getList: (params?: { status?: ArchiveStatusFilter }) => {
+  getList: (params?: { trangThai?: KhuTroStatus | 'ALL' | '' }) => {
     const query = new URLSearchParams();
-    if (params?.status) query.set('status', params.status);
+    if (params?.trangThai && params.trangThai !== 'ALL') {
+      query.set('trangThai', params.trangThai);
+    }
     const qs = query.toString() ? `?${query.toString()}` : '';
     return requestKhuTro<ApiResponse<KhuTroItem[]>>(qs);
   },
@@ -78,6 +94,12 @@ export const KhuTroService = {
       body: JSON.stringify(payload),
     }),
 
+  updateTrangThai: (maKhu: number, trangThai: KhuTroStatus) =>
+    requestKhuTro<ApiResponse<KhuTroItem>>(`/${maKhu}/trang-thai`, {
+      method: 'PATCH',
+      body: JSON.stringify({ TrangThai: trangThai }),
+    }),
+
   updateMatKhauCua: (maKhu: number, matKhau: string) =>
     requestKhuTro<ApiResponse<KhuTroItem>>(`/${maKhu}/mat-khau`, {
       method: 'PUT',
@@ -91,12 +113,7 @@ export const KhuTroService = {
     }),
 
   delete: (maKhu: number) =>
-    requestKhuTro<ApiResponse<DeleteModeResult>>(`/${maKhu}`, {
+    requestKhuTro<ApiResponse<null>>(`/${maKhu}`, {
       method: 'DELETE',
-    }),
-
-  restore: (maKhu: number) =>
-    requestKhuTro<ApiResponse<KhuTroItem>>(`/${maKhu}/restore`, {
-      method: 'PATCH',
     }),
 };

@@ -21,6 +21,7 @@ const TRANG_THAI_LOC_HOP_LE = [
   'DaChuyenPhong',
   'DaHuy',
 ];
+const TRANG_THAI_DA_DONG = ['HetHan', 'DaThanhLy', 'DaChuyenPhong', 'DaHuy'];
 const LOAI_LIEN_KET_HOP_LE = ['KhoiTao', 'GiaHan', 'DoiDaiDien', 'ChuyenPhong'];
 
 const GENERIC_SERVER_ERROR_MESSAGE =
@@ -94,6 +95,29 @@ function isInternalSystemError(error) {
 function handleHopDongError(res, req, context, error, extra = {}) {
   logServerError(context, req, error, extra);
 
+  if (error && error.code === 'REFERENTIAL_CONFLICT') {
+    const currentStatus = extra.currentTrangThai || null;
+    const isAlreadyClosed =
+      currentStatus && TRANG_THAI_DA_DONG.includes(currentStatus);
+    const suggestedTrangThai = isAlreadyClosed
+      ? null
+      : error.suggestedTrangThai ||
+        (currentStatus === 'ConHieuLuc' ? 'DaThanhLy' : 'DaHuy');
+
+    return res.status(409).json({
+      thanhCong: false,
+      code: 'REFERENTIAL_CONFLICT',
+      thongBao: isAlreadyClosed
+        ? error.message.replace(
+            /Vui lòng .*? để bảo toàn lịch sử đối soát\./,
+            'Hợp đồng này đã đóng và cần được lưu giữ để bảo toàn lịch sử đối soát.'
+          )
+        : error.message,
+      suggestedTrangThai,
+      details: error.details || null,
+    });
+  }
+
   if (error && error.code === 'UNPAID_DEBT_WARNING') {
     return res.status(409).json({
       thanhCong: false,
@@ -107,10 +131,20 @@ function handleHopDongError(res, req, context, error, extra = {}) {
     error &&
     (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
   ) {
+    const currentStatus = extra.currentTrangThai || null;
+    const isAlreadyClosed =
+      currentStatus && TRANG_THAI_DA_DONG.includes(currentStatus);
     return res.status(409).json({
       thanhCong: false,
+      code: 'REFERENTIAL_CONFLICT',
       thongBao:
-        'Không thể xóa hợp đồng vì đang có dữ liệu liên quan trong hệ thống.',
+        'Không thể xóa hẳn hợp đồng vì đang có dữ liệu liên quan trong hệ thống. Vui lòng thanh lý hoặc chuyển trạng thái Đã hủy để bảo toàn lịch sử.',
+      suggestedTrangThai: isAlreadyClosed
+        ? null
+        : currentStatus === 'ConHieuLuc'
+          ? 'DaThanhLy'
+          : 'DaHuy',
+      details: null,
     });
   }
 
@@ -209,7 +243,11 @@ async function requireManagerAndScope(req, res, maHDT = null, context = '') {
   }
 
   const nguoiDung = await HopDongModel.getNguoiDungById(currentMaND);
-  if (!nguoiDung || !['ChuTro', 'QuanLy'].includes(nguoiDung.Quyen)) {
+  if (
+    !nguoiDung ||
+    nguoiDung.TrangThai !== 'HoatDong' ||
+    !['ChuTro', 'QuanLy'].includes(nguoiDung.Quyen)
+  ) {
     res.status(403).json({
       thanhCong: false,
       thongBao: 'Bạn không có quyền thực hiện thao tác quản lý hợp đồng.',
@@ -262,22 +300,25 @@ function validateDanhSachThanhVien(danhSachTV, { ngayBD, ngayKT, trangThai }) {
     return 'Hợp đồng phải có ít nhất 1 khách thuê.';
   }
 
-  for (const tv of danhSachTV) {
+  for (let i = 0; i < danhSachTV.length; i++) {
+    const tv = danhSachTV[i];
+    const nhanTV = tv?.HoTen ? `"${tv.HoTen}"` : `thứ ${i + 1}`;
+
     if (!Number.isInteger(Number(tv?.MaND)) || Number(tv.MaND) <= 0) {
-      return 'Danh sách thành viên chứa mã khách thuê không hợp lệ.';
+      return `Thông tin khách thuê ở dòng ${i + 1} không hợp lệ.`;
     }
     if (tv.NgayVao && !isValidDateStr(tv.NgayVao)) {
-      return `Ngày vào của thành viên #${tv.MaND} không hợp lệ.`;
+      return `Ngày vào ở của thành viên ${nhanTV} không hợp lệ.`;
     }
     if (tv.NgayDi && !isValidDateStr(tv.NgayDi)) {
-      return `Ngày chuyển đi của thành viên #${tv.MaND} không hợp lệ.`;
+      return `Ngày chuyển đi của thành viên ${nhanTV} không hợp lệ.`;
     }
     const ngayVaoThucTe = tv.NgayVao || ngayBD;
     if (tv.NgayDi && tv.NgayDi < ngayVaoThucTe) {
-      return `Ngày chuyển đi của thành viên #${tv.MaND} không được nhỏ hơn Ngày vào (${ngayVaoThucTe}).`;
+      return `Ngày chuyển đi của thành viên ${nhanTV} không được nhỏ hơn Ngày vào (${ngayVaoThucTe}).`;
     }
     if (ngayVaoThucTe < ngayBD || ngayVaoThucTe > ngayKT) {
-      return `Ngày vào của thành viên #${tv.MaND} phải nằm trong thời hạn hợp đồng (${ngayBD} đến ${ngayKT}).`;
+      return `Ngày vào ở của thành viên ${nhanTV} phải nằm trong thời hạn hợp đồng (${ngayBD} đến ${ngayKT}).`;
     }
   }
 
@@ -307,7 +348,7 @@ async function guiThongBaoNhacXoaTamTru(
   try {
     const hdInfo = await HopDongModel.getHopDongCoBanById(maHDT);
     const chuTro = await TamTruModel.getThongTinChuTro();
-    const tenPhong = hdInfo?.TenPhong || `#${hdInfo?.MaPhong || ''}`;
+    const tenPhong = hdInfo?.TenPhong || 'đang cập nhật';
     const tenKhu = hdInfo?.TenKhu || '';
 
     const dsRecords = await Promise.all(
@@ -547,7 +588,7 @@ const HopDongController = {
       }
 
       const nguoiDung = await HopDongModel.getNguoiDungById(currentMaND);
-      if (!nguoiDung) {
+      if (!nguoiDung || nguoiDung.TrangThai !== 'HoatDong') {
         return res.status(401).json({
           thanhCong: false,
           thongBao: 'Phiên đăng nhập không hợp lệ, vui lòng đăng nhập lại.',
@@ -651,7 +692,7 @@ const HopDongController = {
       }
 
       const nguoiDung = await HopDongModel.getNguoiDungById(currentMaND);
-      if (!nguoiDung) {
+      if (!nguoiDung || nguoiDung.TrangThai !== 'HoatDong') {
         return res.status(401).json({
           thanhCong: false,
           thongBao: 'Phiên đăng nhập không hợp lệ, vui lòng đăng nhập lại.',
@@ -882,7 +923,7 @@ const HopDongController = {
         return res.status(400).json({
           thanhCong: false,
           thongBao:
-            'Phiên bản V2 không còn hỗ trợ chế độ tách nhiều hợp đồng riêng trên cùng 1 phòng. Vui lòng lập 1 hợp đồng chung và thêm thành viên ở ghép!',
+            'Hệ thống không hỗ trợ tách nhiều hợp đồng riêng trên cùng 1 phòng. Vui lòng lập 1 hợp đồng chung và thêm thành viên ở ghép!',
         });
       }
 
@@ -924,7 +965,7 @@ const HopDongController = {
         return res.status(400).json({
           thanhCong: false,
           thongBao:
-            'Trạng thái khi tạo mới hợp đồng chỉ được là ChoHieuLuc hoặc ConHieuLuc.',
+            'Trạng thái khi tạo mới hợp đồng chỉ được là "Chờ hiệu lực" hoặc "Còn hiệu lực".',
         });
       }
 
@@ -1275,7 +1316,7 @@ const HopDongController = {
       if (!Number.isInteger(maCTHDT) || maCTHDT <= 0) {
         return res.status(400).json({
           thanhCong: false,
-          thongBao: 'Mã chi tiết thành viên (MaCTHDT) không hợp lệ.',
+          thongBao: 'Thông tin thành viên cần rời phòng không hợp lệ.',
         });
       }
 
@@ -1305,7 +1346,7 @@ const HopDongController = {
       const result = await HopDongService.roiPhongThanhVien(maHDT, maCTHDT, {
         ngayDi: ngayDiFinal,
         thuHoiThe: ThuHoiThe !== false,
-        ghiChu: GhiChu ? sanitizeText(GhiChu, 500) : null,
+        ghiChu: GhiChu ? sanitizeText(GhiChu, 255) : null,
       });
 
       if (result.CanXoaTamTru) {
@@ -1769,8 +1810,9 @@ const HopDongController = {
     }
   },
 
-  // DELETE /api/hop-dong/xoa/:maHDT
+  // DELETE /api/hop-dong/xoa/:maHDT (Safe Referential-Check Delete)
   xoaHopDong: async (req, res) => {
+    let currentTrangThai = null;
     try {
       const maHDT = Number(req.params.maHDT);
       const auth = await requireManagerAndScope(
@@ -1780,6 +1822,8 @@ const HopDongController = {
         'HopDongController.xoaHopDong'
       );
       if (!auth) return;
+
+      currentTrangThai = auth.hopDong.TrangThai;
 
       const daXoa = await HopDongService.deleteHopDong(maHDT);
       if (!daXoa) {
@@ -1791,11 +1835,12 @@ const HopDongController = {
 
       return res.status(200).json({
         thanhCong: true,
-        thongBao: 'Đã xóa hợp đồng thành công!',
+        thongBao: `Đã xóa hợp đồng #${maHDT} thành công!`,
       });
     } catch (error) {
       return handleHopDongError(res, req, 'HopDongController.xoaHopDong', error, {
         maHDT: req.params.maHDT,
+        currentTrangThai,
       });
     }
   },

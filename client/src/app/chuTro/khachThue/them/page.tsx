@@ -58,7 +58,10 @@ export default function ThemKhachThuePage() {
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Hãy sao chép thông tin đăng nhập dưới đây để gửi cho{' '}
-                  <strong className="text-slate-800">{createdAccount.hoTen}</strong>.
+                  <strong className="text-slate-800">
+                    {createdAccount.hoTen}
+                  </strong>
+                  .
                 </p>
               </div>
             </div>
@@ -77,7 +80,7 @@ export default function ThemKhachThuePage() {
                     onClick={() =>
                       handleCopy('tên đăng nhập', createdAccount.tenTK)
                     }
-                    className="px-3 py-1.5 rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shrink-0 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 text-slate-900 text-xs font-bold shrink-0 cursor-pointer"
                   >
                     Copy
                   </button>
@@ -133,7 +136,7 @@ export default function ThemKhachThuePage() {
                 <button
                   type="button"
                   onClick={() => router.push('/chuTro/khachThue')}
-                  className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
+                  className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
                 >
                   Về danh sách Khách thuê
                 </button>
@@ -163,14 +166,19 @@ export default function ThemKhachThuePage() {
                   });
                 } else {
                   showSuccess(
-                    res.message || 'Tạo tài khoản và hồ sơ khách thuê thành công!',
+                    res.message ||
+                      'Tạo tài khoản và hồ sơ khách thuê thành công!',
                     'Thành công',
                     1.5,
                     () => router.push('/chuTro/khachThue')
                   );
                 }
-              } catch (err: any) {
-                showError(err?.message || 'Tạo tài khoản khách thuê thất bại!');
+              } catch (err: unknown) {
+                showError(
+                  err instanceof Error
+                    ? err.message
+                    : 'Tạo tài khoản khách thuê thất bại!'
+                );
               } finally {
                 setSubmitting(false);
               }

@@ -59,6 +59,23 @@ const formatMonthVN = (ym?: string) => {
   return parts.length === 2 ? `${parts[1]}/${parts[0]}` : ym;
 };
 
+const getTamTruDisplay = (trangThai?: string | null) => {
+  const raw = String(trangThai || 'ChuaDangKy');
+  if (raw === 'DaGiaHan') {
+    return { label: 'Đã gia hạn', className: 'text-teal-700' };
+  }
+  if (raw === 'DaDangKy' || raw === '1') {
+    return { label: 'Đã đăng ký', className: 'text-teal-700' };
+  }
+  if (raw === 'HetHan') {
+    return { label: 'Hết hạn', className: 'text-red-600' };
+  }
+  if (raw === 'ChoDuyet') {
+    return { label: 'Chờ duyệt', className: 'text-amber-600' };
+  }
+  return { label: 'Chưa đăng ký', className: 'text-slate-700' };
+};
+
 export default function ThongKeNguoiThuePage() {
   const { showError } = useAlertModal();
   const showErrorRef = useRef(showError);
@@ -84,7 +101,6 @@ export default function ThongKeNguoiThuePage() {
       try {
         setLoading(true);
         let token: string | null = null;
-        let storedMaND = '';
 
         if (typeof window !== 'undefined') {
           token =
@@ -96,22 +112,6 @@ export default function ThongKeNguoiThuePage() {
           if (!token) {
             const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
             token = match ? decodeURIComponent(match[1]) : null;
-          }
-
-          const rawUser =
-            localStorage.getItem('user') ||
-            localStorage.getItem('userProfile') ||
-            sessionStorage.getItem('user');
-          if (rawUser) {
-            try {
-              const parsed = JSON.parse(rawUser);
-              const u = parsed?.user || parsed;
-              if (u?.MaND || u?.maND) {
-                storedMaND = String(u.MaND || u.maND);
-              }
-            } catch {
-              // Bỏ qua nếu không phải JSON
-            }
           }
         }
 
@@ -128,7 +128,6 @@ export default function ThongKeNguoiThuePage() {
         const denVal =
           paramsObj?.denThang !== undefined ? paramsObj.denThang : denThang;
 
-        if (storedMaND) query.set('maND', storedMaND);
         if (soThangVal) query.set('soThang', soThangVal);
         if (tuVal) query.set('tuThang', tuVal);
         if (denVal) query.set('denThang', denVal);
@@ -208,6 +207,7 @@ export default function ThongKeNguoiThuePage() {
   const phongList: any[] = stats?.boLoc?.phongList || [];
   const hopDong = stats?.hopDongHienTai || null;
   const phongHienTai = hopDong || phongList[0] || null;
+  const tamTruInfo = getTamTruDisplay(tongQuan.trangThaiTamTru);
 
   const maxChiPhi = Math.max(
     1,
@@ -225,7 +225,7 @@ export default function ThongKeNguoiThuePage() {
   return (
     <ProtectedRoute allowedRoles={['KhachThue']}>
       {(user) => (
-        <div className="min-h-screen bg-white text-slate-900 flex flex-col">
+        <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
           <NguoiThueHeader user={user} />
 
           <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
@@ -261,7 +261,7 @@ export default function ThongKeNguoiThuePage() {
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                       presetMonths === btn.val
                         ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
-                        : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                        : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
                     {btn.label}
@@ -273,7 +273,7 @@ export default function ThongKeNguoiThuePage() {
             {/* Thanh lọc khoảng tháng tùy chỉnh */}
             <form
               onSubmit={handleApplyCustomRange}
-              className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 sm:p-4 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3"
+              className="bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3"
             >
               <div className="flex flex-1 flex-col sm:flex-row items-stretch sm:items-center gap-3">
                 <div className="flex items-center gap-2 flex-1">
@@ -288,7 +288,7 @@ export default function ThongKeNguoiThuePage() {
                         e.target.value || getDefaultMonthRange(6).tuThang;
                       setTuThang(val);
                     }}
-                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC] transition"
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC] transition"
                   />
                 </div>
 
@@ -304,7 +304,7 @@ export default function ThongKeNguoiThuePage() {
                         e.target.value || getDefaultMonthRange(6).denThang;
                       setDenThang(val);
                     }}
-                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC] transition"
+                    className="flex-1 px-3.5 py-2 rounded-xl border border-slate-300 text-xs font-bold text-slate-800 bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC] transition"
                   />
                 </div>
               </div>
@@ -385,11 +385,8 @@ export default function ThongKeNguoiThuePage() {
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
                   Tạm trú:{' '}
-                  <strong className="text-teal-700">
-                    {tongQuan.trangThaiTamTru === 'DaDangKy' ||
-                    tongQuan.trangThaiTamTru === '1'
-                      ? 'Đã đăng ký'
-                      : 'Chưa đăng ký'}
+                  <strong className={tamTruInfo.className}>
+                    {tamTruInfo.label}
                   </strong>
                 </div>
               </div>

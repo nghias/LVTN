@@ -31,7 +31,7 @@ function logServerError(context, req, error, extra = {}) {
       message: error?.message || String(error),
       extra,
       stack: error?.stack || null,
-    })
+    }),
   );
 }
 
@@ -59,6 +59,7 @@ function handleServiceError(res, req, context, error, extra = {}) {
   if (error && (error.code === "ER_DUP_ENTRY" || error.errno === 1062)) {
     return res.status(409).json({
       success: false,
+      code: "CONFLICT_DUPLICATE",
       message: "Dữ liệu thẻ đã tồn tại trong hệ thống.",
     });
   }
@@ -67,9 +68,11 @@ function handleServiceError(res, req, context, error, extra = {}) {
     error &&
     (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)
   ) {
-    return res.status(400).json({
+    return res.status(409).json({
       success: false,
-      message: "Không thể xóa vì bản ghi đang có dữ liệu liên quan.",
+      code: "CONFLICT_REFERENCED",
+      message:
+        "Không thể xóa thẻ vì đã phát sinh lịch sử quẹt thẻ. Vui lòng chuyển sang Thu hồi hoặc Bị khóa.",
     });
   }
 
@@ -83,6 +86,7 @@ function handleServiceError(res, req, context, error, extra = {}) {
   const status = Number(error.statusCode || error.status);
   return res.status(status).json({
     success: false,
+    ...(error.code ? { code: error.code } : {}),
     message: error.message || GENERIC_SERVER_ERROR_MESSAGE,
   });
 }
@@ -136,7 +140,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.iotXacNhanGhi",
-        error
+        error,
       );
     }
   },
@@ -162,17 +166,17 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.iotCanhBaoAnNinh",
-        error
+        error,
       );
     }
   },
 
-  // === Mở cổng bằng NFC điện thoại (Khách thuê, Quản lý, Chủ trọ) ===
+  // === Mở cổng bằng NFC điện thoại ===
   async moCuaBangNFC(req, res) {
     try {
       const data = await TheRaVaoService.moCuaBangNFC(
         req.user,
-        req.body || {}
+        req.body || {},
       );
       return res.status(200).json({ success: true, ...data });
     } catch (error) {
@@ -180,7 +184,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.moCuaBangNFC",
-        error
+        error,
       );
     }
   },
@@ -190,7 +194,7 @@ const TheRaVaoController = {
     try {
       const data = await TheRaVaoService.getThongTinTheCuaToi(
         req.user,
-        req.query || {}
+        req.query || {},
       );
       return res.status(200).json({ success: true, data });
     } catch (error) {
@@ -198,7 +202,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getTheCuaToi",
-        error
+        error,
       );
     }
   },
@@ -207,7 +211,7 @@ const TheRaVaoController = {
     try {
       const data = await TheRaVaoService.yeuCauCapLaiThe(
         req.user,
-        req.body || {}
+        req.body || {},
       );
       return res.status(200).json({
         success: true,
@@ -219,7 +223,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.yeuCauCapLai",
-        error
+        error,
       );
     }
   },
@@ -229,7 +233,7 @@ const TheRaVaoController = {
     try {
       const result = await TheRaVaoService.getLichSuRaVao(
         req.user,
-        req.query || {}
+        req.query || {},
       );
       return res.status(200).json({ success: true, ...result });
     } catch (error) {
@@ -237,7 +241,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getLichSuRaVao",
-        error
+        error,
       );
     }
   },
@@ -246,7 +250,7 @@ const TheRaVaoController = {
     try {
       const result = await TheRaVaoService.getDanhSachThe(
         req.user,
-        req.query || {}
+        req.query || {},
       );
       return res.status(200).json({ success: true, ...result });
     } catch (error) {
@@ -254,7 +258,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getDanhSachThe",
-        error
+        error,
       );
     }
   },
@@ -263,7 +267,7 @@ const TheRaVaoController = {
     try {
       const result = await TheRaVaoService.getNguoiChuaCoThe(
         req.user,
-        req.query || {}
+        req.query || {},
       );
       return res.status(200).json({ success: true, ...result });
     } catch (error) {
@@ -271,7 +275,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getNguoiChuaCoThe",
-        error
+        error,
       );
     }
   },
@@ -293,7 +297,7 @@ const TheRaVaoController = {
         req,
         "TheRaVaoController.getChiTietThe",
         error,
-        { maThe: req.params.maThe }
+        { maThe: req.params.maThe },
       );
     }
   },
@@ -302,7 +306,7 @@ const TheRaVaoController = {
     try {
       const data = await TheRaVaoService.batDauPhienGhi(
         req.user,
-        req.body || {}
+        req.body || {},
       );
       return res.status(200).json({ success: true, ...data });
     } catch (error) {
@@ -310,7 +314,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.batDauPhienGhi",
-        error
+        error,
       );
     }
   },
@@ -331,7 +335,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getTrangThaiPhienGhi",
-        error
+        error,
       );
     }
   },
@@ -352,7 +356,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.huyPhienGhi",
-        error
+        error,
       );
     }
   },
@@ -369,7 +373,7 @@ const TheRaVaoController = {
       const data = await TheRaVaoService.khoaThe(
         req.user,
         maThe,
-        req.body?.lyDo
+        req.body?.lyDo,
       );
       return res
         .status(200)
@@ -380,7 +384,93 @@ const TheRaVaoController = {
         req,
         "TheRaVaoController.khoaThe",
         error,
-        { maThe: req.params.maThe }
+        { maThe: req.params.maThe },
+      );
+    }
+  },
+
+  async thuHoiThe(req, res) {
+    try {
+      const maThe = Number(req.params.maThe);
+      if (!Number.isInteger(maThe) || maThe <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin thẻ ra vào không hợp lệ.",
+        });
+      }
+      const data = await TheRaVaoService.thuHoiThe(
+        req.user,
+        maThe,
+        req.body?.lyDo,
+      );
+      return res
+        .status(200)
+        .json({ success: true, message: "Đã thu hồi thẻ thành công!", data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.thuHoiThe",
+        error,
+        { maThe: req.params.maThe },
+      );
+    }
+  },
+
+  async moKhoaThe(req, res) {
+    try {
+      const maThe = Number(req.params.maThe);
+      if (!Number.isInteger(maThe) || maThe <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin thẻ ra vào không hợp lệ.",
+        });
+      }
+      const data = await TheRaVaoService.moKhoaThe(
+        req.user,
+        maThe,
+        req.body?.lyDo,
+      );
+      return res
+        .status(200)
+        .json({ success: true, message: "Đã mở khóa thẻ thành công!", data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.moKhoaThe",
+        error,
+        { maThe: req.params.maThe },
+      );
+    }
+  },
+
+  async capNhatTrangThaiThe(req, res) {
+    try {
+      const maThe = Number(req.params.maThe);
+      if (!Number.isInteger(maThe) || maThe <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin thẻ ra vào không hợp lệ.",
+        });
+      }
+      const data = await TheRaVaoService.capNhatTrangThaiThe(
+        req.user,
+        maThe,
+        req.body || {},
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Đã cập nhật trạng thái thẻ thành công!",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.capNhatTrangThaiThe",
+        error,
+        { maThe: req.params.maThe },
       );
     }
   },
@@ -404,7 +494,7 @@ const TheRaVaoController = {
         req,
         "TheRaVaoController.xoaThe",
         error,
-        { maThe: req.params.maThe }
+        { maThe: req.params.maThe },
       );
     }
   },
@@ -413,7 +503,7 @@ const TheRaVaoController = {
     try {
       const data = await TheRaVaoService.getCanhBaoAnNinh(
         req.user,
-        req.query || {}
+        req.query || {},
       );
       return res.status(200).json({ success: true, data });
     } catch (error) {
@@ -421,7 +511,7 @@ const TheRaVaoController = {
         res,
         req,
         "TheRaVaoController.getCanhBaoAnNinh",
-        error
+        error,
       );
     }
   },
@@ -443,7 +533,7 @@ const TheRaVaoController = {
         req,
         "TheRaVaoController.anCanhBaoAnNinh",
         error,
-        { alertId: req.params.alertId }
+        { alertId: req.params.alertId },
       );
     }
   },

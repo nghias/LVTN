@@ -8,6 +8,14 @@ const {
   decryptPiiList,
 } = require('../../utils/crypto.util');
 
+const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
+
+const SELECT_COLUMNS = `
+  MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
+  CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
+  SDT, Email, DiaChi, NgheNghiep
+`;
+
 const prepareWritePayload = (data = {}) => {
   const cleanCCCD = normalizePiiValue(data.CCCD, 'cccd') || null;
   const cleanSDT = normalizePiiValue(data.SDT, 'sdt') || '';
@@ -16,11 +24,14 @@ const prepareWritePayload = (data = {}) => {
     ? String(data.NoiCap).trim()
     : 'Cục Cảnh sát QLHC về TTXH';
   const cleanDiaChi = data.DiaChi ? String(data.DiaChi).trim() : null;
+  const normalizedGender = VALID_GENDERS.includes(data.GioiTinh) ? data.GioiTinh : 'Nam';
 
   return {
     HoTen: data.HoTen ? String(data.HoTen).trim() : '',
-    GioiTinh: data.GioiTinh || 'Nam',
-    NamSinh: data.NamSinh ? Number(data.NamSinh) : null,
+    GioiTinh: normalizedGender,
+    NamSinh: data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
+      ? Number(data.NamSinh)
+      : null,
     CCCD: cleanCCCD ? encryptAES(cleanCCCD) : null,
     CCCDHash: hashPII(cleanCCCD, 'cccd'),
     NgayCap: data.NgayCap || null,
@@ -38,10 +49,7 @@ const ThongTinCaNhanModel = {
   // 1. Lấy toàn bộ danh sách thông tin cá nhân (tự giải mã)
   getAll: async () => {
     const sql = `
-      SELECT 
-        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
-        CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
+      SELECT ${SELECT_COLUMNS}
       FROM ThongTinCaNhan
       ORDER BY MaTTCN DESC
     `;
@@ -52,10 +60,7 @@ const ThongTinCaNhanModel = {
   // 2. Lấy thông tin cá nhân của 1 người dùng theo MaND (tự giải mã)
   getByMaND: async (maND) => {
     const sql = `
-      SELECT 
-        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
-        CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
+      SELECT ${SELECT_COLUMNS}
       FROM ThongTinCaNhan
       WHERE MaND = ?
       LIMIT 1
@@ -74,10 +79,7 @@ const ThongTinCaNhanModel = {
     if (!maNDIds || maNDIds.length === 0) return [];
     const placeholders = maNDIds.map(() => '?').join(',');
     const sql = `
-      SELECT 
-        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
-        CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
+      SELECT ${SELECT_COLUMNS}
       FROM ThongTinCaNhan
       WHERE MaND IN (${placeholders})
     `;
@@ -91,10 +93,7 @@ const ThongTinCaNhanModel = {
     if (!emailHash) return null;
 
     const sql = `
-      SELECT 
-        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
-        CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
+      SELECT ${SELECT_COLUMNS}
       FROM ThongTinCaNhan
       WHERE EmailHash = ?
       LIMIT 1
@@ -122,10 +121,7 @@ const ThongTinCaNhanModel = {
     if (conditions.length === 0) return null;
 
     const sql = `
-      SELECT 
-        MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
-        CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
-        SDT, Email, DiaChi, NgheNghiep, UpdatedAt
+      SELECT ${SELECT_COLUMNS}
       FROM ThongTinCaNhan
       WHERE ${conditions.join(' OR ')}
       LIMIT 1
@@ -170,7 +166,8 @@ const ThongTinCaNhanModel = {
   },
 
   // 7. Thêm mới hồ sơ thông tin cá nhân (tự động mã hóa 5 cột + sinh 3 cột Hash)
-  create: async (data) => {
+  create: async (data, conn = null) => {
+    const executor = conn || db;
     const pii = prepareWritePayload(data);
     const sql = `
       INSERT INTO ThongTinCaNhan (
@@ -180,7 +177,7 @@ const ThongTinCaNhanModel = {
       )
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `;
-    const [result] = await db.execute(sql, [
+    const [result] = await executor.execute(sql, [
       Number(data.MaND),
       pii.HoTen,
       pii.GioiTinh,
@@ -200,15 +197,16 @@ const ThongTinCaNhanModel = {
   },
 
   // 8. Cập nhật hồ sơ theo MaND (không dùng ON DUPLICATE KEY UPDATE để tránh ghi đè nhầm khi trùng Hash)
-  upsertByMaND: async (maND, data) => {
+  upsertByMaND: async (maND, data, conn = null) => {
+    const executor = conn || db;
     const pii = prepareWritePayload(data);
-    const [existing] = await db.execute(
+    const [existing] = await executor.execute(
       `SELECT MaTTCN FROM ThongTinCaNhan WHERE MaND = ? LIMIT 1`,
       [Number(maND)]
     );
 
     if (existing.length > 0) {
-      const [result] = await db.execute(
+      const [result] = await executor.execute(
         `UPDATE ThongTinCaNhan
          SET HoTen = ?, GioiTinh = ?, NamSinh = ?,
              CCCD = ?, CCCDHash = ?,
@@ -237,14 +235,15 @@ const ThongTinCaNhanModel = {
       return result.affectedRows > 0;
     }
 
-    const insertId = await ThongTinCaNhanModel.create({ ...data, MaND: maND });
+    const insertId = await ThongTinCaNhanModel.create({ ...data, MaND: maND }, executor);
     return Boolean(insertId);
   },
 
   // 9. Xóa thông tin cá nhân theo MaND
-  deleteByMaND: async (maND) => {
+  deleteByMaND: async (maND, conn = null) => {
+    const executor = conn || db;
     const sql = `DELETE FROM ThongTinCaNhan WHERE MaND = ?`;
-    const [result] = await db.execute(sql, [Number(maND)]);
+    const [result] = await executor.execute(sql, [Number(maND)]);
     return result.affectedRows > 0;
   },
 };

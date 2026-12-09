@@ -1,3 +1,4 @@
+// client/src/app/nguoiThue/hoaDon/page.tsx
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef } from 'react';
@@ -50,7 +51,7 @@ export default function KhachThueHoaDonPage() {
         if (res.success && res.data) {
           setSelectedDetail(res.data);
         } else {
-          showError('Không thể tải chi tiết hóa đơn này.');
+          showError(res.message || 'Không thể tải chi tiết hóa đơn này.');
         }
       } catch {
         showError('Không thể tải chi tiết hóa đơn.');
@@ -78,7 +79,7 @@ export default function KhachThueHoaDonPage() {
             setSelectedDetail(null);
           }
         } else {
-          showError('Không thể tải danh sách hóa đơn của phòng.');
+          showError(res.message || 'Không thể tải danh sách hóa đơn của phòng.');
         }
       } catch {
         showError('Không thể kết nối máy chủ để tải hóa đơn.');
@@ -240,7 +241,8 @@ export default function KhachThueHoaDonPage() {
 
                         <div className="mt-3 pt-3 border-t border-slate-200/70 flex items-center justify-between text-xs">
                           <span className="font-semibold text-slate-600">
-                            Tổng cộng: <strong>{formatVND(item.TongTien)}</strong>
+                            Tổng cộng:{' '}
+                            <strong>{formatVND(item.TongTien)}</strong>
                           </span>
                           <span className="font-bold text-rose-600">
                             Còn nợ: {formatVND(item.ConNo)}
@@ -282,15 +284,22 @@ export default function KhachThueHoaDonPage() {
                             Phiếu Báo Tiền Phòng
                           </h2>
                           <p className="text-xs font-semibold text-slate-500">
-                            {selectedDetail.TenPhong} — {selectedDetail.TenKhu} | Ngày tính: {formatDateVN(selectedDetail.NgayTinh)}
+                            {selectedDetail.TenPhong} — {selectedDetail.TenKhu}{' '}
+                            | Ngày tính: {formatDateVN(selectedDetail.NgayTinh)}
                           </p>
+                          {selectedDetail.GhiChu && (
+                            <p className="text-xs text-slate-600 mt-1.5 bg-slate-50 px-3 py-1.5 rounded-xl border border-slate-200 inline-block">
+                              Ghi chú: <strong>{selectedDetail.GhiChu}</strong>
+                            </p>
+                          )}
                         </div>
                       </div>
 
                       <div className="space-y-3 text-xs">
                         <div className="flex justify-between py-2 border-b border-slate-100">
                           <span className="font-bold text-slate-700">
-                            1. Tiền phòng
+                            1. Tiền phòng ({Number(selectedDetail.SoNgayO) || 30}{' '}
+                            ngày ở)
                           </span>
                           <span className="font-bold text-slate-900">
                             {formatVND(selectedDetail.TienPhong)}
@@ -300,7 +309,10 @@ export default function KhachThueHoaDonPage() {
                         <div className="flex justify-between py-2 border-b border-slate-100">
                           <div>
                             <span className="font-bold text-slate-700">
-                              2. Tiền điện ({selectedDetail.SoDienCu} → {selectedDetail.SoDienMoi}: {selectedDetail.DienTieuThu} kWh × {formatVND(selectedDetail.GiaDien)})
+                              2. Tiền điện ({selectedDetail.SoDienCu} →{' '}
+                              {selectedDetail.SoDienMoi}:{' '}
+                              {selectedDetail.DienTieuThu} kWh ×{' '}
+                              {formatVND(selectedDetail.GiaDien)})
                             </span>
                           </div>
                           <span className="font-bold text-amber-800">
@@ -311,7 +323,10 @@ export default function KhachThueHoaDonPage() {
                         <div className="flex justify-between py-2 border-b border-slate-100">
                           <div>
                             <span className="font-bold text-slate-700">
-                              3. Tiền nước ({selectedDetail.SoNuocCu} → {selectedDetail.SoNuocMoi}: {selectedDetail.NuocTieuThu} m³ × {formatVND(selectedDetail.GiaNuoc)})
+                              3. Tiền nước ({selectedDetail.SoNuocCu} →{' '}
+                              {selectedDetail.SoNuocMoi}:{' '}
+                              {selectedDetail.NuocTieuThu} m³ ×{' '}
+                              {formatVND(selectedDetail.GiaNuoc)})
                             </span>
                           </div>
                           <span className="font-bold text-sky-800">
@@ -322,19 +337,20 @@ export default function KhachThueHoaDonPage() {
                         <div className="py-2 border-b border-slate-100 space-y-2">
                           <div className="flex justify-between">
                             <span className="font-bold text-slate-700">
-                              4. Phí dịch vụ ({selectedDetail.DanhSachDichVu.length})
+                              4. Phí dịch vụ (
+                              {selectedDetail.DanhSachDichVu.length})
                             </span>
                             <span className="font-bold text-teal-800">
                               {formatVND(selectedDetail.TienPhuPhi)}
                             </span>
                           </div>
-                          {selectedDetail.DanhSachDichVu.map((dv) => (
+                          {selectedDetail.DanhSachDichVu.map((dv, idx) => (
                             <div
-                              key={dv.MaDV}
+                              key={dv.MaCTHD ?? dv.MaDV ?? idx}
                               className="pl-3 flex justify-between text-xs text-slate-600 font-semibold"
                             >
                               <span>
-                                • {dv.TenDV} ({dv.SoLuong} {dv.DonViTinh})
+                                - {dv.TenDV} ({dv.SoLuong} {dv.DonViTinh})
                               </span>
                               <span>{formatVND(dv.ThanhTien)}</span>
                             </div>
@@ -344,7 +360,8 @@ export default function KhachThueHoaDonPage() {
                         <div className="py-2 border-b border-slate-100 space-y-2">
                           <div className="flex justify-between">
                             <span className="font-bold text-slate-700">
-                              5. Phí phát sinh ({selectedDetail.DanhSachPhatSinh.length})
+                              5. Phí phát sinh (
+                              {selectedDetail.DanhSachPhatSinh.length})
                             </span>
                             <span className="font-bold text-purple-800">
                               {formatVND(selectedDetail.TienPhatSinh)}
@@ -356,7 +373,8 @@ export default function KhachThueHoaDonPage() {
                               className="pl-3 flex justify-between text-xs text-slate-600 font-semibold"
                             >
                               <span>
-                                • {ps.TenPS} {ps.GhiChu ? `(${ps.GhiChu})` : ''}
+                                - {ps.TenPS}{' '}
+                                {ps.GhiChu ? `(${ps.GhiChu})` : ''}
                               </span>
                               <span>{formatVND(ps.Gia)}</span>
                             </div>

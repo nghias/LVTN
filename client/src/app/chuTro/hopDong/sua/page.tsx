@@ -8,7 +8,6 @@ import FormPageLayout from "@/components/common/FormPageLayout";
 import HopDongForm, {
   HopDongFormInitialData,
   ThanhVienForm,
-  TrangThaiTamTru,
 } from "@/components/hopDong/HopDongForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
@@ -19,14 +18,25 @@ import {
   PhiDichVuItem,
   PhongTaoHopDongOption,
   SuaHopDongPayload,
+  TrangThaiHopDong,
+  TrangThaiTamTru,
 } from "@/types/hopDong.type";
 
-const CLOSED_CONTRACT_STATUSES = [
+const CLOSED_CONTRACT_STATUSES: TrangThaiHopDong[] = [
   "HetHan",
   "DaThanhLy",
   "DaChuyenPhong",
   "DaHuy",
 ];
+
+const TRANG_THAI_LABELS: Record<TrangThaiHopDong, string> = {
+  ChoHieuLuc: "Chờ hiệu lực",
+  ConHieuLuc: "Còn hiệu lực",
+  HetHan: "Hết hạn",
+  DaThanhLy: "Đã thanh lý",
+  DaChuyenPhong: "Đã chuyển phòng",
+  DaHuy: "Đã hủy",
+};
 
 function NoiDungSuaHopDong() {
   const router = useRouter();
@@ -65,7 +75,8 @@ function NoiDungSuaHopDong() {
   const [dangLuu, setDangLuu] = useState<boolean>(false);
   const [initialData, setInitialData] = useState<HopDongFormInitialData>({});
 
-  const [trangThaiGoc, setTrangThaiGoc] = useState<string>("ConHieuLuc");
+  const [trangThaiGoc, setTrangThaiGoc] =
+    useState<TrangThaiHopDong>("ConHieuLuc");
   const [ngayKyGoc, setNgayKyGoc] = useState<string>("");
   const [ngayBDGoc, setNgayBDGoc] = useState<string>("");
   const [ngayKTGoc, setNgayKTGoc] = useState<string>("");
@@ -157,7 +168,7 @@ function NoiDungSuaHopDong() {
         const ngayBDCu = ct.NgayBD ? String(ct.NgayBD).slice(0, 10) : "";
         const ngayKyCu = ct.NgayKy ? String(ct.NgayKy).slice(0, 10) : "";
 
-        setTrangThaiGoc(ct.TrangThai || "ConHieuLuc");
+        setTrangThaiGoc((ct.TrangThai || "ConHieuLuc") as TrangThaiHopDong);
         setNgayKyGoc(ngayKyCu);
         setNgayBDGoc(ngayBDCu);
         setNgayKTGoc(ngayKTCu);
@@ -225,29 +236,30 @@ function NoiDungSuaHopDong() {
     >
       {() =>
         laHopDongDaDong ? (
-          <div className="bg-white border border-amber-200 rounded-3xl p-6 sm:p-8 shadow-xs space-y-4">
-            <div className="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-sm text-amber-900">
+          <div className="space-y-4 rounded-3xl border border-amber-200 bg-white p-6 shadow-xs sm:p-8">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
               <p className="font-semibold">
-                Hợp đồng #{maHDTSua} đã ở trạng thái &quot;{trangThaiGoc}&quot;
-                nên không thể chỉnh sửa chứng từ đã đóng.
+                Hợp đồng #{maHDTSua} đã ở trạng thái &quot;
+                {TRANG_THAI_LABELS[trangThaiGoc]}&quot; nên không thể chỉnh sửa
+                chứng từ đã đóng.
               </p>
-              <p className="text-xs text-amber-800 mt-1">
+              <p className="mt-1 text-xs text-amber-800">
                 Để đảm bảo toàn vẹn lịch sử hóa đơn, tiền cọc và hồ sơ tạm trú
-                trên qltro_v2, hệ thống khóa chỉnh sửa đối với hợp đồng đã hết
-                hạn, thanh lý, chuyển phòng hoặc đã hủy.
+                trên hệ thống, hợp đồng đã hết hạn, thanh lý, chuyển phòng hoặc
+                đã hủy sẽ được khóa chỉnh sửa.
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link
                 href="/chuTro/hopDong"
-                className="px-4 py-2 rounded-full bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition"
+                className="rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-700 no-underline transition hover:bg-slate-100"
               >
                 Quay lại danh sách Hợp đồng
               </Link>
               {trangThaiGoc === "HetHan" && maHDTSua && (
                 <Link
                   href={`/chuTro/hopDong/them?maHDTCu=${maHDTSua}`}
-                  className="px-4 py-2 rounded-full bg-[#00FFCC] text-slate-900 text-xs font-semibold hover:bg-[#00e6b8] transition"
+                  className="rounded-full border border-teal-300 bg-[#00FFCC] px-4 py-2 text-xs font-bold text-slate-900 no-underline transition hover:bg-[#00e6b8]"
                 >
                   Lập hợp đồng gia hạn nối tiếp
                 </Link>
@@ -307,7 +319,7 @@ export default function SuaHopDongPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 text-sm font-bold">
+        <div className="flex min-h-screen items-center justify-center bg-white text-sm font-bold text-slate-500">
           Đang tải trang chỉnh sửa hợp đồng...
         </div>
       }

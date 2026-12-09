@@ -51,16 +51,6 @@ export default function SuaTienIchPage() {
 
         if (detailRes.success && detailRes.data) {
           const ti = detailRes.data;
-          if (ti.DeletedAt) {
-            showError(
-              'Tiện ích này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
-              'Không thể chỉnh sửa',
-              2.5
-            );
-            router.replace('/chuTro/tienIch');
-            return;
-          }
-
           const assignedIds = Array.isArray(ti.PhongApDung)
             ? ti.PhongApDung.map((id: number) => Number(id))
             : [];

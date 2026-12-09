@@ -28,10 +28,16 @@ export type TrangThaiTamTru =
   | "CanXoaTamTru"
   | "DaChuyenTiep"
   | "DaHuyTamTru"
-  | "DaKetThuc"
-  | "DaHuy";
+  | "DaKetThuc";
 
 export type HinhThucTamTru = "TuLam" | "ChuTroLamGiup" | null;
+
+export interface HopDongDeleteConflictDetails {
+  soHopDongNoiTiep: number;
+  soHoaDon: number;
+  soDatPhong: number;
+  soHoSoTamTruDaPhatSinh: number;
+}
 
 export interface ThanhVienHopDong {
   MaCTHDT: number;
@@ -59,7 +65,6 @@ export interface ThanhVienHopDong {
   NgayKTTamTru?: string | null;
   GhiChuTamTru?: string | null;
   SoDotTamTru?: number;
-  DanhSachMaThe?: string | null;
   SoLuongThe?: number;
 }
 
@@ -81,14 +86,14 @@ export interface PhiDichVuItem {
   SoLuong?: number;
   GhiChu?: string | null;
   MoTa?: string | null;
-  TrangThaiDichVu?: string;
-  DeletedAtDichVu?: string | null;
+  TrangThaiDichVu?: "DangApDung" | "NgungApDung" | string;
 }
 
 export interface TienIchItem {
   MaTI: number;
   TenTI: string;
   MoTa?: string | null;
+  TrangThai?: "DangSuDung" | "NgungSuDung" | string;
 }
 
 export interface GiaDienNuocHopDong {
@@ -151,8 +156,6 @@ export interface HopDongCuaToiItem extends HopDongItem {
 export interface ChiTietHopDongFull extends HopDongItem {
   NgayKyHopDongCu?: string | null;
   TenPhongHopDongCu?: string | null;
-  CreatedAt?: string;
-  UpdatedAt?: string;
   HopDongKeTiep?: {
     MaHDT: number;
     LoaiLienKet: LoaiLienKetHopDong;

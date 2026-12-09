@@ -5,6 +5,7 @@ import React, { ReactNode } from 'react';
 import Link from 'next/link';
 import ProtectedRoute from './ProtectedRoute';
 import QuanLyHeader from '../layout/QuanLyHeader';
+import NguoiThueHeader from '../layout/NguoiThueHeader';
 import { UserProfile } from '@/types/auth.type';
 
 interface FormPageLayoutProps {
@@ -33,8 +34,12 @@ export default function FormPageLayout({
   return (
     <ProtectedRoute allowedRoles={allowedRoles}>
       {(user) => (
-        <div className="flex-1 flex flex-col bg-white text-slate-900">
-          <QuanLyHeader user={user} />
+        <div className="min-h-screen flex-1 flex flex-col bg-slate-50 text-slate-900">
+          {user.Quyen === 'KhachThue' ? (
+            <NguoiThueHeader user={user} />
+          ) : (
+            <QuanLyHeader user={user} />
+          )}
 
           <main className={`flex-1 ${maxWidth} w-full mx-auto px-4 py-6 sm:py-10`}>
             <div className="mb-6">
@@ -48,9 +53,7 @@ export default function FormPageLayout({
                 {title}
               </h1>
               {subtitle && (
-                <p className="text-xs text-slate-500 mt-1">
-                  {subtitle}
-                </p>
+                <p className="text-xs text-slate-500 mt-1">{subtitle}</p>
               )}
             </div>
 

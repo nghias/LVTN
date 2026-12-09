@@ -7,7 +7,6 @@ import FormPageLayout from "@/components/common/FormPageLayout";
 import HopDongForm, {
   HopDongFormInitialData,
   ThanhVienForm,
-  TrangThaiTamTru,
 } from "@/components/hopDong/HopDongForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
@@ -18,6 +17,7 @@ import {
   PhiDichVuItem,
   PhongTaoHopDongOption,
   TaoHopDongPayload,
+  TrangThaiTamTru,
 } from "@/types/hopDong.type";
 
 const dinhDangNgayLocal = (date: Date = new Date()): string => {
@@ -139,7 +139,7 @@ function NoiDungThemHopDong() {
             const dvKeThua = (hdCu?.DanhSachPhiDichVu || [])
               .filter(
                 (dv) =>
-                  dv.DeletedAtDichVu === null || dv.DeletedAtDichVu === undefined
+                  !dv.TrangThaiDichVu || dv.TrangThaiDichVu === "DangApDung"
               )
               .map((dv) => ({
                 MaDV: Number(dv.MaDV ?? dv.MaPDV),
@@ -279,7 +279,7 @@ export default function ThemHopDongPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-white text-slate-500 text-sm font-bold">
+        <div className="flex min-h-screen items-center justify-center bg-white text-sm font-bold text-slate-500">
           Đang tải trang lập hợp đồng...
         </div>
       }

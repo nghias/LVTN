@@ -21,6 +21,33 @@ interface ThongTinThue {
 
 const AUTO_REFRESH_MS = 4000;
 
+function extractScanDateAndTime(ls: LichSuTheItem) {
+  if (ls.NgayQuetThe && ls.GioQuetThe) {
+    const d = new Date(`${ls.NgayQuetThe}T00:00:00`);
+    return {
+      dateLabel: Number.isNaN(d.getTime())
+        ? ls.NgayQuetThe
+        : d.toLocaleDateString("vi-VN"),
+      timeLabel: ls.GioQuetThe,
+    };
+  }
+  if (ls.ThoiGianQuet) {
+    const d = new Date(ls.ThoiGianQuet.replace(" ", "T"));
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        dateLabel: d.toLocaleDateString("vi-VN"),
+        timeLabel: d.toLocaleTimeString("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }),
+      };
+    }
+  }
+  return { dateLabel: "—", timeLabel: "—" };
+}
+
 function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
   const { showSuccess, showError } = useAlertModal();
   const showErrorRef = useRef(showError);
@@ -34,7 +61,9 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
 
   // Trạng thái mở cửa bằng NFC điện thoại
   const [nfcSupported, setNfcSupported] = useState<boolean>(true);
-  const [nfcState, setNfcState] = useState<"idle" | "scanning" | "verifying">("idle");
+  const [nfcState, setNfcState] = useState<"idle" | "scanning" | "verifying">(
+    "idle",
+  );
   const nfcAbortRef = useRef<AbortController | null>(null);
 
   // Form yêu cầu cấp lại thẻ
@@ -62,7 +91,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
 
   const formatDateVN = (dateStr?: string) => {
     if (!dateStr) return "—";
-    const d = new Date(dateStr);
+    const d = new Date(dateStr.includes("T") ? dateStr : `${dateStr}T00:00:00`);
     if (Number.isNaN(d.getTime())) return dateStr;
     return d.toLocaleDateString("vi-VN");
   };
@@ -70,7 +99,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
   const loadData = useCallback(
     async (
       overrides?: { tuNgay?: string; denNgay?: string },
-      silent = false
+      silent = false,
     ) => {
       if (silent && isFetchingRef.current) return;
 
@@ -83,7 +112,9 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         isFetchingRef.current = true;
         if (!silent) setLoading(true);
 
-        const res = await theRaVaoService.getTheCuaToi(filterParams, { silent });
+        const res = await theRaVaoService.getTheCuaToi(filterParams, {
+          silent,
+        });
         if (res.success && res.data) {
           const nextLogs: LichSuTheItem[] = res.data.lichSu || [];
 
@@ -109,7 +140,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
           showErrorRef.current(
             err instanceof Error
               ? err.message
-              : "Không thể tải thông tin quản lý ra vào."
+              : "Không thể tải thông tin quản lý ra vào.",
           );
         }
       } finally {
@@ -117,7 +148,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         if (!silent) setLoading(false);
       }
     },
-    []
+    [],
   );
 
   useEffect(() => {
@@ -164,7 +195,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         return;
       }
       showError(
-        err instanceof Error ? err.message : "Không thể mở cổng bằng NFC."
+        err instanceof Error ? err.message : "Không thể mở cổng bằng NFC.",
       );
     } finally {
       nfcAbortRef.current = null;
@@ -184,7 +215,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
       setSubmitting(true);
       const res = await theRaVaoService.yeuCauCapLai({ lyDo: lyDo.trim() });
       showSuccess(
-        res.message || "Đã gửi yêu cầu cấp lại thẻ và tạm khóa thẻ cũ."
+        res.message || "Đã gửi yêu cầu cấp lại thẻ và tạm khóa thẻ cũ.",
       );
       setLyDo("");
       await loadData(undefined, true);
@@ -216,19 +247,25 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
     switch (status) {
       case "HoatDong":
         return (
-          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-[11px] font-bold">
             Đang hoạt động
           </span>
         );
       case "ChoCapLai":
         return (
-          <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">
             Chờ cấp lại (Tạm khóa)
+          </span>
+        );
+      case "ThuHoi":
+        return (
+          <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-300 text-[11px] font-bold">
+            Đã thu hồi
           </span>
         );
       default:
         return (
-          <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 border border-red-200 text-[11px] font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
             Đã khóa
           </span>
         );
@@ -239,7 +276,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
     !!thongTinThue && !!theHienTai && theHienTai.TrangThai !== "ChoCapLai";
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <NguoiThueHeader user={user} />
 
       <main className="flex-1 max-w-5xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
@@ -257,8 +294,8 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
           </div>
         </div>
 
-        {/* 1. MỞ CỔNG NHANH BẰNG NFC TRÊN ĐIỆN THOẠI (Nền sáng đồng bộ #00FFCC) */}
-        <section className="p-5 sm:p-6 rounded-2xl border-2 border-[#00FFCC] bg-gradient-to-br from-white via-teal-50/50 to-[#00FFCC]/15 text-slate-900 shadow-2xs">
+        {/* 1. MỞ CỔNG NHANH BẰNG NFC TRÊN ĐIỆN THOẠI */}
+        <section className="p-5 sm:p-6 rounded-2xl border-2 border-teal-300 bg-gradient-to-br from-white via-teal-50/50 to-[#00FFCC]/15 text-slate-900 shadow-2xs">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -280,8 +317,8 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                 {nfcState === "scanning"
                   ? "Đang bật cảm biến NFC... Hãy đưa mặt lưng điện thoại chạm sát vào thẻ NFC gắn trên cổng trong 1–2 giây."
                   : nfcState === "verifying"
-                  ? "Đã đọc thẻ cổng! Đang xác thực quyền ra vào và gửi lệnh mở khóa..."
-                  : "Quên mang thẻ từ? Bấm nút bên cạnh rồi áp mặt lưng điện thoại vào thẻ NFC gắn tại cổng khu trọ."}
+                    ? "Đã đọc thẻ cổng! Đang xác thực quyền ra vào và gửi lệnh mở khóa..."
+                    : "Quên mang thẻ từ? Bấm nút bên cạnh rồi áp mặt lưng điện thoại vào thẻ NFC gắn tại cổng khu trọ."}
               </p>
 
               {!nfcSupported && (
@@ -315,7 +352,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                     thongTinThue.DaCaiDatTheCuaNFC === false
                   }
                   onClick={handleQuetNfcMoCong}
-                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-400 text-sm font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-300 text-sm font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
                 >
                   <svg
                     width="20"
@@ -345,7 +382,6 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
 
         {/* 2. Thông tin thẻ RFID hiện tại & Yêu cầu cấp lại */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-          {/* Thẻ của tôi (Nền sáng, ẩn hoàn toàn mã UID/hash) */}
           <div className="p-5 rounded-2xl border border-slate-200 bg-white space-y-3 shadow-2xs">
             <h2 className="text-base font-bold text-slate-900">
               Thẻ từ RFID của bạn
@@ -374,7 +410,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                       {user.HoTen}
                     </p>
                     <p className="text-xs text-teal-700 font-semibold mt-0.5">
-                      Đã mã hóa bảo mật một chiều
+                      Đã mã hóa bảo mật kép (HMAC-SHA256)
                     </p>
                   </div>
 
@@ -411,10 +447,21 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   </div>
                 )}
 
-                {["BiKhoa", "ThuHoi"].includes(theHienTai.TrangThai) && (
-                  <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-800">
+                {theHienTai.TrangThai === "BiKhoa" && (
+                  <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
                     <p className="font-bold">
                       Thẻ hiện đang bị khóa và không thể mở cổng.
+                    </p>
+                    {theHienTai.GhiChu && (
+                      <p className="mt-1">Ghi chú: {theHienTai.GhiChu}</p>
+                    )}
+                  </div>
+                )}
+
+                {theHienTai.TrangThai === "ThuHoi" && (
+                  <div className="p-3.5 rounded-xl bg-slate-100 border border-slate-300 text-xs text-slate-700">
+                    <p className="font-bold">
+                      Thẻ hiện đã được thu hồi và ngừng hoạt động.
                     </p>
                     {theHienTai.GhiChu && (
                       <p className="mt-1">Ghi chú: {theHienTai.GhiChu}</p>
@@ -453,20 +500,20 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
             <button
               type="submit"
               disabled={!canRequestReissue || submitting}
-              className="w-full py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 cursor-pointer transition"
+              className="w-full py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 cursor-pointer transition"
             >
               {submitting
                 ? "Đang gửi yêu cầu..."
                 : !theHienTai
-                ? "Chưa có thẻ để yêu cầu cấp lại"
-                : theHienTai.TrangThai === "ChoCapLai"
-                ? "Đã gửi yêu cầu — Đang chờ Quản lý cấp lại"
-                : "Gửi yêu cầu cấp lại thẻ"}
+                  ? "Chưa có thẻ để yêu cầu cấp lại"
+                  : theHienTai.TrangThai === "ChoCapLai"
+                    ? "Đã gửi yêu cầu — Đang chờ Quản lý cấp lại"
+                    : "Gửi yêu cầu cấp lại thẻ"}
             </button>
           </form>
         </div>
 
-        {/* 3. Lịch sử ra vào cá nhân (Ẩn hoàn toàn cột UID thẻ) */}
+        {/* 3. Lịch sử ra vào cá nhân */}
         <section className="p-5 rounded-2xl border border-slate-200 bg-white space-y-4 shadow-2xs">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
             <div>
@@ -490,7 +537,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   type="date"
                   value={tuNgay}
                   onChange={(e) => setTuNgay(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
                 />
               </div>
               <div>
@@ -501,12 +548,12 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   type="date"
                   value={denNgay}
                   onChange={(e) => setDenNgay(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
                 />
               </div>
               <button
                 type="submit"
-                className="px-4 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer"
+                className="px-4 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer"
               >
                 Lọc
               </button>
@@ -514,7 +561,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                 <button
                   type="button"
                   onClick={handleResetFilter}
-                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
                 >
                   Xem hết
                 </button>
@@ -544,6 +591,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                 <tbody className="divide-y divide-slate-200">
                   {lichSu.map((ls) => {
                     const isNew = newLogIds.includes(ls.MaLS);
+                    const { dateLabel, timeLabel } = extractScanDateAndTime(ls);
                     return (
                       <tr
                         key={ls.MaLS}
@@ -552,10 +600,10 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                         }`}
                       >
                         <td className="py-3 px-4 font-semibold text-slate-900">
-                          {formatDateVN(ls.NgayQuetThe)}
+                          {dateLabel}
                         </td>
                         <td className="py-3 px-4 font-mono font-bold text-teal-700">
-                          {ls.GioQuetThe}
+                          {timeLabel}
                         </td>
                         <td className="py-3 px-4 font-medium text-slate-800">
                           {ls.TenPhong || thongTinThue?.TenPhong || "—"}

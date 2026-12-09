@@ -8,6 +8,7 @@ const HopDongThueModel = require('../models/hopDong.model');
 const ChiTietHopDongThueModel = require('../models/chiTietHopDong.model');
 const ThongTinCaNhanModel = require('../models/thongTinCaNhan.model');
 const ThanhToanModel = require('../models/thanhToan.model');
+const { decryptAES } = require('../../utils/crypto.util');
 
 const GENERIC_SERVER_ERROR_MESSAGE =
   'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
@@ -43,6 +44,51 @@ const toYMD = (val) => {
     return `${y}-${m}-${d}`;
   }
   return String(val).slice(0, 10);
+};
+
+// Giải mã an toàn PII (nếu đã là bản rõ thì decryptAES tự giữ nguyên)
+const safeDecryptField = (val) => {
+  if (!val) return '';
+  try {
+    return String(decryptAES(String(val).trim()) || '').trim();
+  } catch {
+    return '';
+  }
+};
+
+// Khớp đơn giá điện nước theo chuẩn đa cơ sở V2-Clean (ưu tiên MaKhu của phòng -> giá chung MaKhu IS NULL -> mặc định)
+const findMatchedGiaDienNuoc = (
+  dsGiaDienNuoc,
+  maKhu,
+  ngayGhiStr,
+  giaMacDinh
+) => {
+  const targetKhu =
+    maKhu !== null && maKhu !== undefined && Number(maKhu) > 0
+      ? Number(maKhu)
+      : null;
+
+  if (targetKhu) {
+    const byKhu = dsGiaDienNuoc.find(
+      (g) =>
+        g.MaKhu !== null &&
+        g.MaKhu !== undefined &&
+        Number(g.MaKhu) === targetKhu &&
+        toYMD(g.NgayApDung) <= ngayGhiStr
+    );
+    if (byKhu) return byKhu;
+  }
+
+  const byGlobal = dsGiaDienNuoc.find(
+    (g) =>
+      (g.MaKhu === null || g.MaKhu === undefined) &&
+      toYMD(g.NgayApDung) <= ngayGhiStr
+  );
+  if (byGlobal) return byGlobal;
+
+  return (
+    dsGiaDienNuoc.find((g) => toYMD(g.NgayApDung) <= ngayGhiStr) || giaMacDinh
+  );
 };
 
 // Sinh danh sách các tháng liên tục định dạng YYYY-MM
@@ -317,7 +363,7 @@ const ThongKeController = {
               )
             : [];
 
-      // A. THỐNG KÊ TÌNH TRẠNG PHÒNG
+      // A. THỐNG KÊ TÌNH TRẠNG PHÒNG (Chuẩn 3 trạng thái: DangThue / Trong / BaoTri)
       const tongSoPhong = allowedRooms.length;
       const rentedRooms = allowedRooms.filter(
         (r) => r.TrangThai === 'DangThue'
@@ -386,7 +432,7 @@ const ThongKeController = {
         coCauTienPhong += Number(hd.TienPhong) || 0;
         coCauTienDien += Number(hd.TienDien) || 0;
         coCauTienNuoc += Number(hd.TienNuoc) || 0;
-        coCauTienPhuPhi += Number(hd.TienPhuPhi) || 0;
+        coCauTienPhuPhi += Number(hd.TienPhuPhi ?? hd.TienDichVu) || 0;
         coCauTienPhatSinh += Number(hd.TienPhatSinh) || 0;
       }
 
@@ -449,7 +495,7 @@ const ThongKeController = {
           const prof = profileMap.get(Number(ctDaiDien.MaND));
           daiDienByRoom.set(Number(hdt.MaPhong), {
             HoTen: prof ? prof.HoTen : 'Khách',
-            SDT: prof ? prof.SDT : '',
+            SDT: safeDecryptField(prof?.SDT),
           });
         }
       }
@@ -497,8 +543,8 @@ const ThongKeController = {
 
       for (const ct of dsChiTietActive) {
         const tt = String(ct.TamTru || 'ChuaDangKy');
-        if (tt === 'DaDangKy' || tt === '1') tamTruDaDangKy += 1;
-        else if (tt === 'ChuaDangKy' || tt === '0') tamTruChuaDangKy += 1;
+        if (['DaDangKy', 'DaGiaHan', '1'].includes(tt)) tamTruDaDangKy += 1;
+        else if (['ChuaDangKy', '0'].includes(tt)) tamTruChuaDangKy += 1;
         else tamTruKhac += 1;
 
         const ymVao = toYMD(ct.NgayVao).slice(0, 7);
@@ -569,6 +615,7 @@ const ThongKeController = {
       const chiSoTrongKy = dsChiSo
         .filter((cs) => monthKeys.has(cs.NgayGhiStr.slice(0, 7)))
         .map((cs) => {
+          const room = roomMap.get(Number(cs.MaPhong));
           const soDien = Math.max(
             0,
             (Number(cs.SoDienMoi) || 0) - (Number(cs.SoDienCu) || 0)
@@ -577,9 +624,12 @@ const ThongKeController = {
             0,
             (Number(cs.SoNuocMoi) || 0) - (Number(cs.SoNuocCu) || 0)
           );
-          const matchedPrice =
-            dsGiaDienNuoc.find((g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr) ||
-            giaMacDinh;
+          const matchedPrice = findMatchedGiaDienNuoc(
+            dsGiaDienNuoc,
+            room?.MaKhu,
+            cs.NgayGhiStr,
+            giaMacDinh
+          );
           const tienDien = soDien * (Number(matchedPrice.GiaDien) || 3800);
           const tienNuoc = soNuoc * (Number(matchedPrice.GiaNuoc) || 18000);
           return {
@@ -844,6 +894,8 @@ const ThongKeController = {
           };
         });
 
+      const myRoomMap = new Map(myRooms.map((r) => [Number(r.MaPhong), r]));
+
       const targetRoomIds =
         maPhong && maPhong !== 'ALL'
           ? myRoomIds.filter((id) => id === Number(maPhong))
@@ -963,7 +1015,7 @@ const ThongKeController = {
         coCauTienPhong += Number(hd.TienPhong) || 0;
         coCauTienDien += Number(hd.TienDien) || 0;
         coCauTienNuoc += Number(hd.TienNuoc) || 0;
-        coCauTienPhuPhi += Number(hd.TienPhuPhi) || 0;
+        coCauTienPhuPhi += Number(hd.TienPhuPhi ?? hd.TienDichVu) || 0;
         coCauTienPhatSinh += Number(hd.TienPhatSinh) || 0;
       }
 
@@ -1004,6 +1056,7 @@ const ThongKeController = {
       };
 
       const chiSoFormatted = dsChiSo.map((cs) => {
+        const room = myRoomMap.get(Number(cs.MaPhong));
         const soDien = Math.max(
           0,
           (Number(cs.SoDienMoi) || 0) - (Number(cs.SoDienCu) || 0)
@@ -1012,9 +1065,12 @@ const ThongKeController = {
           0,
           (Number(cs.SoNuocMoi) || 0) - (Number(cs.SoNuocCu) || 0)
         );
-        const matchedPrice =
-          dsGiaDienNuoc.find((g) => toYMD(g.NgayApDung) <= cs.NgayGhiStr) ||
-          giaMacDinh;
+        const matchedPrice = findMatchedGiaDienNuoc(
+          dsGiaDienNuoc,
+          room?.MaKhu,
+          cs.NgayGhiStr,
+          giaMacDinh
+        );
         return {
           ...cs,
           KyThang: cs.NgayGhiStr.slice(0, 7),
@@ -1069,9 +1125,7 @@ const ThongKeController = {
         null;
 
       const roomOfHopDong = hopDongHienTai
-        ? myRooms.find(
-            (r) => Number(r.MaPhong) === Number(hopDongHienTai.MaPhong)
-          )
+        ? myRoomMap.get(Number(hopDongHienTai.MaPhong))
         : null;
 
       return res.status(200).json({

@@ -10,11 +10,11 @@ let cleanupRunning = false;
 let schedulerStarted = false;
 
 const LichSuTheModel = {
-  async create(maThe) {
-    const [result] = await db.query(
-      `INSERT INTO LichSuThe (MaThe, NgayQuetThe, GioQuetThe)
-       VALUES (?, CURDATE(), CURTIME())`,
-      [maThe]
+  async create(maThe, conn = db) {
+    const [result] = await conn.execute(
+      `INSERT INTO LichSuThe (MaThe, ThoiGianQuet)
+       VALUES (?, NOW())`,
+      [Number(maThe)],
     );
 
     // Kích hoạt dọn ngầm (không chặn phản hồi mở cổng về ESP32)
@@ -23,69 +23,83 @@ const LichSuTheModel = {
     return result.insertId;
   },
 
+  async countByMaThe(maThe, conn = db) {
+    const [rows] = await conn.execute(
+      `SELECT COUNT(*) AS total FROM LichSuThe WHERE MaThe = ?`,
+      [Number(maThe)],
+    );
+    return Number(rows[0]?.total || 0);
+  },
+
+  // Trả ThoiGianQuet (cột V2-Clean) kèm alias NgayQuetThe & GioQuetThe để tương thích UI
   async findByMaTheList(maTheList, { tuNgay, denNgay, limit = 200 } = {}) {
-    if (!maTheList || maTheList.length === 0) return [];
-    const conditions = [`MaThe IN (${maTheList.map(() => "?").join(",")})`];
-    const params = [...maTheList];
+    const cleanIds = [
+      ...new Set(
+        (Array.isArray(maTheList) ? maTheList : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ];
+    if (cleanIds.length === 0) return [];
 
-    if (tuNgay) {
-      conditions.push(`NgayQuetThe >= ?`);
-      params.push(tuNgay);
+    const conditions = [`MaThe IN (${cleanIds.map(() => "?").join(",")})`];
+    const params = [...cleanIds];
+
+    if (tuNgay && String(tuNgay).trim() !== "") {
+      conditions.push(`ThoiGianQuet >= CONCAT(?, ' 00:00:00')`);
+      params.push(String(tuNgay).trim());
     }
-    if (denNgay) {
-      conditions.push(`NgayQuetThe <= ?`);
-      params.push(denNgay);
+    if (denNgay && String(denNgay).trim() !== "") {
+      conditions.push(`ThoiGianQuet <= CONCAT(?, ' 23:59:59')`);
+      params.push(String(denNgay).trim());
     }
 
-    params.push(Number(limit));
+    const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 200));
 
-    const [rows] = await db.query(
-      `SELECT MaLS, MaThe, NgayQuetThe, GioQuetThe
+    const [rows] = await db.execute(
+      `SELECT
+         MaLS,
+         MaThe,
+         DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d %H:%i:%s') AS ThoiGianQuet,
+         DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d') AS NgayQuetThe,
+         DATE_FORMAT(ThoiGianQuet, '%H:%i:%s') AS GioQuetThe
        FROM LichSuThe
        WHERE ${conditions.join(" AND ")}
-       ORDER BY NgayQuetThe DESC, GioQuetThe DESC
-       LIMIT ?`,
-      params
+       ORDER BY ThoiGianQuet DESC, MaLS DESC
+       LIMIT ${safeLimit}`,
+      params,
     );
     return rows;
   },
 
-  async deleteByMaThe(maThe) {
-    const [result] = await db.query(
-      `DELETE FROM LichSuThe WHERE MaThe = ?`,
-      [maThe]
-    );
-    return result.affectedRows;
-  },
-
-  // Xóa lịch sử cũ hơn N ngày
+  // Dọn lớp 1: Xóa lịch sử cũ hơn N ngày
   async deleteOlderThanDays(days = DEFAULT_RETENTION_DAYS) {
     const safeDays = Math.max(1, Number(days) || DEFAULT_RETENTION_DAYS);
-    const [result] = await db.query(
+    const [result] = await db.execute(
       `DELETE FROM LichSuThe
-       WHERE NgayQuetThe < DATE_SUB(CURDATE(), INTERVAL ? DAY)`,
-      [safeDays]
+       WHERE ThoiGianQuet < DATE_SUB(NOW(), INTERVAL ? DAY)`,
+      [safeDays],
     );
     return result.affectedRows || 0;
   },
 
-  // Giữ lại tối đa maxRows bản ghi mới nhất (tránh tràn DB nếu tần suất quẹt cao)
+  // Dọn lớp 2: Giữ lại tối đa maxRows bản ghi mới nhất
   async trimExcessRows(maxRows = DEFAULT_MAX_ROWS) {
     const safeMax = Math.max(100, Number(maxRows) || DEFAULT_MAX_ROWS);
-    const [rows] = await db.query(
+    const safeOffset = safeMax - 1;
+    const [rows] = await db.execute(
       `SELECT MaLS
        FROM LichSuThe
        ORDER BY MaLS DESC
-       LIMIT 1 OFFSET ?`,
-      [safeMax - 1]
+       LIMIT 1 OFFSET ${safeOffset}`,
     );
 
     if (!rows || rows.length === 0) return 0;
 
-    const cutoffMaLS = rows[0].MaLS;
-    const [result] = await db.query(
+    const cutoffMaLS = Number(rows[0].MaLS);
+    const [result] = await db.execute(
       `DELETE FROM LichSuThe WHERE MaLS < ?`,
-      [cutoffMaLS]
+      [cutoffMaLS],
     );
     return result.affectedRows || 0;
   },
@@ -104,7 +118,7 @@ const LichSuTheModel = {
 
       if (deletedByAge > 0 || deletedByCap > 0) {
         console.log(
-          `[LichSuThe AutoCleanup] Da xoa ${deletedByAge} dong qua ${retentionDays} ngay va ${deletedByCap} dong vuot nguong ${maxRows}.`
+          `[LichSuThe AutoCleanup] Da xoa ${deletedByAge} dong qua${retentionDays} ngay va ${deletedByCap} dong vuot nguong${maxRows}.`,
         );
       }
       return { deletedByAge, deletedByCap };
@@ -129,7 +143,6 @@ const LichSuTheModel = {
     if (schedulerStarted) return;
     schedulerStarted = true;
 
-    // Chạy 1 lần sau khi server khởi động 30 giây, sau đó lặp mỗi 6 giờ
     const initialTimer = setTimeout(() => {
       this.cleanupOldLogs().catch(() => {});
     }, 30 * 1000);

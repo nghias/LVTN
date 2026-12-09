@@ -82,8 +82,7 @@ const ChiTietPhiDichVuModel = {
         pdv.DonViTinh,
         pdv.CachTinh,
         pdv.MoTa,
-        pdv.TrangThai AS TrangThaiDichVu,
-        pdv.DeletedAt AS DeletedAtDichVu
+        pdv.TrangThai AS TrangThaiDichVu
       FROM ${TABLE_NAME} ct
       INNER JOIN PhiDichVu pdv ON ct.MaDV = pdv.MaDV
       WHERE ct.MaHDT = ?
@@ -136,12 +135,7 @@ const ChiTietPhiDichVuModel = {
   },
 
   // 6. Gán / cập nhật 1 dịch vụ vào hợp đồng (kèm ảnh chụp DonGiaApDung & CoCheGia)
-  create: async (
-    maHDT,
-    maDV,
-    options = 1,
-    conn = db
-  ) => {
+  create: async (maHDT, maDV, options = 1, conn = db) => {
     const opts =
       typeof options === 'object' && options !== null
         ? options
@@ -159,7 +153,7 @@ const ChiTietPhiDichVuModel = {
         [Number(maDV)]
       );
       if (!dvRows.length) {
-        throw createBusinessError(`Phí dịch vụ #${maDV} không tồn tại!`, 400);
+        throw createBusinessError('Phí dịch vụ được chọn không tồn tại trong hệ thống.', 400);
       }
       donGiaApDung = Number(dvRows[0].DonGia || 0);
     }
@@ -187,8 +181,8 @@ const ChiTietPhiDichVuModel = {
     return true;
   },
 
-  // 7. Thay thế danh sách dịch vụ của 1 hợp đồng theo chuẩn V2:
-  // - Kiểm tra dịch vụ tồn tại, đang áp dụng & đúng cơ sở (MaKhu IS NULL hoặc trùng maKhuPhong)
+  // 7. Thay thế danh sách dịch vụ của 1 hợp đồng theo chuẩn V2-Clean:
+  // - Kiểm tra dịch vụ tồn tại, đang áp dụng & đúng cơ sở (MaKhu IS NULL hoặc trùng maKhu phòng)
   // - Tự đồng bộ SoLuong theo CachTinh (TheoPhong = 1, TheoNguoi = soNguoiDangO, TheoSoLuong = tự nhập)
   // - Chụp DonGiaApDung & CoCheGia (bảo lưu giá cũ khi sửa HĐ nếu không truyền giá mới)
   replaceByMaHDT: async (
@@ -203,7 +197,6 @@ const ChiTietPhiDichVuModel = {
   ) => {
     const activeCount = Math.max(1, Math.floor(Number(soNguoiDangO)) || 1);
 
-    // Chuẩn hóa đầu vào (hỗ trợ cả Map cũ lẫn Array object V2)
     const normalizedList = [];
     const seen = new Set();
 
@@ -239,7 +232,7 @@ const ChiTietPhiDichVuModel = {
     if (maDVList.length > 0) {
       const placeholders = maDVList.map(() => '?').join(',');
       const [validRows] = await conn.execute(
-        `SELECT MaDV, MaKhu, TenDV, DonGia, CachTinh, TrangThai, DeletedAt
+        `SELECT MaDV, MaKhu, TenDV, DonGia, CachTinh, TrangThai
          FROM PhiDichVu
          WHERE MaDV IN (${placeholders})`,
         maDVList
@@ -252,7 +245,7 @@ const ChiTietPhiDichVuModel = {
       const invalidIds = maDVList.filter((id) => !catalogMap.has(id));
       if (invalidIds.length > 0) {
         throw createBusinessError(
-          `Phí dịch vụ không tồn tại (MaDV: ${invalidIds.join(', ')})!`,
+          'Có phí dịch vụ không tồn tại trong hệ thống, vui lòng tải lại danh sách và thử lại.',
           400
         );
       }
@@ -261,14 +254,12 @@ const ChiTietPhiDichVuModel = {
         const dv = catalogMap.get(maDV);
         const alreadyOnContract = oldMap.has(maDV);
 
-        // Dịch vụ mới thêm vào HĐ phải đang hoạt động & chưa bị xóa mềm
-        if (!alreadyOnContract) {
-          if (dv.DeletedAt !== null || dv.TrangThai !== 'DangApDung') {
-            throw createBusinessError(
-              `Dịch vụ "${dv.TenDV}" đã ngừng áp dụng hoặc đang lưu trữ, không thể gán mới cho hợp đồng.`,
-              400
-            );
-          }
+        // Dịch vụ mới thêm vào HĐ phải đang hoạt động
+        if (!alreadyOnContract && dv.TrangThai !== 'DangApDung') {
+          throw createBusinessError(
+            `Dịch vụ "${dv.TenDV}" đã ngừng áp dụng, không thể gán mới cho hợp đồng.`,
+            400
+          );
         }
 
         // Kiểm tra phạm vi cơ sở (MaKhu)
@@ -293,7 +284,6 @@ const ChiTietPhiDichVuModel = {
       const dv = catalogMap.get(maDV);
       const oldRow = oldMap.get(maDV) || null;
 
-      // Tính số lượng chuẩn theo PhiDichVu.CachTinh
       let soLuong = 1;
       if (dv.CachTinh === 'TheoPhong') {
         soLuong = 1;
@@ -321,7 +311,6 @@ const ChiTietPhiDichVuModel = {
         oldRow?.CoCheGia || 'CoDinhTheoHD'
       );
 
-      // Chụp đơn giá: ưu tiên giá truyền rõ ràng -> nếu TheoBangGiaChung thì lấy giá danh mục mới nhất -> nếu giữ cũ thì bảo lưu DonGiaApDung cũ -> fallback giá danh mục
       let donGiaApDung;
       if (
         item.DonGiaApDung !== undefined &&

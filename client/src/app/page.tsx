@@ -6,6 +6,7 @@ import {
   TienIchItem,
   PhiDichVuItem,
   GiaDienNuocHome,
+  isRoomBookable,
 } from "@/services/home.service";
 import {
   TinDangItem,
@@ -63,9 +64,8 @@ const getServerHomeData = cache(async () => {
 export async function generateMetadata(): Promise<Metadata> {
   const { tinDangList, khuTroList, giaDienNuoc } = await getServerHomeData();
 
-  const validRooms = tinDangList.filter(
-    (tin) => String((tin as any).TrangThaiPhong || "").trim() === "Trong"
-  );
+  // Chỉ đếm phòng thật sự còn trống và chưa bị giữ chỗ đặt cọc
+  const validRooms = tinDangList.filter((tin) => isRoomBookable(tin));
 
   const soPhongTrong = validRooms.length;
   const soKhu = khuTroList.length;
@@ -92,9 +92,9 @@ export async function generateMetadata(): Promise<Metadata> {
     soKhu || "các"
   } cơ sở (${
     tenCacKhu || "hệ thống nhà trọ thông minh"
-  }), giá thuê ${minPriceText}. Trang bị đồng hồ điện nước IoT (${Number(
+  }), giá thuê ${minPriceText}. Điện nước minh bạch (${Number(
     giaDienNuoc.GiaDien
-  ).toLocaleString("vi-VN")}đ/kWh), khóa thẻ từ, Wifi tốc độ cao.`;
+  ).toLocaleString("vi-VN")}đ/kWh), đặt cọc giữ phòng VietQR, khóa thẻ từ RFID & NFC, Wifi tốc độ cao.`;
 
   return {
     title,
@@ -103,7 +103,7 @@ export async function generateMetadata(): Promise<Metadata> {
       "thuê phòng trọ",
       "phòng trọ chính chủ",
       "phòng trọ đang trống",
-      "nhà trọ thông minh IoT",
+      "nhà trọ thông minh",
       "tìm phòng trọ giá rẻ",
       ...khuTroList.map((k) => `phòng trọ ${k.TenKhu}`),
     ],
@@ -142,14 +142,14 @@ export default async function HomePage() {
   const organizationJsonLd = {
     "@context": "https://schema.org",
     "@type": "RealEstateAgent",
-    name: "Hệ Thống Quản Lý & Cho Thuê Phòng Trọ Thông Minh",
+    name: "Hệ Thống Quản Lý & Cho Thuê Phòng Trọ Xóm Trọ",
     description:
-      "Hệ thống phòng trọ trang bị đồng hồ điện nước IoT, kiểm soát ra vào thẻ từ và tra cứu phòng trực tuyến.",
+      "Hệ thống phòng trọ minh bạch chi phí điện nước, đặt cọc giữ chỗ trực tuyến qua VietQR và kiểm soát ra vào thông minh bằng thẻ từ RFID & NFC.",
     numberOfEmployees: khuTroList.length || 1,
     areaServed: khuTroList.map((khu) => ({
       "@type": "Place",
       name: khu.TenKhu,
-      address: (khu as any).DiaChi || khu.TenKhu,
+      address: khu.DiaChi || khu.TenKhu,
     })),
   };
 

@@ -96,7 +96,6 @@ function ThanhToanPayOSContent() {
     [router]
   );
 
-  // Tải phiên thanh toán QR từ localStorage và đồng bộ trạng thái thật từ Backend
   useEffect(() => {
     if (!maTraCuuParam || !tokenParam) {
       setErrorMsg('Thiếu thông tin mã đơn thanh toán. Vui lòng tạo lại yêu cầu đặt phòng.');
@@ -122,7 +121,6 @@ function ThanhToanPayOSContent() {
         const data = res.data;
         setBooking(data);
 
-        // Nếu đơn đã thanh toán thành công từ trước -> mở thẳng trang hóa đơn
         if (
           ['DaDatCoc', 'DaHoanCoc_ChotThue', 'DaHoanCoc_KhongThue', 'TrungLapCanHoan'].includes(
             data.TrangThai
@@ -133,13 +131,11 @@ function ThanhToanPayOSContent() {
           return;
         }
 
-        // Nếu đơn đã hủy / quá hạn
         if (data.TrangThai === 'DaHuy' || data.TrangThai === 'QuaHanMatCoc') {
           setIsExpired(true);
           return;
         }
 
-        // Tính lại thời gian hết hạn chính xác từ DB nếu không có cached expiredAt
         if (!cached?.qrResult && data.ThoiGianHetHanQR) {
           const expMs = new Date(data.ThoiGianHetHanQR.replace(' ', 'T')).getTime();
           const remain = Math.floor((expMs - Date.now()) / 1000);
@@ -159,7 +155,6 @@ function ThanhToanPayOSContent() {
       .finally(() => setLoading(false));
   }, [maTraCuuParam, tokenParam, redirectToInvoice]);
 
-  // Xác định orderCode và mốc hết hạn (unix seconds)
   const activeOrderCode = qrResult?.orderCode || booking?.OrderCode || 0;
   const expiredAtUnix = qrResult?.payos?.expiredAt
     ? Number(qrResult.payos.expiredAt)
@@ -167,7 +162,6 @@ function ThanhToanPayOSContent() {
     ? Math.floor(new Date(booking.ThoiGianHetHanQR.replace(' ', 'T')).getTime() / 1000)
     : 0;
 
-  // Hàm xử lý khi hết 15 phút: báo Backend hủy đơn & kiểm tra xem khách có lỡ chuyển thiếu/đủ ở giây cuối không
   const handleExpireOrder = useCallback(async () => {
     if (expireHandledRef.current || paidSuccess) return;
     expireHandledRef.current = true;
@@ -183,7 +177,6 @@ function ThanhToanPayOSContent() {
           setWrongAmountAlert(alertInfo);
         }
 
-        // Trường hợp khách chuyển đủ ở giây cuối 14:59 -> PayOS đã ghi nhận PAID
         if (data?.paid) {
           setPaidSuccess(true);
           const code = data.maTraCuu || maTraCuuParam;
@@ -193,7 +186,7 @@ function ThanhToanPayOSContent() {
           return;
         }
       } catch {
-        // Fallback: Cron Job trên server vẫn tự hủy đơn
+        // Fallback: Cron Job trên server tự hủy đơn
       }
     }
 
@@ -205,7 +198,6 @@ function ThanhToanPayOSContent() {
     }
   }, [activeOrderCode, paidSuccess, maTraCuuParam, tokenParam, redirectToInvoice]);
 
-  // Đồng hồ đếm ngược 15 phút
   useEffect(() => {
     if (loading || !expiredAtUnix || paidSuccess || isExpired) return;
 
@@ -223,7 +215,6 @@ function ThanhToanPayOSContent() {
     return () => clearInterval(timer);
   }, [loading, expiredAtUnix, paidSuccess, isExpired, handleExpireOrder]);
 
-  // Auto-polling mỗi 3 giây kiểm tra thanh toán & đối chiếu số tiền thực nhận trên PayOS
   useEffect(() => {
     if (loading || !activeOrderCode || isExpired || paidSuccess) return;
 
@@ -241,7 +232,6 @@ function ThanhToanPayOSContent() {
           setPaidSuccess(true);
           const code = data.maTraCuu || maTraCuuParam;
           const token = data.tokenTraCuu || tokenParam;
-          // Nếu khách chuyển thừa tiền -> giữ 3.5 giây để đọc cảnh báo hoàn tiền thừa
           const delayMs = alertInfo?.amountStatus === 'OVERPAID' ? 3500 : 1000;
           setTimeout(() => {
             redirectToInvoice(code, token);
@@ -295,14 +285,14 @@ function ThanhToanPayOSContent() {
   const isOverpaid = wrongAmountAlert?.amountStatus === 'OVERPAID';
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F1F5F9] text-slate-900">
+    <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <HomeHeader />
 
       <main className="flex-1 max-w-4xl w-full mx-auto px-4 py-6 sm:py-10 space-y-5">
         <div className="flex items-center justify-between gap-2">
           <Link
             href="/"
-            className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
+            className="text-xs font-bold text-slate-600 hover:text-teal-700 no-underline"
           >
             ← Quay về Trang chủ Xóm Trọ
           </Link>
@@ -320,7 +310,7 @@ function ThanhToanPayOSContent() {
 
         {loading ? (
           <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center space-y-3">
-            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-[#00F5C4] border-t-slate-900" />
+            <div className="mx-auto h-9 w-9 animate-spin rounded-full border-4 border-[#00FFCC]/40 border-t-teal-600" />
             <p className="text-sm font-semibold text-slate-600">
               Đang khởi tạo phiên thanh toán PayOS...
             </p>
@@ -330,7 +320,7 @@ function ThanhToanPayOSContent() {
             <h1 className="text-base font-bold text-rose-800">{errorMsg}</h1>
             <Link
               href="/"
-              className="inline-block rounded-xl bg-slate-900 px-5 py-2.5 text-xs font-bold text-white no-underline"
+              className="inline-block rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-5 py-2.5 text-xs font-bold text-slate-900 no-underline"
             >
               Quay về trang chủ
             </Link>
@@ -338,9 +328,9 @@ function ThanhToanPayOSContent() {
         ) : (
           <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
             {/* Banner tiêu đề */}
-            <div className="bg-[#00FFCC] px-6 py-5 text-slate-900">
+            <div className="bg-[#00FFCC] border-b border-teal-300 px-6 py-5 text-slate-900">
               {khuName && (
-                <span className="inline-block rounded-full bg-slate-900/10 px-3 py-0.5 text-[11px] font-bold">
+                <span className="inline-block rounded-full bg-white/75 border border-teal-300 px-3 py-0.5 text-[11px] font-bold text-slate-900">
                   {khuName}
                 </span>
               )}
@@ -368,7 +358,6 @@ function ThanhToanPayOSContent() {
                     </p>
                   </div>
 
-                  {/* Cảnh báo nếu khách chuyển thừa tiền */}
                   {isOverpaid && wrongAmountAlert && (
                     <div
                       role="alert"
@@ -402,7 +391,7 @@ function ThanhToanPayOSContent() {
                         <button
                           type="button"
                           onClick={() => redirectToInvoice(maTraCuuParam, tokenParam)}
-                          className="rounded-xl bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-bold text-white cursor-pointer"
+                          className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-4 py-2 text-xs font-bold text-slate-900 cursor-pointer"
                         >
                           Xem hóa đơn ngay →
                         </button>
@@ -461,7 +450,7 @@ function ThanhToanPayOSContent() {
                     {maPhongGoc && (
                       <Link
                         href={`/datPhong/${maPhongGoc}`}
-                        className="rounded-xl bg-slate-900 hover:bg-slate-800 px-5 py-2.5 text-xs font-bold text-white no-underline"
+                        className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-5 py-2.5 text-xs font-bold text-slate-900 no-underline"
                       >
                         Đặt cọc lại phòng này
                       </Link>
@@ -500,7 +489,13 @@ function ThanhToanPayOSContent() {
                           : 'Đang chờ chuyển khoản (tự kiểm tra mỗi 3 giây)...'}
                       </span>
                     </div>
-                    <span className="rounded-lg bg-slate-900 px-3 py-1 text-xs font-bold text-[#00FFCC] tabular-nums">
+                    <span
+                      className={`rounded-lg border px-3 py-1 text-xs font-bold tabular-nums ${
+                        secondsLeft <= 120
+                          ? 'border-rose-300 bg-rose-100 text-rose-800'
+                          : 'border-teal-300 bg-white text-teal-900'
+                      }`}
+                    >
                       Hết hạn sau {formatCountdown(secondsLeft)}
                     </span>
                   </div>
@@ -574,7 +569,6 @@ function ThanhToanPayOSContent() {
                     </div>
                   )}
 
-                  {/* Cảnh báo cố định nhắc chuyển đúng số tiền (khi chưa phát sinh lỗi chuyển thiếu) */}
                   {!isUnderpaid && (
                     <div
                       role="note"
@@ -592,7 +586,7 @@ function ThanhToanPayOSContent() {
                       <div className="md:col-span-5 flex flex-col items-center">
                         <div
                           className={`rounded-2xl border-2 bg-white p-3 shadow-sm ${
-                            isUnderpaid ? 'border-rose-400' : 'border-[#00FFCC]'
+                            isUnderpaid ? 'border-rose-400' : 'border-teal-300'
                           }`}
                         >
                           <img
@@ -676,7 +670,7 @@ function ThanhToanPayOSContent() {
                       {maPhongGoc && (
                         <Link
                           href={`/datPhong/${maPhongGoc}`}
-                          className="inline-block rounded-xl bg-slate-900 px-4 py-2 text-xs font-bold text-white no-underline"
+                          className="inline-block rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-4 py-2 text-xs font-bold text-slate-900 no-underline"
                         >
                           Tạo lại mã QR mới
                         </Link>
@@ -699,7 +693,7 @@ export default function HoaDonThanhToanPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen flex items-center justify-center bg-[#F1F5F9] text-sm font-bold text-slate-500">
+        <div className="min-h-screen flex items-center justify-center bg-slate-50 text-sm font-bold text-slate-500">
           Đang tải cổng thanh toán...
         </div>
       }

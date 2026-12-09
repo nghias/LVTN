@@ -8,7 +8,10 @@ import KhachThueForm, {
   KhachThueFormState,
 } from '@/components/khachThue/KhachThueForm';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { KhachThueService } from '@/services/khachThue.service';
+import {
+  KhachThueAccountStatus,
+  KhachThueService,
+} from '@/services/khachThue.service';
 
 export default function SuaKhachThuePage() {
   const params = useParams();
@@ -18,7 +21,9 @@ export default function SuaKhachThuePage() {
 
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
-  const [initialData, setInitialData] = useState<Partial<KhachThueFormState>>({});
+  const [initialData, setInitialData] = useState<Partial<KhachThueFormState>>(
+    {}
+  );
 
   useEffect(() => {
     if (!maND) return;
@@ -29,6 +34,7 @@ export default function SuaKhachThuePage() {
         setInitialData({
           tenTK: data.TenTK || '',
           quyen: data.Quyen || 'KhachThue',
+          trangThai: (data.TrangThai as KhachThueAccountStatus) || 'HoatDong',
           hoTen: data.HoTen || '',
           gioiTinh: data.GioiTinh || 'Nam',
           namSinh: data.NamSinh ? String(data.NamSinh) : '',
@@ -40,8 +46,12 @@ export default function SuaKhachThuePage() {
           ngheNghiep: data.NgheNghiep || '',
           diaChi: data.DiaChi || '',
         });
-      } catch (err: any) {
-        showError(err?.message || 'Không thể tải thông tin khách thuê');
+      } catch (err: unknown) {
+        showError(
+          err instanceof Error
+            ? err.message
+            : 'Không thể tải thông tin khách thuê'
+        );
         router.push('/chuTro/khachThue');
       } finally {
         setLoading(false);
@@ -56,7 +66,7 @@ export default function SuaKhachThuePage() {
       backHref="/chuTro/khachThue"
       backLabel="Quay lại danh sách Khách thuê"
       title="Chỉnh Sửa Hồ Sơ Khách Thuê"
-      subtitle="Cập nhật hồ sơ định danh cá nhân (Tên tài khoản đăng nhập được cố định)"
+      subtitle="Cập nhật hồ sơ định danh cá nhân & trạng thái tài khoản (Tên đăng nhập được cố định)"
       maxWidth="max-w-4xl"
       loading={loading}
       loadingText="Đang tải thông tin khách thuê..."
@@ -81,8 +91,12 @@ export default function SuaKhachThuePage() {
                   router.push('/chuTro/khachThue');
                 }
               );
-            } catch (err: any) {
-              showError(err?.message || 'Cập nhật hồ sơ khách thuê thất bại!');
+            } catch (err: unknown) {
+              showError(
+                err instanceof Error
+                  ? err.message
+                  : 'Cập nhật hồ sơ khách thuê thất bại!'
+              );
             } finally {
               setSubmitting(false);
             }

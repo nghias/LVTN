@@ -1,3 +1,4 @@
+// server/src/utils/crypto.util.js
 const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const env = require('../app/config/env.config');
@@ -22,9 +23,20 @@ const getAesSecretKey = () => {
     .substring(0, 32);
 };
 
-// Kiểm tra chuỗi đã ở định dạng bản mã AES (32 ký tự hex IV : chuỗi hex cipher)
-const isAesEncrypted = (value) =>
-  typeof value === 'string' && /^[a-f0-9]{32}:[a-f0-9]+$/i.test(value.trim());
+// Kiểm tra chuỗi đã ở định dạng bản mã AES-256-CBC (32 hex IV : bội số 32 hex cipher)
+const isAesEncrypted = (value) => {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  const parts = trimmed.split(':');
+  if (parts.length !== 2) return false;
+  const [ivHex, encryptedHex] = parts;
+  return (
+    /^[a-f0-9]{32}$/i.test(ivHex) &&
+    /^[a-f0-9]+$/i.test(encryptedHex) &&
+    encryptedHex.length >= 32 &&
+    encryptedHex.length % 32 === 0
+  );
+};
 
 const encryptAES = (plainText) => {
   if (plainText === null || plainText === undefined || plainText === '') {
@@ -40,6 +52,7 @@ const encryptAES = (plainText) => {
   return `${iv.toString('hex')}:${encrypted}`;
 };
 
+// Fallback tương thích: nếu dữ liệu cũ chưa mã hóa AES-256-CBC thì trả về nguyên gốc
 const decryptAES = (cipherText) => {
   if (!cipherText || !isAesEncrypted(String(cipherText))) {
     return cipherText;
@@ -64,7 +77,7 @@ const encryptPayosValue = (rawValue) => {
   return encryptAES(trimmed);
 };
 
-// Giải mã tập trung 3 khóa PayOS của 1 bản ghi hoặc danh sách bản ghi
+// Giải mã tập trung 3 khóa PayOS (tự tương thích nếu DB còn bản rõ cũ)
 const decryptPayosRow = (row) => {
   if (!row || typeof row !== 'object') return row;
   const cloned = { ...row };

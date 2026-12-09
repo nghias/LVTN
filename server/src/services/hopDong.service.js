@@ -5,7 +5,11 @@ const ChiTietHopDongModel = require('../app/models/chiTietHopDong.model');
 const ChiTietPhiDichVuModel = require('../app/models/chiTietPhiDichVu.model');
 const TamTruModel = require('../app/models/tamTru.model');
 const GiaDienNuocModel = require('../app/models/giaDienNuoc.model');
-const { getTodayVN } = require('../utils/tamTru.util');
+const {
+  getTodayVN,
+  HOP_DONG_STATUS_LABELS,
+  TAM_TRU_STATUS_LABELS,
+} = require('../utils/tamTru.util');
 
 const VALID_TRANG_THAI_HD = [
   'ChoHieuLuc',
@@ -23,6 +27,19 @@ function createBusinessError(message, statusCode = 400, extra = {}) {
   err.statusCode = statusCode;
   Object.assign(err, extra);
   return err;
+}
+
+function getHopDongStatusLabel(status) {
+  return HOP_DONG_STATUS_LABELS[status] || status;
+}
+
+// Đảm bảo NgayKetThucThucTe >= NgayBD theo ràng buộc chk_hdt_end_actual của CSDL
+function clampNgayKetThuc(ngayKetThuc, ngayBD) {
+  if (!ngayKetThuc) return null;
+  if (ngayBD && String(ngayKetThuc) < String(ngayBD)) {
+    return ngayBD;
+  }
+  return ngayKetThuc;
 }
 
 // Helper dùng chung: kiểm tra & tính toán phân bổ tiền cọc cũ khi Gia hạn / Đổi đại diện / Chuyển phòng
@@ -71,7 +88,7 @@ function tinhPhanBoCocNoiChuoi({
 // Đồng bộ trạng thái phòng an toàn (không ghi đè BaoTri hoặc phòng đang giữ cọc DaDatCoc)
 async function dongBoTrangThaiPhong(conn, maPhong) {
   const phong = await HopDongModel.getPhongTrangThai(maPhong, conn);
-  if (!phong || phong.DeletedAt !== null || phong.TrangThai === 'BaoTri') return;
+  if (!phong || phong.TrangThai === 'BaoTri') return;
 
   const activeCount = await HopDongModel.countActiveByPhong(maPhong, conn);
   if (activeCount > 0) {
@@ -112,11 +129,11 @@ async function thuHoiTheRfidNeuKhongConO(
   return revokedCount;
 }
 
-// Kiểm tra tài khoản khách thuê hợp lệ & đang HoatDong
+// Kiểm tra tài khoản khách thuê hợp lệ & đang HoatDong (không lộ MaND trong thông báo lỗi)
 async function kiemTraDanhSachKhachThue(
   conn,
   danhSachTV = [],
-  { allowArchivedIds = new Set() } = {}
+  { allowInactiveIds = new Set() } = {}
 ) {
   const ids = [
     ...new Set(danhSachTV.map((tv) => Number(tv.MaND)).filter((id) => id > 0)),
@@ -132,19 +149,18 @@ async function kiemTraDanhSachKhachThue(
     );
   }
   for (const r of rows) {
+    const displayName = r.HoTen || r.TenTK || 'được chọn';
     if (r.Quyen !== 'KhachThue') {
       throw createBusinessError(
-        `Tài khoản #${r.MaND} không thuộc vai trò Khách thuê, không thể thêm vào hợp đồng.`,
+        `Tài khoản "${displayName}" không thuộc vai trò Khách thuê, không thể thêm vào hợp đồng.`,
         400
       );
     }
-    if (!allowArchivedIds.has(Number(r.MaND))) {
-      if (r.DeletedAt !== null || r.TrangThai !== 'HoatDong') {
-        throw createBusinessError(
-          `Tài khoản khách thuê #${r.MaND} đang bị khóa hoặc ngừng hoạt động.`,
-          400
-        );
-      }
+    if (!allowInactiveIds.has(Number(r.MaND)) && r.TrangThai !== 'HoatDong') {
+      throw createBusinessError(
+        `Tài khoản khách thuê "${displayName}" đang bị khóa hoặc ngừng hoạt động.`,
+        400
+      );
     }
   }
 }
@@ -212,7 +228,7 @@ async function kiemTraHopDongCu(
     );
   }
 
-  // Chặn tham chiếu vòng gián tiếp (A -> B -> ... -> A) trên TiDB (thay thế Trigger)
+  // Chặn tham chiếu vòng gián tiếp (A -> B -> ... -> A) trên TiDB
   let cursor = hdCu.MaHDTCu ? Number(hdCu.MaHDTCu) : null;
   const visited = new Set(currentMaHDT ? [Number(currentMaHDT), idCu] : [idCu]);
   while (cursor) {
@@ -250,7 +266,9 @@ async function kiemTraChongLanPhong(
   );
   if (conflict) {
     throw createBusinessError(
-      `Thời gian thuê (${ngayBD} → ${ngayKT}) bị chồng lấn với hợp đồng #${conflict.MaHDT} (${conflict.TrangThai}: ${conflict.NgayBD} → ${conflict.NgayKT})!`,
+      `Thời gian thuê (${ngayBD} → ${ngayKT}) bị chồng lấn với hợp đồng #${conflict.MaHDT} (${getHopDongStatusLabel(
+        conflict.TrangThai
+      )}: ${conflict.NgayBD} → ${conflict.NgayKT})!`,
       409
     );
   }
@@ -312,7 +330,7 @@ async function ghiChiSoHopDong(
       soNuocCu: nuocCu,
       soNuocMoi: nuocVal,
       ngayGhi,
-      ghiChu,
+      ghiChu: ghiChu ? String(ghiChu).trim().slice(0, 255) : null,
     },
     conn
   );
@@ -385,7 +403,7 @@ const HopDongService = {
     return changed;
   },
 
-  // 2. Tổng hợp chi tiết đầy đủ 1 hợp đồng (chạy song song các truy vấn độc lập)
+  // 2. Tổng hợp chi tiết đầy đủ 1 hợp đồng
   getChiTietHopDongById: async (maHDT) => {
     const todayVN = getTodayVN();
     const hopDong = await HopDongModel.getChiTietBaseById(maHDT);
@@ -408,7 +426,7 @@ const HopDongService = {
       HopDongModel.getTienIchByMaPhong(hopDong.MaPhong),
       ChiTietPhiDichVuModel.getByMaHDT(maHDT),
       hopDong.MaGiaLucKy
-        ? GiaDienNuocModel.getById(hopDong.MaGiaLucKy, { includeDeleted: true }).then(
+        ? GiaDienNuocModel.getById(hopDong.MaGiaLucKy).then(
             (g) => g || GiaDienNuocModel.getApplicablePriceForKhu(hopDong.MaKhu, hopDong.NgayKy)
           )
         : GiaDienNuocModel.getApplicablePriceForKhu(hopDong.MaKhu, hopDong.NgayKy),
@@ -538,8 +556,8 @@ const HopDongService = {
         forUpdate: true,
       });
       const phong = phongs[0];
-      if (!phong || phong.DeletedAt !== null || phong.DeletedAtKhu !== null) {
-        throw createBusinessError('Phòng trọ không tồn tại hoặc đã bị lưu trữ!', 404);
+      if (!phong) {
+        throw createBusinessError('Phòng trọ không tồn tại trong hệ thống!', 404);
       }
       if (phong.TrangThaiKhu !== 'HoatDong') {
         throw createBusinessError(
@@ -582,12 +600,13 @@ const HopDongService = {
               : resolvedLoaiLienKet === 'DoiDaiDien'
                 ? 'DaThanhLy'
                 : 'HetHan';
+          const ngayDongCu = clampNgayKetThuc(todayVN, hdCu.NgayBD);
           await HopDongModel.closeWithSettlement(
             hdCu.MaHDT,
-            { TrangThai: closedState, NgayKetThucThucTe: todayVN },
+            { TrangThai: closedState, NgayKetThucThucTe: ngayDongCu },
             conn
           );
-          await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, todayVN, conn);
+          await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, ngayDongCu, conn);
         }
       }
 
@@ -729,7 +748,9 @@ const HopDongService = {
       }
       if (CLOSED_TRANG_THAI_HD.includes(oldHD.TrangThai)) {
         throw createBusinessError(
-          `Hợp đồng #${maHDT} đã ở trạng thái "${oldHD.TrangThai}", không thể chỉnh sửa chứng từ đã đóng.`,
+          `Hợp đồng #${maHDT} đã ở trạng thái "${getHopDongStatusLabel(
+            oldHD.TrangThai
+          )}", không thể chỉnh sửa chứng từ đã đóng.`,
           400
         );
       }
@@ -760,7 +781,7 @@ const HopDongService = {
         forUpdate: true,
       });
       const phong = phongs[0];
-      if (!phong || phong.DeletedAt !== null) {
+      if (!phong) {
         throw createBusinessError('Không tìm thấy phòng trọ hợp lệ!', 404);
       }
       if (
@@ -774,8 +795,8 @@ const HopDongService = {
       }
 
       const oldMembers = await ChiTietHopDongModel.getByMaHDT(maHDT, conn);
-      const allowArchivedIds = new Set(oldMembers.map((m) => Number(m.MaND)));
-      await kiemTraDanhSachKhachThue(conn, DanhSachThanhVien, { allowArchivedIds });
+      const allowInactiveIds = new Set(oldMembers.map((m) => Number(m.MaND)));
+      await kiemTraDanhSachKhachThue(conn, DanhSachThanhVien, { allowInactiveIds });
 
       let soNguoiDangO = 1;
       if (['ConHieuLuc', 'ChoHieuLuc'].includes(targetTrangThai)) {
@@ -841,7 +862,7 @@ const HopDongService = {
 
       const ngayKetThucThucTe =
         targetTrangThai === 'DaHuy'
-          ? todayVN
+          ? clampNgayKetThuc(todayVN, NgayBD)
           : targetTrangThai === 'HetHan'
             ? NgayKT
             : null;
@@ -872,7 +893,7 @@ const HopDongService = {
       const danhSachCanXoaTamTru = [...(syncResult.danhSachCanXoaTamTru || [])];
 
       if (['HetHan', 'DaHuy'].includes(targetTrangThai)) {
-        const ngayKetThuc = targetTrangThai === 'DaHuy' ? todayVN : NgayKT;
+        const ngayKetThuc = ngayKetThucThucTe || todayVN;
         const activeMembers = await ChiTietHopDongModel.getActiveByMaHDT(
           maHDT,
           todayVN,
@@ -885,7 +906,9 @@ const HopDongService = {
           maNDList: activeMembers.map((m) => m.MaND),
           maKhu: phong.MaKhu,
           excludeMaHDT: maHDT,
-          lyDo: `Thu hồi khi hợp đồng #${maHDT} chuyển sang ${targetTrangThai}`,
+          lyDo: `Thu hồi khi hợp đồng #${maHDT} chuyển sang ${getHopDongStatusLabel(
+            targetTrangThai
+          )}`,
         });
 
         for (const m of activeMembers) {
@@ -941,7 +964,9 @@ const HopDongService = {
       if (!hd) throw createBusinessError('Không tìm thấy hợp đồng.', 404);
       if (!['ConHieuLuc', 'ChoHieuLuc'].includes(hd.TrangThai)) {
         throw createBusinessError(
-          `Không thể thêm người ở ghép vào hợp đồng đang ở trạng thái "${hd.TrangThai}".`,
+          `Không thể thêm người ở ghép vào hợp đồng đang ở trạng thái "${getHopDongStatusLabel(
+            hd.TrangThai
+          )}".`,
           400
         );
       }
@@ -1037,7 +1062,9 @@ const HopDongService = {
       if (!hd) throw createBusinessError('Không tìm thấy hợp đồng.', 404);
       if (!['ConHieuLuc', 'ChoHieuLuc'].includes(hd.TrangThai)) {
         throw createBusinessError(
-          `Hợp đồng đang ở trạng thái "${hd.TrangThai}", không thể cập nhật rời phòng.`,
+          `Hợp đồng đang ở trạng thái "${getHopDongStatusLabel(
+            hd.TrangThai
+          )}", không thể cập nhật rời phòng.`,
           400
         );
       }
@@ -1125,7 +1152,6 @@ const HopDongService = {
     } = {}
   ) => {
     const todayVN = getTodayVN();
-    const ngayKetThuc = NgayKetThucThucTe || todayVN;
     const hoanCoc = Math.max(0, Number(SoTienHoanCoc) || 0);
     const khauTruCoc = Math.max(0, Number(SoTienKhauTruCoc) || 0);
 
@@ -1139,15 +1165,25 @@ const HopDongService = {
       }
       if (['DaThanhLy', 'DaChuyenPhong', 'DaHuy'].includes(hd.TrangThai)) {
         throw createBusinessError(
-          `Hợp đồng #${maHDT} đã kết thúc trước đó (trạng thái: ${hd.TrangThai}).`,
+          `Hợp đồng #${maHDT} đã kết thúc trước đó (${getHopDongStatusLabel(hd.TrangThai)}).`,
           400
         );
       }
 
+      if (NgayKetThucThucTe && String(NgayKetThucThucTe) < String(hd.NgayBD)) {
+        throw createBusinessError(
+          `Ngày thanh lý (${NgayKetThucThucTe}) không được nhỏ hơn ngày bắt đầu hợp đồng (${hd.NgayBD}).`,
+          400
+        );
+      }
+      const ngayKetThuc = clampNgayKetThuc(NgayKetThucThucTe || todayVN, hd.NgayBD);
+
       const tienCoc = Number(hd.TienCoc || 0);
       if (hoanCoc + khauTruCoc > tienCoc) {
         throw createBusinessError(
-          `Tổng hoàn cọc (${hoanCoc.toLocaleString('vi-VN')}đ) + khấu trừ (${khauTruCoc.toLocaleString('vi-VN')}đ) vượt quá Tiền cọc (${tienCoc.toLocaleString('vi-VN')}đ)!`,
+          `Tổng hoàn cọc (${hoanCoc.toLocaleString('vi-VN')}đ) + khấu trừ (${khauTruCoc.toLocaleString(
+            'vi-VN'
+          )}đ) vượt quá Tiền cọc (${tienCoc.toLocaleString('vi-VN')}đ)!`,
           400
         );
       }
@@ -1155,7 +1191,9 @@ const HopDongService = {
       const congNo = await HopDongModel.getCongNoByMaHDT(maHDT, conn);
       if (congNo.tongCongNo > 0 && !BoQuaCanhBaoCongNo) {
         throw createBusinessError(
-          `Hợp đồng còn ${congNo.soHoaDonChuaThanhToan} hóa đơn chưa thanh toán đủ (tổng công nợ ${congNo.tongCongNo.toLocaleString('vi-VN')}đ). Vui lòng thu đủ hoặc xác nhận khấu trừ cọc để tiếp tục thanh lý!`,
+          `Hợp đồng còn ${congNo.soHoaDonChuaThanhToan} hóa đơn chưa thanh toán đủ (tổng công nợ ${congNo.tongCongNo.toLocaleString(
+            'vi-VN'
+          )}đ). Vui lòng thu đủ hoặc xác nhận khấu trừ cọc để tiếp tục thanh lý!`,
           409,
           { code: 'UNPAID_DEBT_WARNING', data: congNo }
         );
@@ -1265,7 +1303,9 @@ const HopDongService = {
       });
       if (['DaThanhLy', 'DaChuyenPhong', 'DaHuy'].includes(hdCu.TrangThai)) {
         throw createBusinessError(
-          `Hợp đồng #${maHDTCu} đã ở trạng thái "${hdCu.TrangThai}", không thể gia hạn.`,
+          `Hợp đồng #${maHDTCu} đã ở trạng thái "${getHopDongStatusLabel(
+            hdCu.TrangThai
+          )}", không thể gia hạn.`,
           400
         );
       }
@@ -1273,8 +1313,11 @@ const HopDongService = {
       const [phong] = await HopDongModel.getPhongsByIds([hdCu.MaPhong], conn, {
         forUpdate: true,
       });
-      if (!phong || phong.DeletedAt !== null) {
-        throw createBusinessError('Phòng trọ đã bị lưu trữ, không thể gia hạn.', 404);
+      if (!phong) {
+        throw createBusinessError('Phòng trọ không tồn tại, không thể gia hạn.', 404);
+      }
+      if (phong.TrangThaiKhu !== 'HoatDong') {
+        throw createBusinessError('Cơ sở trọ đang ngừng hoạt động, không thể gia hạn.', 400);
       }
 
       const ctCuRows = await ChiTietHopDongModel.getByMaHDT(hdCu.MaHDT, conn);
@@ -1312,11 +1355,12 @@ const HopDongService = {
         hdCu.TrangThai === 'ConHieuLuc' &&
         (resolvedTrangThai === 'ConHieuLuc' || hdCu.NgayKT < todayVN)
       ) {
+        const ngayDongCu = clampNgayKetThuc(todayVN, hdCu.NgayBD);
         await HopDongModel.closeWithSettlement(
           hdCu.MaHDT,
           {
             TrangThai: 'HetHan',
-            NgayKetThucThucTe: todayVN,
+            NgayKetThucThucTe: ngayDongCu,
             SoTienHoanCoc: coc.hoanCoc,
             SoTienKhauTruCoc: coc.khauTruCoc,
             LyDoKetThuc,
@@ -1392,7 +1436,8 @@ const HopDongService = {
 
       for (const tvCu of ctCuActive) {
         if (newMemberIdSet.has(Number(tvCu.MaND))) continue;
-        await ChiTietHopDongModel.markMemberLeft(tvCu.MaCTHDT, todayVN, conn);
+        const ngayDiCu = clampNgayKetThuc(todayVN, tvCu.NgayVao);
+        await ChiTietHopDongModel.markMemberLeft(tvCu.MaCTHDT, ngayDiCu, conn);
         await thuHoiTheRfidNeuKhongConO(conn, {
           maNDList: [tvCu.MaND],
           maKhu: phong.MaKhu,
@@ -1401,7 +1446,7 @@ const HopDongService = {
         });
         const ttRes = await TamTruModel.xuLySauKhiRoiPhong(
           tvCu.MaCTHDT,
-          { ngayDi: todayVN, todayVN },
+          { ngayDi: ngayDiCu, todayVN },
           conn
         );
         if (ttRes.needCancelNotice) {
@@ -1417,10 +1462,11 @@ const HopDongService = {
       const dvSource = Array.isArray(DanhSachDichVu)
         ? DanhSachDichVu
         : oldServices
-            .filter((s) => s.DeletedAtDichVu === null && s.TrangThaiDichVu === 'DangApDung')
+            .filter((s) => s.TrangThaiDichVu === 'DangApDung')
             .map((s) => ({
               MaDV: s.MaDV,
               SoLuong: s.SoLuong,
+              DonGiaApDung: s.DonGiaApDung,
               CoCheGia: s.CoCheGia,
               GhiChu: s.GhiChu,
             }));
@@ -1480,7 +1526,9 @@ const HopDongService = {
       });
       if (hdCu.TrangThai !== 'ConHieuLuc') {
         throw createBusinessError(
-          `Chỉ có thể Đổi đại diện đối với hợp đồng đang Còn hiệu lực (hiện tại: ${hdCu.TrangThai}).`,
+          `Chỉ có thể Đổi đại diện đối với hợp đồng đang Còn hiệu lực (hiện tại: ${getHopDongStatusLabel(
+            hdCu.TrangThai
+          )}).`,
           400
         );
       }
@@ -1488,8 +1536,8 @@ const HopDongService = {
       const [phong] = await HopDongModel.getPhongsByIds([hdCu.MaPhong], conn, {
         forUpdate: true,
       });
-      if (!phong || phong.DeletedAt !== null) {
-        throw createBusinessError('Phòng trọ không tồn tại hoặc đã bị lưu trữ.', 404);
+      if (!phong) {
+        throw createBusinessError('Phòng trọ không tồn tại trong hệ thống.', 404);
       }
 
       const ctCuActive = await ChiTietHopDongModel.getActiveByMaHDT(
@@ -1532,11 +1580,12 @@ const HopDongService = {
         SoTienKhauTruCoc,
       });
 
+      const ngayDongCu = clampNgayKetThuc(ngayThucHien, hdCu.NgayBD);
       await HopDongModel.closeWithSettlement(
         hdCu.MaHDT,
         {
           TrangThai: 'DaThanhLy',
-          NgayKetThucThucTe: ngayThucHien,
+          NgayKetThucThucTe: ngayDongCu,
           SoTienHoanCoc: coc.hoanCoc,
           SoTienKhauTruCoc: coc.khauTruCoc,
           LyDoKetThuc:
@@ -1547,7 +1596,7 @@ const HopDongService = {
         },
         conn
       );
-      await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, ngayThucHien, conn);
+      await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, ngayDongCu, conn);
 
       const giaPhongMoi =
         GiaPhongThoaThuan !== null &&
@@ -1603,7 +1652,7 @@ const HopDongService = {
         });
         const ttOldRep = await TamTruModel.xuLySauKhiRoiPhong(
           daiDienCu.MaCTHDT,
-          { ngayDi: ngayThucHien, todayVN },
+          { ngayDi: ngayDongCu, todayVN },
           conn
         );
         if (ttOldRep.needCancelNotice) {
@@ -1634,7 +1683,7 @@ const HopDongService = {
       const dvSource = Array.isArray(DanhSachDichVu)
         ? DanhSachDichVu
         : oldServices
-            .filter((s) => s.DeletedAtDichVu === null && s.TrangThaiDichVu === 'DangApDung')
+            .filter((s) => s.TrangThaiDichVu === 'DangApDung')
             .map((s) => ({
               MaDV: s.MaDV,
               SoLuong: s.SoLuong,
@@ -1706,7 +1755,9 @@ const HopDongService = {
       });
       if (hdCu.TrangThai !== 'ConHieuLuc') {
         throw createBusinessError(
-          `Chỉ có thể Chuyển phòng cho hợp đồng đang Còn hiệu lực (hiện tại: ${hdCu.TrangThai}).`,
+          `Chỉ có thể Chuyển phòng cho hợp đồng đang Còn hiệu lực (hiện tại: ${getHopDongStatusLabel(
+            hdCu.TrangThai
+          )}).`,
           400
         );
       }
@@ -1726,8 +1777,8 @@ const HopDongService = {
       const phongCu = roomRows.find((r) => Number(r.MaPhong) === Number(hdCu.MaPhong));
       const phongMoi = roomRows.find((r) => Number(r.MaPhong) === idPhongMoi);
 
-      if (!phongMoi || phongMoi.DeletedAt !== null || phongMoi.DeletedAtKhu !== null) {
-        throw createBusinessError('Phòng đích không tồn tại hoặc đã bị lưu trữ.', 404);
+      if (!phongMoi) {
+        throw createBusinessError('Phòng đích không tồn tại trong hệ thống.', 404);
       }
       if (phongMoi.TrangThaiKhu !== 'HoatDong') {
         throw createBusinessError('Cơ sở của phòng đích đang ngừng hoạt động.', 400);
@@ -1784,14 +1835,17 @@ const HopDongService = {
         ngayGhi: ngayChuyen,
         loaiChiSo: 'ChotTraPhong',
         choPhepGhiDeChiSo: ChoPhepGhiDeChiSo,
-        ghiChu: `Chốt chỉ số khi chuyển phòng từ ${phongCu?.TenPhong || hdCu.MaPhong} sang ${phongMoi.TenPhong}`,
+        ghiChu: `Chốt chỉ số khi chuyển phòng từ ${phongCu?.TenPhong || 'phòng cũ'} sang ${
+          phongMoi.TenPhong
+        }`,
       });
 
+      const ngayDongCu = clampNgayKetThuc(ngayChuyen, hdCu.NgayBD);
       await HopDongModel.closeWithSettlement(
         hdCu.MaHDT,
         {
           TrangThai: 'DaChuyenPhong',
-          NgayKetThucThucTe: ngayChuyen,
+          NgayKetThucThucTe: ngayDongCu,
           SoTienHoanCoc: coc.hoanCoc,
           SoTienKhauTruCoc: coc.khauTruCoc,
           LyDoKetThuc:
@@ -1800,7 +1854,7 @@ const HopDongService = {
         },
         conn
       );
-      await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, ngayChuyen, conn);
+      await HopDongModel.markAllActiveMembersLeft(hdCu.MaHDT, ngayDongCu, conn);
 
       const giaPhongMoi =
         GiaPhongThoaThuan !== null &&
@@ -1856,7 +1910,7 @@ const HopDongService = {
               cungMaKhu,
               giuNguyenDaiDien,
               ngayBDMoi: ngayChuyen,
-              ngayDiCu: ngayChuyen,
+              ngayDiCu: ngayDongCu,
               todayVN,
             },
             conn
@@ -1882,7 +1936,7 @@ const HopDongService = {
         });
         const ttRes = await TamTruModel.xuLySauKhiRoiPhong(
           tvCu.MaCTHDT,
-          { ngayDi: ngayChuyen, todayVN },
+          { ngayDi: ngayDongCu, todayVN },
           conn
         );
         if (ttRes.needCancelNotice) {
@@ -1909,13 +1963,13 @@ const HopDongService = {
         dvSource = oldServices
           .filter(
             (s) =>
-              s.DeletedAtDichVu === null &&
               s.TrangThaiDichVu === 'DangApDung' &&
               (s.MaKhu === null || Number(s.MaKhu) === Number(phongMoi.MaKhu))
           )
           .map((s) => ({
             MaDV: s.MaDV,
             SoLuong: s.SoLuong,
+            DonGiaApDung: s.DonGiaApDung,
             CoCheGia: s.CoCheGia,
             GhiChu: s.GhiChu,
           }));
@@ -1960,7 +2014,8 @@ const HopDongService = {
     }
   },
 
-  // 12. Xóa cứng hợp đồng trắng (chưa phát sinh HĐ nối tiếp, HoaDon, DatPhong, HoSoTamTru đã đăng ký)
+  // 12. Xóa an toàn có kiểm tra ràng buộc (Safe Referential-Check Delete — V2-Clean)
+  // Chỉ xóa cứng khi là hợp đồng trắng; nếu dính dữ liệu liên quan -> 409 Conflict kèm gợi ý chuyển trạng thái
   deleteHopDong: async (maHDT) => {
     const conn = await db.getConnection();
     try {
@@ -1972,29 +2027,54 @@ const HopDongService = {
         return false;
       }
 
-      const linked = await HopDongModel.findFirstLinkedRecordsForDelete(maHDT, conn);
-      if (linked.childContract) {
-        throw createBusinessError(
-          `Không thể xóa vì hợp đồng #${linked.childContract.MaHDT} đang nối tiếp từ hợp đồng này!`,
-          409
+      const blockers = await HopDongModel.getDeleteBlockers(maHDT, conn);
+      const reasons = [];
+
+      if (blockers.soHopDongNoiTiep > 0) {
+        const maNoiTiep = blockers.childContracts.map((c) => `#${c.MaHDT}`).join(', ');
+        reasons.push(`đang được nối tiếp bởi hợp đồng ${maNoiTiep}`);
+      }
+      if (blockers.soHoaDon > 0) {
+        reasons.push(`đã phát sinh ${blockers.soHoaDon} hóa đơn tiền phòng`);
+      }
+      if (blockers.soDatPhong > 0) {
+        reasons.push(`đang gắn với ${blockers.soDatPhong} đơn đặt cọc giữ phòng`);
+      }
+      if (blockers.soHoSoTamTruDaPhatSinh > 0) {
+        const mauTamTru = blockers.danhSachTamTruDaPhatSinh
+          .slice(0, 2)
+          .map((t) => `${t.HoTen} (${TAM_TRU_STATUS_LABELS[t.TrangThai] || 'đã khai báo'})`)
+          .join(', ');
+        const themNguoi =
+          blockers.soHoSoTamTruDaPhatSinh > 2
+            ? ` và ${blockers.soHoSoTamTruDaPhatSinh - 2} hồ sơ khác`
+            : '';
+        reasons.push(
+          `đã phát sinh ${blockers.soHoSoTamTruDaPhatSinh} hồ sơ tạm trú (${mauTamTru}${themNguoi})`
         );
       }
-      if (linked.hoaDon) {
+
+      if (reasons.length > 0) {
+        const suggestedTrangThai =
+          hd.TrangThai === 'ConHieuLuc' ? 'DaThanhLy' : 'DaHuy';
+        const goiYText =
+          suggestedTrangThai === 'DaThanhLy'
+            ? 'Thanh lý hợp đồng (DaThanhLy) hoặc chuyển sang Đã hủy (DaHuy)'
+            : 'chuyển trạng thái sang Đã hủy (DaHuy)';
+
         throw createBusinessError(
-          `Không thể xóa hợp đồng đã phát sinh hóa đơn (#${linked.hoaDon.MaHD}). Vui lòng thanh lý hoặc chuyển trạng thái để giữ lịch sử tài chính!`,
-          409
-        );
-      }
-      if (linked.datPhong) {
-        throw createBusinessError(
-          `Không thể xóa hợp đồng đã gắn với đơn đặt phòng #${linked.datPhong.MaDP}.`,
-          409
-        );
-      }
-      if (linked.registeredTamTru) {
-        throw createBusinessError(
-          `Không thể xóa cứng hợp đồng vì khách thuê "${linked.registeredTamTru.HoTen}" đã phát sinh hồ sơ tạm trú (${linked.registeredTamTru.TrangThai}).`,
-          409
+          `Không thể xóa hẳn Hợp đồng #${hd.MaHDT} vì ${reasons.join('; ')}. Vui lòng ${goiYText} để bảo toàn lịch sử đối soát.`,
+          409,
+          {
+            code: 'REFERENTIAL_CONFLICT',
+            suggestedTrangThai,
+            details: {
+              soHopDongNoiTiep: blockers.soHopDongNoiTiep,
+              soHoaDon: blockers.soHoaDon,
+              soDatPhong: blockers.soDatPhong,
+              soHoSoTamTruDaPhatSinh: blockers.soHoSoTamTruDaPhatSinh,
+            },
+          }
         );
       }
 

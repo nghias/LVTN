@@ -2,6 +2,7 @@
 const crypto = require("crypto");
 const db = require("../../database/db");
 const DatPhongModel = require("../models/datPhong.model");
+const GiaoDichDatCocModel = require("../models/giaoDichDatCoc.model");
 const { emitThongBaoMoi } = require("../../services/socket.service");
 const { decryptAES } = require("../../utils/crypto.util");
 
@@ -58,22 +59,7 @@ function safeDecryptText(val) {
   }
 }
 
-function sanitizeBookingForOutput(booking) {
-  if (!booking) return booking;
-  return {
-    ...booking,
-    SDT: booking.SDT ? safeDecryptText(booking.SDT) : booking.SDT,
-    Email: booking.Email ? safeDecryptText(booking.Email) : booking.Email,
-    SDTQuanLy: booking.SDTQuanLy
-      ? safeDecryptText(booking.SDTQuanLy)
-      : booking.SDTQuanLy,
-    EmailQuanLy: booking.EmailQuanLy
-      ? safeDecryptText(booking.EmailQuanLy)
-      : booking.EmailQuanLy,
-  };
-}
-
-// Tải mail.util.js (kèm log rõ ràng trên Render nếu lỗi đường dẫn/cú pháp)
+// Tải mail.util.js
 let MailUtil = null;
 try {
   MailUtil = require("../../utils/mail.util");
@@ -95,10 +81,9 @@ const CLIENT_URL = (
 const inFlightConfirmations = new Map();
 
 // =========================================================================
-// CÁC HÀM HELPER NỘI BỘ
+// CÁC HÀM HELPER NỘI BỘ (GIỮ NGUYÊN 100% LOGIC PAYOS)
 // =========================================================================
 
-// Tính tiền đặt cọc cố định 15% giá phòng (làm tròn bội số 1.000đ)
 function calculateFixedDeposit(giaPhong) {
   const price = Number(giaPhong) || 0;
   if (price <= 0) return 0;
@@ -107,13 +92,15 @@ function calculateFixedDeposit(giaPhong) {
 
 function resolvePayOSCredentials(thongTinNH) {
   const clientId = String(
-    thongTinNH?.PayosClientId || process.env.PAYOS_CLIENT_ID || "",
+    safeDecryptText(thongTinNH?.PayosClientId) || process.env.PAYOS_CLIENT_ID || "",
   ).trim();
   const apiKey = String(
-    thongTinNH?.PayosApiKey || process.env.PAYOS_API_KEY || "",
+    safeDecryptText(thongTinNH?.PayosApiKey) || process.env.PAYOS_API_KEY || "",
   ).trim();
   const checksumKey = String(
-    thongTinNH?.PayosChecksumKey || process.env.PAYOS_CHECKSUM_KEY || "",
+    safeDecryptText(thongTinNH?.PayosChecksumKey) ||
+      process.env.PAYOS_CHECKSUM_KEY ||
+      "",
   ).trim();
 
   return { clientId, apiKey, checksumKey };
@@ -215,7 +202,7 @@ function generateBookingOrderCode() {
   return Number(`9${timePart}${randDigit}`);
 }
 
-// Sinh mã tra cứu biên lai: DCYYYYMMDD + 4 số ngẫu nhiên
+// Sinh mã tra cứu biên lai công khai: DCYYYYMMDD + 4 số ngẫu nhiên
 function generateMaTraCuu() {
   const now = new Date();
   const yyyy = now.getFullYear();
@@ -238,7 +225,6 @@ function normalizeMySQLDateTime(rawDate) {
   )}`;
 }
 
-// Lấy MaND hiện tại từ request
 function extractCurrentMaND(req) {
   return (
     req.user?.maND ||
@@ -254,7 +240,7 @@ async function getCurrentUserFromDB(req) {
   const maND = extractCurrentMaND(req);
   if (!maND) return null;
   const [rows] = await db.execute(
-    `SELECT MaND, TenTK, Quyen FROM nguoidung WHERE MaND = ? LIMIT 1`,
+    `SELECT MaND, TenTK, Quyen FROM NguoiDung WHERE MaND = ? LIMIT 1`,
     [Number(maND)],
   );
   return rows[0] || null;
@@ -265,10 +251,14 @@ async function getAccessibleRoomsAndKhu(user) {
   const maND = Number(user?.MaND);
 
   const [allRooms] = await db.execute(
-    `SELECT MaPhong, MaKhu, TenPhong, Gia, TrangThai FROM phong ORDER BY MaKhu ASC, TenPhong ASC`,
+    `SELECT MaPhong, MaKhu, TenPhong, Gia, TrangThai
+     FROM Phong
+     ORDER BY MaKhu ASC, TenPhong ASC`,
   );
   const [allKhu] = await db.execute(
-    `SELECT MaKhu, MaND, TenKhu, DiaChi FROM khutro ORDER BY MaKhu ASC`,
+    `SELECT MaKhu, MaND, TenKhu, DiaChi
+     FROM KhuTro
+     ORDER BY MaKhu ASC`,
   );
 
   if (role === "ChuTro" || role === "Admin" || maND === 1) {
@@ -315,7 +305,6 @@ async function fetchPayOSPaymentStatus(orderCode, credentials) {
   return json.data;
 }
 
-// Hủy link thanh toán trên PayOS khi quá 15 phút
 async function cancelPayOSPaymentLink(
   orderCode,
   reason = "Quá hạn thanh toán 15 phút",
@@ -347,25 +336,7 @@ async function cancelPayOSPaymentLink(
   }
 }
 
-// Hủy đơn quá hạn & đảm bảo phòng trở về trạng thái 'Trong' (không có cọc)
-async function cancelBookingAndReleaseRoom(maDP, maPhong, reason) {
-  await DatPhongModel.markAsCancelled(maDP, reason);
-  if (maPhong) {
-    await db.execute(
-      `UPDATE phong
-       SET TrangThai = 'Trong'
-       WHERE MaPhong = ?
-         AND TrangThai = 'DaDatCoc'
-         AND NOT EXISTS (
-           SELECT 1 FROM datphong
-           WHERE MaPhong = ? AND TrangThai IN ('DaDatCoc', 'DaHoanCoc_ChotThue')
-         )`,
-      [Number(maPhong), Number(maPhong)],
-    );
-  }
-}
-
-// Helper tạo thông báo nội bộ (chống trùng theo từ khóa + mã đơn)
+// Helper tạo thông báo nội bộ (chống trùng theo từ khóa + mã tra cứu)
 async function createAndEmitBookingNotification({
   booking,
   tieuDe,
@@ -375,7 +346,7 @@ async function createAndEmitBookingNotification({
 }) {
   try {
     const [existingNotiRows] = await db.execute(
-      `SELECT MaTB FROM thongbao
+      `SELECT MaTB FROM ThongBao
        WHERE MaLTB = 6
          AND (NoiDung LIKE ? OR TieuDe LIKE ?)
          AND TieuDe LIKE ?
@@ -389,8 +360,8 @@ async function createAndEmitBookingNotification({
     if (!maQuanLyKhu && booking.MaPhong) {
       const [khuRows] = await db.execute(
         `SELECT k.MaND AS MaQuanLyKhu
-         FROM phong p
-         INNER JOIN khutro k ON p.MaKhu = k.MaKhu
+         FROM Phong p
+         INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
          WHERE p.MaPhong = ?
          LIMIT 1`,
         [Number(booking.MaPhong)],
@@ -400,43 +371,14 @@ async function createAndEmitBookingNotification({
         : null;
     }
 
-    const dsNguoiNhan = Array.from(
-      new Set([1, ...(maQuanLyKhu ? [maQuanLyKhu] : [])]),
-    );
+    const { maTB, dsNguoiNhan } = await DatPhongModel.createBookingNotification({
+      maLTB: 6,
+      maQuanLyKhu,
+      tieuDe,
+      noiDung,
+    });
 
-    let maTB = null;
-    if (typeof DatPhongModel.createInternalNotification === "function") {
-      maTB = await DatPhongModel.createInternalNotification({
-        maLTB: 6,
-        maQuanLyKhu,
-        tieuDe,
-        noiDung,
-      });
-    } else if (typeof DatPhongModel.createBookingNotification === "function") {
-      const notiRes = await DatPhongModel.createBookingNotification({
-        maQuanLyKhu,
-        tieuDe,
-        noiDung,
-      });
-      maTB = notiRes?.maTB ?? notiRes;
-    } else {
-      const [insTb] = await db.execute(
-        `INSERT INTO thongbao (MaTBGoc, NDGui, MaLTB, TieuDe, NoiDung, NgayGui)
-         VALUES (NULL, 1, 6, ?, ?, NOW())`,
-        [tieuDe, noiDung],
-      );
-      maTB = insTb.insertId;
-    }
-
-    if (maTB && dsNguoiNhan.length > 0) {
-      for (const ndId of dsNguoiNhan) {
-        await db.execute(
-          `INSERT IGNORE INTO nhanthongbao (MaTB, NDNhan, TrangThai)
-           VALUES (?, ?, 'ChuaDoc')`,
-          [Number(maTB), Number(ndId)],
-        );
-      }
-    }
+    if (!maTB || dsNguoiNhan.length === 0) return null;
 
     const socketPayload = {
       MaTB: maTB,
@@ -561,7 +503,7 @@ async function dispatchBookingEmail(type, booking) {
         RECEIPT: `
           <h3>Xác nhận đặt cọc giữ phòng thành công</h3>
           <p>Xin chào <b>${booking.HoTenKhach}</b>,</p>
-          <p>Hệ thống đã nhận được khoản cọc <b>${formatVND(booking.SoTienCoc)}</b> cho phòng <b>${booking.TenPhong}</b> (${booking.TenKhu}).</p>
+          <p>Hệ thống đã nhận được khoản cọc <b>${formatVND(booking.SoTienThucThu || booking.SoTienCoc)}</b> cho phòng <b>${booking.TenPhong}</b> (${booking.TenKhu}).</p>
           <ul>
             <li><b>Mã tra cứu hóa đơn:</b> ${booking.MaTraCuu}</li>
             <li><b>Mã giao dịch PayOS:</b> ${booking.OrderCode}</li>
@@ -574,7 +516,7 @@ async function dispatchBookingEmail(type, booking) {
         DUPLICATE: `
           <h3>Thông báo trùng lặp thanh toán giữ phòng</h3>
           <p>Xin chào <b>${booking.HoTenKhach}</b>,</p>
-          <p>Hệ thống đã nhận <b>${formatVND(booking.SoTienCoc)}</b> cho mã đơn <b>${booking.MaTraCuu}</b>, tuy nhiên phòng <b>${booking.TenPhong}</b> vừa được khách khác giữ chỗ ngay trước đó.</p>
+          <p>Hệ thống đã nhận <b>${formatVND(booking.SoTienThucThu || booking.SoTienCoc)}</b> cho mã đơn <b>${booking.MaTraCuu}</b>, tuy nhiên phòng <b>${booking.TenPhong}</b> vừa được khách khác giữ chỗ ngay trước đó.</p>
           <p>Quản lý <b>${booking.TenQuanLy || ""} (${booking.SDTQuanLy || ""})</b> sẽ liên hệ hoàn lại <b>100% tiền cọc</b> cho bạn trong thời gian sớm nhất.</p>
           <p>Chi tiết biên lai: <a href="${receiptUrl}">${receiptUrl}</a></p>
         `,
@@ -619,7 +561,7 @@ async function dispatchBookingEmail(type, booking) {
 const DatPhongController = {
   // -----------------------------------------------------------------------
   // HÀM DÙNG CHUNG: Xác nhận thanh toán cọc tự động
-  // Gọi từ cả API Polling 3 giây lẫn Webhook trong ThanhToanController.js
+  // Gọi từ cả API Polling 3 giây lẫn Webhook trong thanhToan.controller.js
   // -----------------------------------------------------------------------
   xacNhanThanhToanCocTuDong: async (
     orderCode,
@@ -661,7 +603,6 @@ const DatPhongController = {
         if (payosData) {
           amountCheck = evaluatePayOSAmount(payosData, bookingBefore.SoTienCoc);
 
-          // CHẶN KHÔNG CHỐT ĐƠN nếu chuyển thiếu tiền hoặc PayOS chưa PAID
           if (
             !amountCheck.isSufficient ||
             amountCheck.payosStatus !== "PAID"
@@ -678,7 +619,6 @@ const DatPhongController = {
               },
             );
 
-            // Nếu khách đã lỡ chuyển thiếu tiền -> báo ngay cho Quản lý & Chủ trọ biết
             if (amountCheck.amountStatus === "UNDERPAID") {
               await createAndEmitBookingNotification({
                 booking: bookingBefore,
@@ -706,10 +646,21 @@ const DatPhongController = {
         }
       }
 
+      const isOverpaid = amountCheck?.amountStatus === "OVERPAID";
+      const overpaidNote = isOverpaid
+        ? `[CẢNH BÁO CHUYỂN THỪA: Đã nhận ${formatVND(
+            amountCheck.paidAmount,
+          )} / Yêu cầu ${formatVND(amountCheck.expectedAmount)}, thừa ${formatVND(
+            amountCheck.overpaidAmount,
+          )}]`
+        : null;
+
       const txResult = await DatPhongModel.confirmPaymentTransaction(
         orderCode,
         {
           holdHours: HOLD_HOURS,
+          paidAmount: amountCheck?.paidAmount ?? null,
+          overpaidNote,
         },
       );
 
@@ -717,38 +668,9 @@ const DatPhongController = {
         return { found: false };
       }
 
-      // Nếu khách chuyển THỪA tiền -> ghi chú chênh lệch vào đơn để quản lý đối soát
-      const isOverpaid = amountCheck?.amountStatus === "OVERPAID";
-      if (isOverpaid && !txResult.alreadyProcessed) {
-        const overpaidNote = `[CẢNH BÁO CHUYỂN THỪA: Đã nhận ${formatVND(
-          amountCheck.paidAmount,
-        )} / Yêu cầu ${formatVND(amountCheck.expectedAmount)}, thừa ${formatVND(
-          amountCheck.overpaidAmount,
-        )}]`;
-        try {
-          await db.execute(
-            `UPDATE datphong
-             SET GhiChu = CASE
-               WHEN GhiChu IS NULL OR TRIM(GhiChu) = '' THEN ?
-               ELSE CONCAT(GhiChu, ' | ', ?)
-             END
-             WHERE MaDP = ?`,
-            [overpaidNote, overpaidNote, Number(txResult.maDP)],
-          );
-        } catch (noteErr) {
-          logServerError(
-            "DatPhongController.xacNhanThanhToanCocTuDong.overpaidNote",
-            null,
-            noteErr,
-            { maDP: txResult.maDP },
-          );
-        }
-      }
-
       const booking = await DatPhongModel.getById(txResult.maDP);
       let emailResult = null;
 
-      // Nếu là lần đầu xác nhận thành công -> gửi thông báo nội bộ & Email hóa đơn
       if (!txResult.alreadyProcessed && booking) {
         const isDuplicate = txResult.outcome === "TrungLapCanHoan";
 
@@ -778,7 +700,6 @@ const DatPhongController = {
               booking.NgayHenXem
             }. Mã tra cứu: ${booking.MaTraCuu}.${overpaidSuffix}`;
 
-        // 1. Lưu thông báo vào bảng thongbao & nhanthongbao
         await createAndEmitBookingNotification({
           booking,
           tieuDe,
@@ -787,7 +708,6 @@ const DatPhongController = {
           io,
         });
 
-        // 2. Gửi Email hóa đơn kèm thông tin liên hệ quản lý qua Brevo
         emailResult = await dispatchBookingEmail(
           isDuplicate ? "DUPLICATE" : "RECEIPT",
           booking,
@@ -815,7 +735,6 @@ const DatPhongController = {
 
   // -----------------------------------------------------------------------
   // 1. [POST] /api/dat-phong/tao-yeu-cau (Public - Khách vãng lai)
-  // Tiền đặt cọc cố định = 15% giá trị phòng
   // -----------------------------------------------------------------------
   taoYeuCauDatCoc: async (req, res) => {
     try {
@@ -864,21 +783,26 @@ const DatPhongController = {
         });
       }
 
-      if (String(phong.TrangThai).trim() !== "Trong") {
+      if (
+        String(phong.TrangThai).trim() !== "Trong" ||
+        phong.CoHopDongHieuLuc ||
+        phong.DangDuocGiuCoc ||
+        phong.DangChoLapHopDong
+      ) {
         logServerWarn("DatPhongController.taoYeuCauDatCoc", req, "ROOM_NOT_AVAILABLE", {
           maPhong: phong.MaPhong,
           trangThai: phong.TrangThai,
+          dangDuocGiuCoc: phong.DangDuocGiuCoc,
         });
         return res.status(409).json({
           success: false,
           message:
-            phong.TrangThai === "DaDatCoc"
+            phong.DangDuocGiuCoc || phong.DangChoLapHopDong
               ? `Phòng ${phong.TenPhong} hiện đã có khách đặt cọc giữ chỗ.`
               : `Phòng ${phong.TenPhong} hiện không còn trống để đặt cọc.`,
         });
       }
 
-      // Tính tiền đặt cọc cố định 15% trực tiếp từ giá phòng trong CSDL
       const giaPhong = Number(phong.Gia) || 0;
       const depositAmount = calculateFixedDeposit(giaPhong);
 
@@ -894,7 +818,6 @@ const DatPhongController = {
         });
       }
 
-      // Chặn trường hợp phía client gửi sai số tiền so với quy định 15%
       if (
         SoTienCoc !== undefined &&
         SoTienCoc !== null &&
@@ -1013,9 +936,8 @@ const DatPhongController = {
           },
         );
 
-        await cancelBookingAndReleaseRoom(
+        await DatPhongModel.markAsCancelled(
           maDP,
-          phong.MaPhong,
           "Không thể khởi tạo mã thanh toán trực tuyến",
         );
 
@@ -1069,7 +991,6 @@ const DatPhongController = {
 
   // -----------------------------------------------------------------------
   // 2. [GET] /api/dat-phong/kiem-tra-payos/:orderCode (Public - Polling 3s)
-  // Kiểm tra trạng thái & đối chiếu chính xác số tiền thực chuyển
   // -----------------------------------------------------------------------
   kiemTraThanhToanPayOS: async (req, res) => {
     try {
@@ -1108,7 +1029,9 @@ const DatPhongController = {
             thoiGianThanhToan: booking.ThoiGianThanhToan,
             thoiGianHetHanGiu: booking.ThoiGianHetHanGiu,
             expectedAmount: Number(booking.SoTienCoc) || 0,
-            paidAmount: isPaid ? Number(booking.SoTienCoc) || 0 : 0,
+            paidAmount: isPaid
+              ? Number(booking.SoTienThucThu || booking.SoTienCoc) || 0
+              : 0,
             remainingAmount: 0,
             overpaidAmount: 0,
             amountStatus: isPaid ? "EXACT" : "UNPAID",
@@ -1186,13 +1109,8 @@ const DatPhongController = {
             : "Tự động hủy do quá 15 phút chưa thanh toán";
 
         await cancelPayOSPaymentLink(orderCode, cancelReason);
-        await cancelBookingAndReleaseRoom(
-          booking.MaDP,
-          booking.MaPhong,
-          cancelReason,
-        );
+        await DatPhongModel.markAsCancelled(booking.MaDP, cancelReason);
 
-        // Nếu khách đã chuyển thiếu tiền trước khi hết giờ -> báo Quản lý hỗ trợ hoàn lại
         if (hasPartialPayment) {
           const io = req.app?.get?.("io") || global.io;
           await createAndEmitBookingNotification({
@@ -1325,7 +1243,6 @@ const DatPhongController = {
 
       let amountCheck = null;
 
-      // Kiểm tra lần cuối với PayOS tránh trường hợp khách chuyển ở giây 14:59
       try {
         const payosConfig = await DatPhongModel.getPayOSConfig();
         const credentials = resolvePayOSCredentials(payosConfig);
@@ -1375,11 +1292,7 @@ const DatPhongController = {
         : "Tự động hủy do quá 15 phút chưa hoàn tất thanh toán";
 
       await cancelPayOSPaymentLink(orderCode, cancelReason);
-      await cancelBookingAndReleaseRoom(
-        booking.MaDP,
-        booking.MaPhong,
-        cancelReason,
-      );
+      await DatPhongModel.markAsCancelled(booking.MaDP, cancelReason);
 
       if (hasPartialPayment) {
         const io = req.app?.get?.("io") || global.io;
@@ -1433,7 +1346,6 @@ const DatPhongController = {
 
   // -----------------------------------------------------------------------
   // 4. [GET] /api/dat-phong/hoa-don/:maTraCuu (Public ?token=... hoặc ?sdt=...)
-  // Gộp lỗi không tìm thấy và sai xác thực để chống dò mã biên lai
   // -----------------------------------------------------------------------
   layHoaDonDatCoc: async (req, res) => {
     try {
@@ -1480,7 +1392,11 @@ const DatPhongController = {
         });
       }
 
-      const payosConfig = await DatPhongModel.getPayOSConfig();
+      const [payosConfig, lichSuGiaoDich] = await Promise.all([
+        DatPhongModel.getPayOSConfig(),
+        GiaoDichDatCocModel.getByMaDP(booking.MaDP),
+      ]);
+
       const { TokenTraCuu, ...safeBooking } = booking;
 
       return res.status(200).json({
@@ -1488,9 +1404,14 @@ const DatPhongController = {
         data: {
           ...safeBooking,
           SoTienCoc: Number(safeBooking.SoTienCoc) || 0,
+          SoTienThucThu: Number(safeBooking.SoTienThucThu) || 0,
           SoTienHoan: Number(safeBooking.SoTienHoan) || 0,
           GiaPhong: Number(safeBooking.GiaPhong) || 0,
           DienTich: Number(safeBooking.DienTich) || 0,
+          LichSuGiaoDich: lichSuGiaoDich.map((gd) => ({
+            ...gd,
+            SoTien: Number(gd.SoTien) || 0,
+          })),
           ThongTinNganHangNhan: payosConfig
             ? {
                 TenNganHang: payosConfig.TenNganHang,
@@ -1540,6 +1461,19 @@ const DatPhongController = {
         keyword,
       });
 
+      const allTx = await GiaoDichDatCocModel.getByMaDPList(
+        list.map((i) => i.MaDP),
+      );
+      const txByMaDP = new Map();
+      for (const tx of allTx) {
+        const key = Number(tx.MaDP);
+        if (!txByMaDP.has(key)) txByMaDP.set(key, []);
+        txByMaDP.get(key).push({
+          ...tx,
+          SoTien: Number(tx.SoTien) || 0,
+        });
+      }
+
       const thongKe = {
         tongDon: list.length,
         choThanhToan: 0,
@@ -1563,12 +1497,19 @@ const DatPhongController = {
         } else if (item.TrangThai === "QuaHanMatCoc") thongKe.quaHanMatCoc += 1;
         else if (item.TrangThai === "DaHuy") thongKe.daHuy += 1;
 
+        const lichSu = txByMaDP.get(Number(item.MaDP)) || [];
+        const hasPaidTx = lichSu.some((g) => g.TrangThai === "ThanhCong");
+
         return {
           ...item,
           SoTienCoc: Number(item.SoTienCoc) || 0,
+          SoTienThucThu: Number(item.SoTienThucThu) || 0,
           SoTienHoan: Number(item.SoTienHoan) || 0,
           GiaPhong: Number(item.GiaPhong) || 0,
           DienTich: Number(item.DienTich) || 0,
+          LichSuGiaoDich: lichSu,
+          CoTheXoa:
+            item.TrangThai === "DaHuy" && !item.MaHDT && !hasPaidTx,
         };
       });
 
@@ -1610,7 +1551,7 @@ const DatPhongController = {
       }
 
       const maDP = Number(req.params.maDP);
-      const { ketQua, phuongThucHoan, ghiChuHoanCoc } = req.body || {};
+      const { ketQua, phuongThucHoan, ghiChuHoanCoc, maHDT } = req.body || {};
 
       if (!maDP) {
         return res.status(400).json({
@@ -1656,12 +1597,20 @@ const DatPhongController = {
         phuongThucHoan,
         ghiChuHoanCoc: ghiChuHoanCoc ? String(ghiChuHoanCoc).trim() : null,
         nguoiXuLy: user.MaND,
+        maHDT: maHDT ? Number(maHDT) : null,
       });
 
       if (result.error === "NOT_FOUND") {
         return res.status(404).json({
           success: false,
           message: "Không tìm thấy đơn đặt phòng.",
+        });
+      }
+
+      if (result.error === "INVALID_CONTRACT") {
+        return res.status(400).json({
+          success: false,
+          message: result.message,
         });
       }
 
@@ -1672,11 +1621,17 @@ const DatPhongController = {
         });
         return res.status(409).json({
           success: false,
-          message: "Trạng thái hiện tại của đơn không thể thực hiện hoàn cọc.",
+          message:
+            result.message ||
+            "Trạng thái hiện tại của đơn không thể thực hiện hoàn cọc.",
         });
       }
 
-      const updatedBooking = await DatPhongModel.getById(maDP);
+      const [updatedBooking, lichSuGiaoDich] = await Promise.all([
+        DatPhongModel.getById(maDP),
+        GiaoDichDatCocModel.getByMaDP(maDP),
+      ]);
+
       await dispatchBookingEmail("REFUND", updatedBooking);
 
       return res.status(200).json({
@@ -1690,7 +1645,12 @@ const DatPhongController = {
         data: {
           ...updatedBooking,
           SoTienCoc: Number(updatedBooking.SoTienCoc) || 0,
+          SoTienThucThu: Number(updatedBooking.SoTienThucThu) || 0,
           SoTienHoan: Number(updatedBooking.SoTienHoan) || 0,
+          LichSuGiaoDich: lichSuGiaoDich.map((gd) => ({
+            ...gd,
+            SoTien: Number(gd.SoTien) || 0,
+          })),
         },
       });
     } catch (error) {
@@ -1703,7 +1663,80 @@ const DatPhongController = {
   },
 
   // -----------------------------------------------------------------------
-  // 7. [GET] /api/dat-phong/phong/:maPhong (Public)
+  // 7. [PUT] /api/dat-phong/:maDP/lien-ket-hop-dong (ChuTro, QuanLy)
+  // -----------------------------------------------------------------------
+  lienKetHopDong: async (req, res) => {
+    try {
+      const user = await getCurrentUserFromDB(req);
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          message: "Vui lòng đăng nhập để tiếp tục.",
+        });
+      }
+
+      if (!["ChuTro", "QuanLy", "Admin"].includes(String(user.Quyen).trim())) {
+        return res.status(403).json({
+          success: false,
+          message: "Bạn không có quyền thực hiện thao tác này.",
+        });
+      }
+
+      const maDP = Number(req.params.maDP);
+      const maHDT = Number(req.body?.maHDT || req.body?.MaHDT);
+
+      if (!maDP || !maHDT) {
+        return res.status(400).json({
+          success: false,
+          message: "Vui lòng cung cấp đơn đặt phòng và hợp đồng thuê hợp lệ.",
+        });
+      }
+
+      const existing = await DatPhongModel.getById(maDP);
+      if (!existing) {
+        return res.status(404).json({
+          success: false,
+          message: "Không tìm thấy đơn đặt phòng.",
+        });
+      }
+
+      const { allowedRoomIds } = await getAccessibleRoomsAndKhu(user);
+      if (!allowedRoomIds.includes(Number(existing.MaPhong))) {
+        return res.status(403).json({
+          success: false,
+          message: "Bạn không có quyền thao tác trên đơn đặt phòng này.",
+        });
+      }
+
+      const result = await DatPhongModel.linkContract(maDP, maHDT);
+      if (result.error) {
+        const status =
+          result.error === "NOT_FOUND" || result.error === "CONTRACT_NOT_FOUND"
+            ? 404
+            : 409;
+        return res.status(status).json({
+          success: false,
+          message: result.message,
+        });
+      }
+
+      const updated = await DatPhongModel.getById(maDP);
+      return res.status(200).json({
+        success: true,
+        message: "Đã liên kết đơn đặt phòng với hợp đồng thuê thành công.",
+        data: updated,
+      });
+    } catch (error) {
+      logServerError("DatPhongController.lienKetHopDong", req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // -----------------------------------------------------------------------
+  // 8. [GET] /api/dat-phong/phong/:maPhong (Public)
   // -----------------------------------------------------------------------
   layThongTinPhongDatCoc: async (req, res) => {
     try {
@@ -1720,10 +1753,20 @@ const DatPhongController = {
           .json({ success: false, message: "Không tìm thấy phòng trọ." });
       }
       const gia = Number(phong.Gia) || 0;
+      const coTheDatCoc =
+        String(phong.TrangThai).trim() === "Trong" &&
+        !phong.CoHopDongHieuLuc &&
+        !phong.DangDuocGiuCoc &&
+        !phong.DangChoLapHopDong;
+
       return res.status(200).json({
         success: true,
         data: {
           ...phong,
+          // Trả TrangThai hiển thị dẫn xuất cho trang công khai để không cần ghi 'DaDatCoc' vào bảng Phong
+          TrangThaiGoc: phong.TrangThai,
+          TrangThai: phong.TrangThaiHienThi,
+          CoTheDatCoc: coTheDatCoc,
           Gia: gia,
           DienTich: Number(phong.DienTich) || 0,
           TyLeCoc: 15,
@@ -1740,8 +1783,9 @@ const DatPhongController = {
   },
 
   // -----------------------------------------------------------------------
-  // 8. [DELETE] /api/dat-phong/:maDP (ChuTro, QuanLy)
-  // Chỉ cho phép xóa đơn có TrangThai = 'DaHuy' hoặc 'QuaHanMatCoc'
+  // 9. [DELETE] /api/dat-phong/:maDP (ChuTro, QuanLy)
+  // Safe Referential-Check Delete -> 409 Conflict
+  // Chỉ xóa đơn DaHuy chưa gắn MaHDT và chưa từng có GiaoDichDatCoc ThanhCong
   // -----------------------------------------------------------------------
   xoaDatPhong: async (req, res) => {
     try {
@@ -1784,29 +1828,89 @@ const DatPhongController = {
         });
       }
 
-      if (!["DaHuy", "QuaHanMatCoc"].includes(existing.TrangThai)) {
-        return res.status(409).json({
+      const delResult = await DatPhongModel.deleteSafe(maDP);
+      if (!delResult.deleted) {
+        return res.status(delResult.statusCode || 409).json({
           success: false,
-          message:
-            "Chỉ có thể xóa hóa đơn đặt cọc ở trạng thái Đã hủy hoặc Quá hạn mất cọc.",
-        });
-      }
-
-      const deleted = await DatPhongModel.deleteExpiredOrCancelledById(maDP);
-      if (!deleted) {
-        return res.status(409).json({
-          success: false,
-          message:
-            "Không thể xóa đơn đặt cọc này (trạng thái có thể đã thay đổi).",
+          code: delResult.code,
+          message: delResult.message,
         });
       }
 
       return res.status(200).json({
         success: true,
-        message: `Đã xóa vĩnh viễn hóa đơn đặt cọc ${existing.MaTraCuu}.`,
+        message: `Đã xóa vĩnh viễn đơn đặt cọc ${existing.MaTraCuu}.`,
       });
     } catch (error) {
       logServerError("DatPhongController.xoaDatPhong", req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // -----------------------------------------------------------------------
+  // 10. [DELETE] /api/dat-phong/giao-dich/:maGD (ChuTro, QuanLy)
+  // Safe Referential-Check Delete -> 409 Conflict (chỉ xóa giao dịch TuChoi)
+  // -----------------------------------------------------------------------
+  xoaGiaoDichDatCoc: async (req, res) => {
+    try {
+      const user = await getCurrentUserFromDB(req);
+      if (!user) {
+        return res.status(401).json({
+          success: false,
+          message: "Vui lòng đăng nhập để tiếp tục.",
+        });
+      }
+
+      if (!["ChuTro", "QuanLy", "Admin"].includes(String(user.Quyen).trim())) {
+        return res.status(403).json({
+          success: false,
+          message: "Bạn không có quyền thực hiện thao tác này.",
+        });
+      }
+
+      const maGD = Number(req.params.maGD);
+      if (!maGD) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin giao dịch đặt cọc không hợp lệ.",
+        });
+      }
+
+      const gd = await GiaoDichDatCocModel.getById(maGD);
+      if (!gd) {
+        return res.status(404).json({
+          success: false,
+          message: "Không tìm thấy giao dịch đặt cọc cần xóa.",
+        });
+      }
+
+      const booking = await DatPhongModel.getById(gd.MaDP);
+      const { allowedRoomIds } = await getAccessibleRoomsAndKhu(user);
+      if (!booking || !allowedRoomIds.includes(Number(booking.MaPhong))) {
+        return res.status(403).json({
+          success: false,
+          message: "Bạn không có quyền xóa giao dịch đặt cọc này.",
+        });
+      }
+
+      const delResult = await GiaoDichDatCocModel.deleteSafe(maGD);
+      if (!delResult.deleted) {
+        return res.status(delResult.statusCode || 409).json({
+          success: false,
+          code: delResult.code,
+          message: delResult.message,
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: "Đã xóa bản ghi giao dịch đặt cọc bị từ chối thành công.",
+      });
+    } catch (error) {
+      logServerError("DatPhongController.xoaGiaoDichDatCoc", req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,

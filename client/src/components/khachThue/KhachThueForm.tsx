@@ -3,7 +3,10 @@
 
 import React, { useState, useEffect, useMemo, FormEvent } from 'react';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
-import { KhachThuePayload } from '@/services/khachThue.service';
+import {
+  KhachThueAccountStatus,
+  KhachThuePayload,
+} from '@/services/khachThue.service';
 import {
   Validators,
   useFormValidation,
@@ -14,6 +17,7 @@ export interface KhachThueFormState {
   tenTK: string;
   matKhau: string;
   quyen: string;
+  trangThai: KhachThueAccountStatus;
   hoTen: string;
   gioiTinh: string;
   namSinh: string;
@@ -48,6 +52,9 @@ export default function KhachThueForm({
   const [tenTK, setTenTK] = useState(initialData?.tenTK || '');
   const [matKhau, setMatKhau] = useState(initialData?.matKhau || '');
   const [quyen, setQuyen] = useState(initialData?.quyen || 'KhachThue');
+  const [trangThai, setTrangThai] = useState<KhachThueAccountStatus>(
+    initialData?.trangThai || 'HoatDong'
+  );
   const [showPassword, setShowPassword] = useState(false);
 
   const [hoTen, setHoTen] = useState(initialData?.hoTen || '');
@@ -69,20 +76,25 @@ export default function KhachThueForm({
   useEffect(() => {
     if (!initialData) return;
     if (initialData.tenTK !== undefined) setTenTK(initialData.tenTK);
-    if (initialData.quyen !== undefined) setQuyen(initialData.quyen || 'KhachThue');
+    if (initialData.quyen !== undefined)
+      setQuyen(initialData.quyen || 'KhachThue');
+    if (initialData.trangThai !== undefined)
+      setTrangThai(initialData.trangThai || 'HoatDong');
     if (initialData.hoTen !== undefined) setHoTen(initialData.hoTen);
-    if (initialData.gioiTinh !== undefined) setGioiTinh(initialData.gioiTinh || 'Nam');
+    if (initialData.gioiTinh !== undefined)
+      setGioiTinh(initialData.gioiTinh || 'Nam');
     if (initialData.namSinh !== undefined) setNamSinh(initialData.namSinh);
     if (initialData.sdt !== undefined) setSdt(initialData.sdt);
     if (initialData.cccd !== undefined) setCccd(initialData.cccd);
     if (initialData.ngayCap !== undefined) setNgayCap(initialData.ngayCap);
     if (initialData.noiCap !== undefined) setNoiCap(initialData.noiCap);
     if (initialData.email !== undefined) setEmail(initialData.email);
-    if (initialData.ngheNghiep !== undefined) setNgheNghiep(initialData.ngheNghiep);
+    if (initialData.ngheNghiep !== undefined)
+      setNgheNghiep(initialData.ngheNghiep);
     if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
   }, [initialData]);
 
-  // Bộ luật validation (không validate tenTK vì hệ thống tự cấp phát và khóa bất biến)
+  // Bộ luật validation (khớp ràng buộc CSDL V2-Clean: NamSinh 1920..2020)
   const validationRules = useMemo(
     () => ({
       matKhau:
@@ -99,21 +111,17 @@ export default function KhachThueForm({
         Validators.maxLength('Họ và tên', 100),
       ],
       namSinh: [
-        (val: any) => {
+        (val: unknown) => {
           const str = String(val ?? '').trim();
           if (!str) return null;
           const year = Number(str);
-          const currentYear = new Date().getFullYear();
-          if (Number.isNaN(year) || year < 1930 || year > currentYear) {
-            return `Năm sinh phải nằm trong khoảng từ 1930 đến ${currentYear}.`;
+          if (!Number.isInteger(year) || year < 1920 || year > 2020) {
+            return 'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020.';
           }
           return null;
         },
       ],
-      sdt: [
-        Validators.required('số điện thoại liên hệ'),
-        Validators.phoneVN(),
-      ],
+      sdt: [Validators.required('số điện thoại liên hệ'), Validators.phoneVN()],
       cccd: [Validators.cccd12()],
       noiCap: [Validators.maxLength('Nơi cấp CCCD', 150)],
       email: [Validators.email(), Validators.maxLength('Email', 100)],
@@ -133,6 +141,7 @@ export default function KhachThueForm({
       tenTK,
       matKhau,
       quyen,
+      trangThai,
       hoTen,
       gioiTinh,
       namSinh,
@@ -147,10 +156,10 @@ export default function KhachThueForm({
 
     if (!isValid) return;
 
-    // Không gửi TenTK lên Backend — chỉ gửi Quyen khi người thao tác là Chủ trọ
     await onSubmit({
       ...(mode === 'create' ? { MatKhau: matKhau.trim() } : {}),
       ...(isChuTro ? { Quyen: quyen } : {}),
+      TrangThai: trangThai,
       HoTen: hoTen.trim(),
       GioiTinh: gioiTinh,
       NamSinh: namSinh.trim() ? Number(namSinh.trim()) : null,
@@ -176,11 +185,7 @@ export default function KhachThueForm({
           1. Thông tin tài khoản đăng nhập
         </h2>
 
-        <div
-          className={`grid grid-cols-1 ${
-            mode === 'create' || isChuTro ? 'sm:grid-cols-2' : ''
-          } gap-4`}
-        >
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           {mode === 'create' ? (
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-slate-700">
@@ -191,7 +196,7 @@ export default function KhachThueForm({
                   Tự động cấp phát ({`xt${currentYear2Digits}xxxx@thexomtro.com.vn`})
                 </span>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Hệ thống tự khởi tạo mã định danh duy nhất ngay khi lưu và cố định vĩnh viễn.
+                  Hệ thống tự khởi tạo tên tài khoản duy nhất ngay khi lưu và cố định vĩnh viễn.
                 </p>
               </div>
             </div>
@@ -244,22 +249,37 @@ export default function KhachThueForm({
           )}
 
           {isChuTro && (
-            <div className={mode === 'create' ? 'sm:col-span-2' : ''}>
-              <FormField label="Phân quyền tài khoản">
-                <select
-                  value={quyen}
-                  onChange={(e) => setQuyen(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
-                >
-                  <option value="KhachThue">Khách thuê</option>
-                  <option value="QuanLy">Quản lý cơ sở</option>
-                </select>
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Chỉ Chủ trọ mới có quyền phân cấp hoặc thăng quyền tài khoản lên Quản lý cơ sở.
-                </p>
-              </FormField>
-            </div>
+            <FormField label="Phân quyền tài khoản">
+              <select
+                value={quyen}
+                onChange={(e) => setQuyen(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+              >
+                <option value="KhachThue">Khách thuê</option>
+                <option value="QuanLy">Quản lý cơ sở</option>
+              </select>
+              <p className="text-[11px] text-slate-500 mt-1">
+                Chỉ Chủ trọ mới có quyền phân cấp hoặc đổi quyền tài khoản.
+              </p>
+            </FormField>
           )}
+
+          <FormField label="Trạng thái tài khoản">
+            <select
+              value={trangThai}
+              onChange={(e) =>
+                setTrangThai(e.target.value as KhachThueAccountStatus)
+              }
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+            >
+              <option value="HoatDong">Hoạt động</option>
+              <option value="BiKhoa">Bị khóa</option>
+              <option value="NgungHoatDong">Ngừng hoạt động</option>
+            </select>
+            <p className="text-[11px] text-slate-500 mt-1">
+              Chuyển sang Bị khóa hoặc Ngừng hoạt động sẽ tự thu hồi phiên đăng nhập hiện tại.
+            </p>
+          </FormField>
         </div>
       </div>
 
@@ -271,11 +291,7 @@ export default function KhachThueForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           <div className="sm:col-span-2 lg:col-span-2">
-            <FormField
-              label="Họ và tên đầy đủ"
-              required
-              error={errors.hoTen}
-            >
+            <FormField label="Họ và tên đầy đủ" required error={errors.hoTen}>
               <input
                 type="text"
                 value={hoTen}
@@ -305,7 +321,7 @@ export default function KhachThueForm({
             </select>
           </FormField>
 
-          <FormField label="Năm sinh" error={errors.namSinh}>
+          <FormField label="Năm sinh (1920 – 2020)" error={errors.namSinh}>
             <input
               type="text"
               inputMode="numeric"

@@ -1,5 +1,10 @@
 // client/src/services/auth.service.ts
-import { ApiResponse, LoginPayload, UserProfile } from '@/types/auth.type';
+import {
+  ApiResponse,
+  GenderType,
+  LoginPayload,
+  UserProfile,
+} from '@/types/auth.type';
 
 const getAuthApiUrl = () => {
   const raw = (
@@ -156,6 +161,31 @@ export const AuthService = {
         res,
         'Đăng xuất thất bại!'
       );
+    } catch {
+      return {
+        success: true,
+        message: 'Đăng xuất thành công!',
+        data: null,
+      };
+    } finally {
+      clearClientAuthToken();
+    }
+  },
+
+  // 2b. Đăng xuất khỏi tất cả thiết bị (tăng TokenVersion + 1 trên Backend)
+  async logoutAll(): Promise<ApiResponse<{ requireRelogin?: boolean } | null>> {
+    try {
+      const res = await fetch(`${API_URL}/logout-all`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: getAuthHeaders(false),
+      });
+
+      return await parseJsonResponse<
+        ApiResponse<{ requireRelogin?: boolean } | null>
+      >(res, 'Không thể đăng xuất khỏi các thiết bị lúc này!', {
+        clearOn401: true,
+      });
     } finally {
       clearClientAuthToken();
     }
@@ -231,7 +261,7 @@ export const AuthService = {
     NamSinh?: number | null;
     Email?: string | null;
     DiaChi?: string | null;
-    GioiTinh?: string;
+    GioiTinh?: GenderType | string;
     NgayCap?: string | null;
     NoiCap?: string | null;
     NgheNghiep?: string | null;

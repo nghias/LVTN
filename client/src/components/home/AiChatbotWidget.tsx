@@ -79,6 +79,7 @@ export default function AiChatbotWidget({
   const questionPool = useMemo(() => {
     const pool: string[] = [
       "Hiện có những phòng nào đang trống?",
+      "Quy định đặt cọc giữ phòng và hoàn cọc thế nào?",
       "Các tiện ích đi kèm trong phòng gồm những gì?",
       "Bảng phí dịch vụ (Wifi, rác, giữ xe) tính thế nào?",
       "Đơn giá điện nước hiện tại tính như thế nào?",
@@ -150,9 +151,10 @@ export default function AiChatbotWidget({
       aiChatService.setOpen(true);
       router.push(`/phong/${roomId}`);
     } else {
-      document
-        .getElementById("danh-sach-phong")
-        ?.scrollIntoView({ behavior: "smooth" });
+      const targetEl =
+        document.getElementById("danh-sach-phong") ||
+        document.getElementById("tin-dang");
+      targetEl?.scrollIntoView({ behavior: "smooth" });
     }
   };
 
@@ -322,7 +324,7 @@ export default function AiChatbotWidget({
               type="text"
               value={chatInput}
               onChange={(e) => setChatInput(e.target.value)}
-              placeholder="Hỏi phòng trống, tiện ích, phí dịch vụ..."
+              placeholder="Hỏi phòng trống, đặt cọc, tiện ích, phí..."
               className="flex-1 px-3.5 py-2 text-xs rounded-full border border-slate-200 bg-slate-50 focus:bg-white focus:outline-none focus:border-teal-400 text-slate-900"
             />
             <button
@@ -340,7 +342,7 @@ export default function AiChatbotWidget({
       <button
         type="button"
         onClick={handleToggleChat}
-        className="pointer-events-auto flex items-center gap-2 px-3 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 shadow border border-green-500 shrink-0 transition cursor-pointer"
+        className="pointer-events-auto flex items-center gap-2 px-3.5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 shadow-lg border border-teal-400 shrink-0 transition cursor-pointer"
       >
         <span className="w-7 h-7 rounded-full bg-white text-slate-900 border border-teal-300 font-bold text-xs flex items-center justify-center shadow-2xs">
           AI

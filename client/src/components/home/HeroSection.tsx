@@ -1,4 +1,4 @@
-// src/components/home/HeroSection.tsx
+// client/src/components/home/HeroSection.tsx
 "use client";
 
 import {
@@ -62,8 +62,8 @@ export default function HeroSection({
           {/* Mô tả súc tích 2 câu */}
           <p className="text-sm text-slate-600 leading-relaxed max-w-xl">
             Không gian sạch đẹp, công khai rõ ràng giá thuê và tiện ích từng
-            phòng. Mọi thao tác từ tra cứu, ký hợp đồng đến thanh toán đều gọn
-            nhẹ ngay trên điện thoại.
+            phòng. Mọi thao tác từ tra cứu, đặt cọc giữ chỗ, ký hợp đồng đến
+            thanh toán đều gọn nhẹ ngay trên điện thoại.
           </p>
 
           {/* 3 ưu điểm cốt lõi kèm Lucide icon */}
@@ -88,7 +88,7 @@ export default function HeroSection({
           <div className="flex flex-wrap items-center gap-3 pt-2">
             <button
               type="button"
-              onClick={() => onScrollToSection("danh-sach-phong")}
+              onClick={() => onScrollToSection("tin-dang")}
               className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
             >
               <Search className="w-4 h-4 shrink-0" />
@@ -98,7 +98,7 @@ export default function HeroSection({
             <button
               type="button"
               onClick={onOpenChat}
-              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00FFCC] hover:bg-[#00e6b8] text-black border border-teal-300 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
+              className="inline-flex items-center gap-2 px-5 py-2.5 bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold rounded-xl shadow-xs transition cursor-pointer"
             >
               <MessageCircle className="w-4 h-4 shrink-0" />
               <span>Nhờ AI chọn phòng</span>
@@ -117,31 +117,28 @@ export default function HeroSection({
 
         {/* Cột phải: Hình ảnh không gian phòng + 4 chỉ số có Lucide icon */}
         <div className="lg:col-span-5 space-y-3">
-          {/* Khung ảnh giới thiệu */}
-          <div className="relative h-44 sm:h-52 w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs group">
+          {/* Khung ảnh giới thiệu (100% nhãn nền sáng) */}
+          <div className="relative h-48 sm:h-54 w-full rounded-2xl overflow-hidden border border-slate-200 bg-slate-100 shadow-xs group">
             <img
               src="/img/phongTro.jpg"
               alt="Không gian phòng trọ tiện nghi tại hệ thống Xóm Trọ"
               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-slate-900/70 via-slate-900/15 to-transparent" />
 
             {/* Badge trạng thái góc trên ảnh */}
-            <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 backdrop-blur-xs text-[11px] font-bold text-slate-900 shadow-xs">
+            <div className="absolute top-3 left-3 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/95 backdrop-blur-xs border border-slate-200/80 text-[11px] font-bold text-slate-900 shadow-xs">
               <span className="w-2 h-2 rounded-full bg-emerald-500" />
               <span>Còn {soPhongMo} phòng trống</span>
             </div>
 
-            {/* Chú thích đáy ảnh */}
-            <div className="absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 text-white">
-              <div>
-                <p className="text-xs font-bold leading-snug">
-                  Không gian thực tế • An ninh 24/7
-                </p>
-                <p className="text-[11px] text-slate-200">
-                  Khóa thẻ từ • Wifi tốc độ cao • Chốt số tự động
-                </p>
-              </div>
+            {/* Chú thích đáy ảnh nền sáng */}
+            <div className="absolute bottom-3 left-3 right-3 rounded-xl bg-white/92 backdrop-blur-xs border border-white/80 px-3.5 py-2 shadow-xs">
+              <p className="text-xs font-bold text-slate-900 leading-snug">
+                Không gian thực tế • An ninh 24/7
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Khóa thẻ từ RFID • Wifi tốc độ cao • Điện nước minh bạch
+              </p>
             </div>
           </div>
 

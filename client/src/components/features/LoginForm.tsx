@@ -34,10 +34,9 @@ const sanitizeAccountPrefix = (value: string) =>
     .replace(/[^a-zA-Z0-9]/g, '');
 
 const getApiBaseUrl = () => {
-  const raw = (
-    process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
-  )
+  const raw = (process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api')
     .trim()
+    .replace(/\/auth\/?$/, '')
     .replace(/\/+$/, '');
   return raw.endsWith('/api') ? raw : `${raw}/api`;
 };
@@ -97,6 +96,9 @@ export default function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
   const [infoPanel, setInfoPanel] = useState<'support' | null>(null);
+  const [accountStatusError, setAccountStatusError] = useState<string | null>(
+    null
+  );
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [supportData, setSupportData] = useState<SupportContactData>({
@@ -116,7 +118,7 @@ export default function LoginForm() {
     });
   }, []);
 
-  // 2. Lấy danh sách Chủ trọ & Quản lý các cơ sở từ Database
+  // 2. Lấy danh sách Chủ trọ & Quản lý các cơ sở đang hoạt động từ Database
   useEffect(() => {
     let isMounted = true;
 
@@ -238,6 +240,7 @@ export default function LoginForm() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setInfoPanel(null);
+    setAccountStatusError(null);
 
     const cleanPrefix = sanitizeAccountPrefix(tenTK).toLowerCase();
     if (!cleanPrefix || !matKhau) {
@@ -281,7 +284,18 @@ export default function LoginForm() {
       );
     } catch (error: unknown) {
       if (error instanceof Error) {
-        showError(error.message, 'Đăng nhập thất bại!', 2.5);
+        const msg = error.message || '';
+        const isLockedOrInactive =
+          msg.toLowerCase().includes('bị khóa') ||
+          msg.toLowerCase().includes('ngừng hoạt động');
+
+        if (isLockedOrInactive) {
+          clearRememberedCredentials();
+          setAccountStatusError(msg);
+          showError(msg, 'Tài khoản bị hạn chế truy cập', 3.5);
+        } else {
+          showError(msg, 'Đăng nhập thất bại!', 2.5);
+        }
       } else {
         showError('Không thể kết nối đến máy chủ, vui lòng thử lại!');
       }
@@ -369,6 +383,19 @@ export default function LoginForm() {
 
         {/* CỘT PHẢI: Form nhập liệu */}
         <div className="md:col-span-6 flex flex-col justify-center">
+          {accountStatusError && (
+            <div className="mb-5 p-4 rounded-2xl bg-amber-50 border border-amber-300 text-xs text-amber-900 leading-relaxed space-y-2">
+              <p className="font-bold">{accountStatusError}</p>
+              <button
+                type="button"
+                onClick={() => setInfoPanel('support')}
+                className="text-teal-800 font-bold underline hover:text-teal-900 cursor-pointer"
+              >
+                Xem thông tin liên hệ Chủ trọ / Quản lý
+              </button>
+            </div>
+          )}
+
           <form onSubmit={handleSubmit} className="space-y-5" autoComplete="off">
             <div>
               <label
@@ -388,9 +415,10 @@ export default function LoginForm() {
                   id="tenTK"
                   type="text"
                   value={tenTK}
-                  onChange={(e) =>
-                    setTenTK(sanitizeAccountPrefix(e.target.value))
-                  }
+                  onChange={(e) => {
+                    setTenTK(sanitizeAccountPrefix(e.target.value));
+                    if (accountStatusError) setAccountStatusError(null);
+                  }}
                   placeholder="Nhập tên tài khoản"
                   disabled={isSubmitting}
                   autoCapitalize="none"
@@ -425,7 +453,10 @@ export default function LoginForm() {
                   id="matKhau"
                   type={showPassword ? 'text' : 'password'}
                   value={matKhau}
-                  onChange={(e) => setMatKhau(e.target.value)}
+                  onChange={(e) => {
+                    setMatKhau(e.target.value);
+                    if (accountStatusError) setAccountStatusError(null);
+                  }}
                   placeholder="Nhập mật khẩu"
                   disabled={isSubmitting}
                   className="w-full pl-4 pr-11 py-3.5 bg-white border border-slate-300 rounded-xl text-base text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC] transition [&::-ms-reveal]:hidden [&::-ms-clear]:hidden"

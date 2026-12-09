@@ -1,7 +1,7 @@
 // client/src/components/layout/NotificationBell.tsx
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { thongBaoService } from "@/services/thongBao.service";
 import { ThongBaoItem } from "@/types/thongBao.type";
 import ThongBaoDetailModal, {
@@ -26,12 +26,25 @@ export default function NotificationBell({
   // Lưu mã thông báo đang mở trong Modal dùng chung
   const [selectedMaTB, setSelectedMaTB] = useState<number | null>(null);
 
+  // Theo dõi danh sách ID đã biết & chưa đọc để tránh đếm trùng khi nhận sự kiện socket
+  const knownIdsRef = useRef<Set<number>>(new Set());
+  const unreadIdsRef = useRef<Set<number>>(new Set());
+
   // Lấy danh sách thông báo từ API
   const fetchNotifications = useCallback(async () => {
     try {
       setLoading(true);
       const data = await thongBaoService.getThongBaoCuaToi(30);
-      setNotifications(data.items || []);
+      const list = data.items || [];
+
+      knownIdsRef.current = new Set(list.map((i) => Number(i.MaTB)));
+      unreadIdsRef.current = new Set(
+        list
+          .filter((i) => i.TrangThai === "ChuaDoc")
+          .map((i) => Number(i.MaTB))
+      );
+
+      setNotifications(list);
       setUnreadCount(data.unreadCount || 0);
     } catch {
       // Bỏ qua lỗi nếu chưa đăng nhập
@@ -47,17 +60,28 @@ export default function NotificationBell({
     const socket = getSharedSocket(userId);
 
     const handleNewNoti = (newNoti: ThongBaoItem) => {
+      if (!newNoti?.MaTB) return;
+      const id = Number(newNoti.MaTB);
+      if (knownIdsRef.current.has(id)) return;
+
+      knownIdsRef.current.add(id);
+      unreadIdsRef.current.add(id);
+
       setNotifications((prev) => {
-        const exists = prev.some((n) => n.MaTB === newNoti.MaTB);
-        if (exists) return prev;
+        if (prev.some((n) => Number(n.MaTB) === id)) return prev;
         return [{ ...newNoti, TrangThai: "ChuaDoc" }, ...prev];
       });
       setUnreadCount((prev) => prev + 1);
     };
 
     const handleDeleteNoti = ({ MaTB }: { MaTB: number }) => {
-      setNotifications((prev) => prev.filter((n) => n.MaTB !== Number(MaTB)));
-      setSelectedMaTB((prev) => (prev === Number(MaTB) ? null : prev));
+      const id = Number(MaTB);
+      knownIdsRef.current.delete(id);
+      if (unreadIdsRef.current.delete(id)) {
+        setUnreadCount((prev) => Math.max(0, prev - 1));
+      }
+      setNotifications((prev) => prev.filter((n) => Number(n.MaTB) !== id));
+      setSelectedMaTB((prev) => (prev === id ? null : prev));
     };
 
     socket.on("thong_bao_moi", handleNewNoti);
@@ -74,8 +98,9 @@ export default function NotificationBell({
     if (unreadCount === 0) return;
     try {
       await thongBaoService.danhDauDaDocTatCa();
+      unreadIdsRef.current.clear();
       setNotifications((prev) =>
-        prev.map((n) => ({ ...n, TrangThai: "DaDoc" })),
+        prev.map((n) => ({ ...n, TrangThai: "DaDoc" }))
       );
       setUnreadCount(0);
     } catch (error) {
@@ -86,17 +111,19 @@ export default function NotificationBell({
   // Bấm vào 1 thông báo -> Đánh dấu đã đọc & Mở Modal dùng chung
   const handleSelectNotification = (item: ThongBaoItem) => {
     setShowNotiDropdown(false);
+    const id = Number(item.MaTB);
 
     if (item.TrangThai === "ChuaDoc") {
+      unreadIdsRef.current.delete(id);
       setNotifications((prev) =>
         prev.map((n) =>
-          n.MaTB === item.MaTB ? { ...n, TrangThai: "DaDoc" } : n,
-        ),
+          Number(n.MaTB) === id ? { ...n, TrangThai: "DaDoc" } : n
+        )
       );
       setUnreadCount((prev) => Math.max(0, prev - 1));
     }
 
-    setSelectedMaTB(item.MaTB);
+    setSelectedMaTB(id);
   };
 
   const handleToggle = () => {

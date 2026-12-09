@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { thongBaoService } from "@/services/thongBao.service";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
+import { UserProfile } from "@/types/auth.type";
 import {
   ThongBaoChiTiet,
   ThongBaoItem,
@@ -20,18 +21,18 @@ import {
   resolveCurrentMaND,
 } from "../chiTiet/page";
 
-// Kiểm tra xem bản ghi có phải là thông báo phản hồi con hay không
 const isReplyItem = (item: ThongBaoItem) => {
   const raw = item as ThongBaoItem & {
     MaTBCha?: number | null;
     MaTBGoc?: number | null;
   };
   if (raw.MaTBCha || raw.MaTBGoc) return true;
-  return /^Phản hồi:\s*/i.test((item.TieuDe || "").trim());
+  return /^(Re:|Phản hồi:)\s*/i.test((item.TieuDe || "").trim());
 };
 
-// Loại bỏ các phản hồi bị trùng lặp (nếu có) trong luồng chat
-const dedupeReplies = (replies: ThongBaoReplyItem[] = []): ThongBaoReplyItem[] => {
+const dedupeReplies = (
+  replies: ThongBaoReplyItem[] = [],
+): ThongBaoReplyItem[] => {
   const seen = new Set<string>();
   return replies.filter((r) => {
     const key = `${r.MaTB}_${r.NDGui}_${r.NoiDung?.trim()}`;
@@ -103,7 +104,7 @@ export function ThongBaoGuiTin({
       {replyMessage && (
         <p
           className={`text-xs font-semibold ${
-            replyMessage.type === "success" ? "text-teal-700" : "text-red-600"
+            replyMessage.type === "success" ? "text-teal-700" : "text-rose-600"
           }`}
         >
           {replyMessage.text}
@@ -141,13 +142,14 @@ export function ThongBaoGuiTin({
 // ============================================================================
 // 2. NỘI DUNG TRANG GỬI TIN NHẮN REALTIME (/chuTro/thongBao/guiTin)
 // ============================================================================
-function GuiTinRealtimeContent() {
+function GuiTinRealtimeContent({ user }: { user: UserProfile }) {
   const searchParams = useSearchParams();
   const initialMaTB = searchParams.get("maTB")
     ? Number(searchParams.get("maTB"))
     : null;
 
-  const currentUserId = resolveCurrentMaND();
+  const currentUserId = Number(user?.MaND) || resolveCurrentMaND();
+  const isChuTro = user?.Quyen === "ChuTro";
 
   const [threads, setThreads] = useState<ThongBaoItem[]>([]);
   const [loadingThreads, setLoadingThreads] = useState(true);
@@ -156,6 +158,8 @@ function GuiTinRealtimeContent() {
   );
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [socketConnected, setSocketConnected] = useState(false);
+  const [deletingReplyId, setDeletingReplyId] = useState<number | null>(null);
+  const [replyActionError, setReplyActionError] = useState("");
 
   const loadThreads = useCallback(async () => {
     try {
@@ -165,7 +169,6 @@ function GuiTinRealtimeContent() {
         thongBaoService.getDanhSach({ tab: "da_nhan" }),
       ]);
 
-      // Gộp các bản ghi phản hồi trùng chủ đề về 1 thông báo gốc duy nhất
       const groupMap = new Map<string, ThongBaoItem>();
 
       for (const item of [...sentList, ...receivedList]) {
@@ -181,7 +184,6 @@ function GuiTinRealtimeContent() {
         const existingIsReply = isReplyItem(existing);
         const currentIsReply = isReplyItem(item);
 
-        // Ưu tiên giữ lại thông báo gốc (không có tiền tố "Phản hồi:") làm đại diện
         if (existingIsReply && !currentIsReply) {
           groupMap.set(groupKey, item);
         } else if (!existingIsReply && !currentIsReply) {
@@ -240,20 +242,36 @@ function GuiTinRealtimeContent() {
       });
     };
 
+    const handleDeleteNoti = ({ MaTB }: { MaTB: number }) => {
+      const deletedId = Number(MaTB);
+      setSelectedDetail((prev) => {
+        if (!prev) return prev;
+        if (prev.MaTB === deletedId) return null;
+        return {
+          ...prev,
+          dsPhanHoi: prev.dsPhanHoi.filter((r) => Number(r.MaTB) !== deletedId),
+        };
+      });
+      setThreads((prev) => prev.filter((t) => Number(t.MaTB) !== deletedId));
+    };
+
     socket.on("connect", onConnect);
     socket.on("disconnect", onDisconnect);
     socket.on("phan_hoi_thong_bao", handleNewReply);
+    socket.on("xoa_thong_bao", handleDeleteNoti);
 
     return () => {
       socket.off("connect", onConnect);
       socket.off("disconnect", onDisconnect);
       socket.off("phan_hoi_thong_bao", handleNewReply);
+      socket.off("xoa_thong_bao", handleDeleteNoti);
     };
   }, [currentUserId]);
 
   const handleSelectThread = async (maTB: number) => {
     try {
       setLoadingDetail(true);
+      setReplyActionError("");
       const detail = await thongBaoService.getChiTiet(maTB);
       setSelectedDetail({
         ...detail,
@@ -277,6 +295,28 @@ function GuiTinRealtimeContent() {
           : dedupeReplies([...prev.dsPhanHoi, newReply]),
       };
     });
+  };
+
+  const handleDeleteReply = async (replyId: number) => {
+    try {
+      setDeletingReplyId(replyId);
+      setReplyActionError("");
+      await thongBaoService.xoaThongBao(replyId);
+      setSelectedDetail((prev) =>
+        prev
+          ? {
+              ...prev,
+              dsPhanHoi: prev.dsPhanHoi.filter((r) => r.MaTB !== replyId),
+            }
+          : null,
+      );
+    } catch (err: unknown) {
+      setReplyActionError(
+        err instanceof Error ? err.message : "Không thể xóa phản hồi này.",
+      );
+    } finally {
+      setDeletingReplyId(null);
+    }
   };
 
   return (
@@ -307,7 +347,7 @@ function GuiTinRealtimeContent() {
             </span>
           </div>
           <h1 className="text-lg sm:text-xl font-bold text-slate-900">
-            Trả Lời Tin Nhắn
+            Trả Lời Phản Hồi
           </h1>
         </div>
 
@@ -396,35 +436,61 @@ function GuiTinRealtimeContent() {
               </div>
 
               <div className="p-5 space-y-4 flex-1 max-h-105 overflow-y-auto">
+                {replyActionError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                    {replyActionError}
+                  </div>
+                )}
+
                 <div className="p-4 rounded-2xl bg-[#00FFCC]/15 border border-teal-200">
                   <p className="text-xs text-slate-800 whitespace-pre-line">
                     {selectedDetail.NoiDung}
                   </p>
                 </div>
 
-                {selectedDetail.dsPhanHoi?.map((rep) => (
-                  <div
-                    key={rep.MaTB}
-                    className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-bold text-slate-900">
-                          {rep.TenNguoiGui}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
-                          {getRoleBadge(rep.QuyenNguoiGui)}
-                        </span>
+                {selectedDetail.dsPhanHoi?.map((rep) => {
+                  const canDeleteReply =
+                    isChuTro ||
+                    (currentUserId && Number(rep.NDGui) === currentUserId);
+
+                  return (
+                    <div
+                      key={rep.MaTB}
+                      className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs font-bold text-slate-900">
+                            {rep.TenNguoiGui}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
+                            {getRoleBadge(rep.QuyenNguoiGui)}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2.5">
+                          <span className="text-[11px] text-slate-400">
+                            {formatTimeAgo(rep.NgayGui)}
+                          </span>
+                          {canDeleteReply && (
+                            <button
+                              type="button"
+                              disabled={deletingReplyId === rep.MaTB}
+                              onClick={() => handleDeleteReply(rep.MaTB)}
+                              className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                            >
+                              {deletingReplyId === rep.MaTB
+                                ? "Đang xóa..."
+                                : "Xóa"}
+                            </button>
+                          )}
+                        </div>
                       </div>
-                      <span className="text-[11px] text-slate-400">
-                        {formatTimeAgo(rep.NgayGui)}
-                      </span>
+                      <p className="text-xs text-slate-700 whitespace-pre-line">
+                        {rep.NoiDung}
+                      </p>
                     </div>
-                    <p className="text-xs text-slate-700 whitespace-pre-line">
-                      {rep.NoiDung}
-                    </p>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               <ThongBaoGuiTin
@@ -444,7 +510,7 @@ export default function GuiTinRealtimePage() {
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
-        <div className="min-h-screen flex flex-col bg-white text-slate-900">
+        <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
           <QuanLyHeader user={user} />
           <Suspense
             fallback={
@@ -453,7 +519,7 @@ export default function GuiTinRealtimePage() {
               </div>
             }
           >
-            <GuiTinRealtimeContent />
+            <GuiTinRealtimeContent user={user} />
           </Suspense>
         </div>
       )}

@@ -6,7 +6,10 @@ import {
   TrangThaiHopDong,
   TrangThaiTamTru,
 } from '@/types/hopDong.type';
-import { clearClientAuthToken, getClientAuthToken } from '@/services/auth.service';
+import {
+  clearClientAuthToken,
+  getClientAuthToken,
+} from '@/services/auth.service';
 
 export interface HopDongTomTat {
   MaCTHDT?: number;
@@ -110,7 +113,6 @@ export interface ChiTietHopDongNguoiThue {
     NgayVao?: string;
     NgayDi?: string | null;
     SoLuongThe?: number;
-    DanhSachMaThe?: string | null;
   }>;
   ThanhVienCungPhong?: Array<any>;
   DanhSachTienIch?: Array<{
@@ -244,18 +246,13 @@ export function chuanHoaDuLieuSangPdf(
     NgayBDTamTru: tv.NgayBDTamTru || null,
     NgayKTTamTru: tv.NgayKTTamTru || null,
     SoLuongThe: Number(tv.SoLuongThe ?? 0),
-    DanhSachMaThe: chuanHoaNFC(tv.DanhSachMaThe || tv.MaTheTu, ''),
   }));
 
   const soDienBanGiao = Number(
-    chiTiet.ChiSoBanGiao?.SoDienMoi ??
-      chiTiet.ChiSoBanGiao?.SoDienCu ??
-      0
+    chiTiet.ChiSoBanGiao?.SoDienMoi ?? chiTiet.ChiSoBanGiao?.SoDienCu ?? 0
   );
   const soNuocBanGiao = Number(
-    chiTiet.ChiSoBanGiao?.SoNuocMoi ??
-      chiTiet.ChiSoBanGiao?.SoNuocCu ??
-      0
+    chiTiet.ChiSoBanGiao?.SoNuocMoi ?? chiTiet.ChiSoBanGiao?.SoNuocCu ?? 0
   );
 
   const giaDien = Number(
@@ -300,10 +297,7 @@ export function chuanHoaDuLieuSangPdf(
     GiaPhong: giaPhongThoaThuan,
     SoNguoiToiDa: Number(chiTiet.SoNguoiToiDa ?? tomTat?.SoNguoiToiDa ?? 2),
     TenKhu: chuanHoaNFC(chiTiet.TenKhu || tomTat?.TenKhu, ''),
-    DiaChiKhuTro: chuanHoaNFC(
-      chiTiet.DiaChiKhuTro || tomTat?.DiaChiKhu,
-      ''
-    ),
+    DiaChiKhuTro: chuanHoaNFC(chiTiet.DiaChiKhuTro || tomTat?.DiaChiKhu, ''),
     TenChuTro: chuanHoaNFC(
       chiTiet.TenChuTro || tomTat?.TenQuanLy,
       'Chủ cơ sở nhà trọ'

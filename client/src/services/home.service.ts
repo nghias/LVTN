@@ -4,6 +4,8 @@ const API_URL = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api"
 ).replace(/\/+$/, "");
 
+const SERVER_ORIGIN = API_URL.replace(/\/api\/?$/, "");
+
 export interface TienIchItem {
   MaTI: number;
   TenTI: string;
@@ -12,17 +14,23 @@ export interface TienIchItem {
 
 export interface PhiDichVuItem {
   MaDV: number;
+  MaKhu?: number | null;
+  TenKhu?: string | null;
   TenDV: string;
+  NhomDichVu?: string;
   DonGia: number;
   DonViTinh: string;
+  CachTinh?: string;
   MoTa?: string | null;
 }
 
 export interface GiaDienNuocHome {
   MaGia: number;
+  MaKhu?: number | null;
   GiaDien: number;
   GiaNuoc: number;
   NgayApDung: string;
+  GhiChu?: string | null;
 }
 
 export interface KhuTroHome {
@@ -33,7 +41,7 @@ export interface KhuTroHome {
   MoTa?: string | null;
   TenQuanLy?: string;
   SDTQuanLy?: string | null;
-  TenChuTro?: string;
+  TenChuTro?: string | null;
   SDTChuTro?: string | null;
   TongSoPhong?: number;
   SoPhongTrong?: number;
@@ -67,6 +75,7 @@ export interface TinDangHome {
   DiaChi?: string;
   Gia: number;
   DienTich: number;
+  SoNguoiToiDa?: number;
   AnhDaiDien?: string | null;
   DanhSachAnh: (string | RoomImageItem)[];
   AnhPhongList?: RoomImageItem[];
@@ -94,12 +103,36 @@ export interface HomeTinDangFilterParams {
 
 const DEFAULT_GIA_DIEN_NUOC: GiaDienNuocHome = {
   MaGia: 1,
+  MaKhu: null,
   GiaDien: 3800,
   GiaNuoc: 18000,
   NgayApDung: "2026-08-01",
+  GhiChu: null,
 };
 
-// Xác định trạng thái phòng chuẩn hóa từ dữ liệu API
+// Chuẩn hóa đường dẫn ảnh (giữ nguyên URL tuyệt đối & ảnh tĩnh /images/, chỉ ghép origin cho /uploads/)
+export function resolveHomeRoomImageUrl(rawInput?: any): string | null {
+  if (!rawInput) return null;
+
+  const rawPath =
+    typeof rawInput === "string"
+      ? rawInput.trim()
+      : typeof rawInput === "object" && typeof rawInput.DuongDan === "string"
+        ? rawInput.DuongDan.trim()
+        : "";
+
+  if (!rawPath) return null;
+  if (/^https?:\/\//i.test(rawPath)) return rawPath;
+
+  const normalized = rawPath.replace(/\\/g, "/");
+  if (normalized.startsWith("/uploads/") || normalized.startsWith("uploads/")) {
+    return `${SERVER_ORIGIN}/${normalized.replace(/^\/+/, "")}`;
+  }
+
+  return normalized;
+}
+
+// Xác định trạng thái phòng chuẩn hóa V2-Clean (3 trạng thái gốc + trạng thái giữ chỗ dẫn xuất từ DatPhong)
 export function getRoomStatusInfo(item: Partial<TinDangHome> | any) {
   const raw = String(
     item?.TrangThaiPhong ??
@@ -119,31 +152,28 @@ export function getRoomStatusInfo(item: Partial<TinDangHome> | any) {
     };
   }
 
-  if (
-    ["dadatcoc", "đã đặt cọc", "danggiucho", "đang giữ chỗ"].includes(raw) ||
-    item?.CoTheDatCoc === false
-  ) {
-    if (["baotri", "bảo trì", "đang bảo trì"].includes(raw)) {
-      return {
-        TrangThaiPhong: "BaoTri",
-        NhanTrangThai: "Đang bảo trì",
-        MauTrangThai: "slate" as const,
-        CoTheDatCoc: false,
-      };
-    }
-    return {
-      TrangThaiPhong: "DaDatCoc",
-      NhanTrangThai: "Đang được cọc",
-      MauTrangThai: "orange" as const,
-      CoTheDatCoc: false,
-    };
-  }
-
   if (["baotri", "bảo trì", "đang bảo trì"].includes(raw)) {
     return {
       TrangThaiPhong: "BaoTri",
       NhanTrangThai: "Đang bảo trì",
       MauTrangThai: "slate" as const,
+      CoTheDatCoc: false,
+    };
+  }
+
+  const isDerivedReserved =
+    Number(item?.DangDuocDatCoc) === 1 ||
+    Number(item?.DangCoDonCoc) === 1 ||
+    item?.CoTheDatCoc === false;
+
+  if (
+    ["dadatcoc", "đã đặt cọc", "danggiucho", "đang giữ chỗ"].includes(raw) ||
+    isDerivedReserved
+  ) {
+    return {
+      TrangThaiPhong: "DaDatCoc",
+      NhanTrangThai: "Đang được cọc",
+      MauTrangThai: "orange" as const,
       CoTheDatCoc: false,
     };
   }
@@ -161,7 +191,7 @@ export function isAvailablePublicTinDang(tin: any): boolean {
   return Boolean(tin && (Number(tin.MaPhong) > 0 || Number(tin.MaTin) > 0));
 }
 
-// Kiểm tra phòng có thể bấm đặt cọc hay không (chỉ phòng Còn trống & chưa đặt cọc)
+// Kiểm tra phòng có thể bấm đặt cọc hay không (chỉ phòng Còn trống & chưa có đơn giữ chỗ)
 export function isRoomBookable(tin: any): boolean {
   return getRoomStatusInfo(tin).CoTheDatCoc;
 }
@@ -184,38 +214,50 @@ function normalizeImageList(raw: any): RoomImageItem[] {
       : [];
 
   const result: RoomImageItem[] = [];
+  const seen = new Set<string>();
+
   source.forEach((img: any, idx: number) => {
-    if (img && typeof img === "object" && typeof img.DuongDan === "string" && img.DuongDan.trim()) {
+    const resolvedUrl = resolveHomeRoomImageUrl(img);
+    if (!resolvedUrl || seen.has(resolvedUrl)) return;
+    seen.add(resolvedUrl);
+
+    if (img && typeof img === "object") {
       result.push({
         MaAnh: Number(img.MaAnh) || idx + 1,
         MaPhong: Number(img.MaPhong || raw?.MaPhong || 0) || undefined,
-        DuongDan: img.DuongDan.trim(),
+        DuongDan: resolvedUrl,
         AnhChinh: Number(img.AnhChinh) === 1 ? 1 : 0,
       });
-    } else if (typeof img === "string" && img.trim()) {
+    } else {
       result.push({
         MaAnh: idx + 1,
         MaPhong: Number(raw?.MaPhong || 0) || undefined,
-        DuongDan: img.trim(),
+        DuongDan: resolvedUrl,
         AnhChinh: idx === 0 ? 1 : 0,
       });
     }
   });
 
-  if (result.length === 0 && typeof raw?.AnhDaiDien === "string" && raw.AnhDaiDien.trim()) {
-    result.push({
-      MaAnh: 1,
-      MaPhong: Number(raw?.MaPhong || 0) || undefined,
-      DuongDan: raw.AnhDaiDien.trim(),
-      AnhChinh: 1,
-    });
+  if (result.length === 0) {
+    const mainUrl = resolveHomeRoomImageUrl(raw?.AnhDaiDien);
+    if (mainUrl) {
+      result.push({
+        MaAnh: 1,
+        MaPhong: Number(raw?.MaPhong || 0) || undefined,
+        DuongDan: mainUrl,
+        AnhChinh: 1,
+      });
+    }
   }
 
   result.sort((a, b) => b.AnhChinh - a.AnhChinh);
   return result;
 }
 
-export function normalizeTinDangItem(raw: any): TinDangHome {
+export function normalizeTinDangItem(
+  raw: any,
+  ownerFallback?: { TenChuTro?: string | null; SDTChuTro?: string | null }
+): TinDangHome {
   const maPhong = Number(raw?.MaPhong || raw?.MaTin || 0);
   const images = normalizeImageList(raw);
   const tienIchList: TienIchItem[] = Array.isArray(raw?.TienIch)
@@ -225,8 +267,19 @@ export function normalizeTinDangItem(raw: any): TinDangHome {
       : [];
 
   const statusMeta = getRoomStatusInfo(raw);
-  const tenPhong = String(raw?.TenPhong || `P.${maPhong}`);
-  const tenKhu = String(raw?.TenKhu || "");
+  const tenPhong = String(raw?.TenPhong || "").trim() || "Phòng trọ";
+  const tenKhu = String(raw?.TenKhu || "").trim();
+
+  const tenQuanLy =
+    String(raw?.TenQuanLy || raw?.TenNguoiLienHe || "").trim() || "Ban quản lý";
+  const sdtQuanLy = raw?.SDTQuanLy || raw?.SDTLienHe || null;
+
+  const tenChuTro =
+    String(raw?.TenChuTro || ownerFallback?.TenChuTro || "").trim() ||
+    tenQuanLy;
+  const sdtChuTro = String(
+    raw?.SDTChuTro || ownerFallback?.SDTChuTro || sdtQuanLy || ""
+  ).trim();
 
   return {
     MaTin: maPhong,
@@ -249,58 +302,54 @@ export function normalizeTinDangItem(raw: any): TinDangHome {
         : statusMeta.CoTheDatCoc,
     TenPhong: tenPhong,
     TenKhu: tenKhu,
-    DiaChi: raw?.DiaChi || "",
+    DiaChi: raw?.DiaChi || raw?.DiaChiKhu || "",
     Gia: Number(raw?.Gia) || 0,
     DienTich: Number(raw?.DienTich) || 0,
+    SoNguoiToiDa: Number(raw?.SoNguoiToiDa || 2),
     AnhDaiDien:
-      images.length > 0 ? images[0].DuongDan : raw?.AnhDaiDien || null,
+      images.length > 0
+        ? images[0].DuongDan
+        : resolveHomeRoomImageUrl(raw?.AnhDaiDien),
     DanhSachAnh: images,
     AnhPhongList: images,
     TienIch: tienIchList,
     DanhSachTienIch: tienIchList,
-    TenQuanLy: raw?.TenQuanLy || raw?.TenNguoiLienHe || "Ban quản lý",
-    SDTQuanLy: raw?.SDTQuanLy || raw?.SDTLienHe || null,
-    TenChuTro: raw?.TenChuTro || raw?.TenQuanLy || "Ban quản lý",
-    SDTChuTro: raw?.SDTChuTro || raw?.SDTQuanLy || "",
+    TenQuanLy: tenQuanLy,
+    SDTQuanLy: sdtQuanLy,
+    TenChuTro: tenChuTro,
+    SDTChuTro: sdtChuTro,
   };
 }
 
 export class HomeService {
-  // 1. Lấy toàn bộ dữ liệu trang chủ (bao gồm TẤT CẢ phòng ở các cơ sở)
+  // 1. Lấy toàn bộ dữ liệu trang chủ (1 request chính /home-data, chỉ fallback /public/phong khi trống)
   static async getHomeData(): Promise<HomeDataResponse> {
     try {
-      const [homeRes, publicRoomsRes] = await Promise.all([
-        fetch(`${API_URL}/phong-tro/public/home-data`, {
-          method: "GET",
-          cache: "no-store",
-        }).catch(() => null),
-        fetch(`${API_URL}/phong-tro/public/phong`, {
-          method: "GET",
-          cache: "no-store",
-        }).catch(() => null),
-      ]);
+      const homeRes = await fetch(`${API_URL}/phong-tro/public/home-data`, {
+        method: "GET",
+        cache: "no-store",
+      }).catch(() => null);
 
-      const homeJson = homeRes && homeRes.ok ? await homeRes.json().catch(() => null) : null;
+      const homeJson =
+        homeRes && homeRes.ok ? await homeRes.json().catch(() => null) : null;
       const rawHomeData = homeJson?.data || {};
+      const khuTroList: KhuTroHome[] = Array.isArray(rawHomeData.khuTro)
+        ? rawHomeData.khuTro
+        : [];
 
-      const homeRoomList = extractRawRoomArray({
+      const ownerSource = khuTroList.find((k) => k.TenChuTro || k.SDTChuTro);
+      const ownerFallback = ownerSource
+        ? {
+            TenChuTro: ownerSource.TenChuTro,
+            SDTChuTro: ownerSource.SDTChuTro,
+          }
+        : undefined;
+
+      let finalRooms = extractRawRoomArray({
         data: rawHomeData.phongList || rawHomeData.tinDang || [],
-      }).map(normalizeTinDangItem);
+      }).map((item) => normalizeTinDangItem(item, ownerFallback));
 
-      const publicJson =
-        publicRoomsRes && publicRoomsRes.ok
-          ? await publicRoomsRes.json().catch(() => null)
-          : null;
-      const publicRoomList = extractRawRoomArray(publicJson).map(
-        normalizeTinDangItem
-      );
-
-      let finalRooms: TinDangHome[] = [];
-      if (homeRoomList.length > 0) {
-        finalRooms = homeRoomList;
-      } else if (publicRoomList.length > 0) {
-        finalRooms = publicRoomList;
-      } else {
+      if (finalRooms.length === 0) {
         finalRooms = await HomeService.getPublicTinDang().catch(() => []);
       }
 
@@ -310,7 +359,7 @@ export class HomeService {
         phiDichVu: Array.isArray(rawHomeData.phiDichVu)
           ? rawHomeData.phiDichVu
           : [],
-        khuTro: Array.isArray(rawHomeData.khuTro) ? rawHomeData.khuTro : [],
+        khuTro: khuTroList,
         giaDienNuoc: rawHomeData.giaDienNuoc || DEFAULT_GIA_DIEN_NUOC,
       };
     } catch (error) {
@@ -353,28 +402,12 @@ export class HomeService {
         }
       ).catch(() => null);
 
-      if (primaryRes && primaryRes.ok) {
-        const primaryJson = await primaryRes.json().catch(() => null);
-        const rawList = extractRawRoomArray(primaryJson);
-        if (rawList.length > 0 || primaryJson?.success) {
-          return rawList
-            .map(normalizeTinDangItem)
-            .filter(isAvailablePublicTinDang);
-        }
-      }
+      if (!primaryRes || !primaryRes.ok) return [];
+      const primaryJson = await primaryRes.json().catch(() => null);
+      if (!primaryJson || primaryJson.success === false) return [];
 
-      // Fallback sang /tin-dang/public nếu có
-      const fallbackRes = await fetch(`${API_URL}/tin-dang/public${suffix}`, {
-        method: "GET",
-        cache: "no-store",
-      }).catch(() => null);
-
-      if (!fallbackRes || !fallbackRes.ok) return [];
-      const fallbackJson = await fallbackRes.json().catch(() => null);
-      if (!fallbackJson || fallbackJson.success === false) return [];
-
-      return extractRawRoomArray(fallbackJson)
-        .map(normalizeTinDangItem)
+      return extractRawRoomArray(primaryJson)
+        .map((item) => normalizeTinDangItem(item))
         .filter(isAvailablePublicTinDang);
     } catch (error) {
       console.error("Lỗi khi tải danh sách phòng trang chủ:", error);
@@ -399,8 +432,15 @@ export class HomeService {
       return null;
     }
   }
-  
+
+  // Alias giữ tương thích nếu có component cũ còn gọi tên hàm này
+  static async getPublicTinDangDetail(
+    maPhong: number
+  ): Promise<TinDangHome | null> {
+    return HomeService.getPublicRoomDetail(maPhong);
+  }
 }
+
 export type AnhPhongHomeItem = RoomImageItem;
 export type HomeDataPayload = HomeDataResponse;
 

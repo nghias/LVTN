@@ -28,7 +28,7 @@ function logAuthEvent(level, context, req, details = {}) {
   );
 }
 
-// 1. Middleware kiểm tra đăng nhập + đối chiếu TokenVersion, TrangThai & DeletedAt trong DB
+// 1. Middleware kiểm tra đăng nhập + đối chiếu TrangThai ('HoatDong') & TokenVersion trong DB
 const verifyToken = async (req, res, next) => {
   try {
     const token = extractTokenFromRequest(req);
@@ -71,29 +71,17 @@ const verifyToken = async (req, res, next) => {
       );
     }
 
-    if (authState.DeletedAt !== null) {
-      logAuthEvent('WARN', 'AuthMiddleware.verifyToken', req, {
-        reason: 'ACCOUNT_ARCHIVED',
-        tokenMaND: maND,
-      });
-      return errorResponse(
-        res,
-        'Tài khoản đã ngừng hoạt động hoặc đã bị lưu trữ!',
-        401
-      );
-    }
-
     if (authState.TrangThai !== 'HoatDong') {
       logAuthEvent('WARN', 'AuthMiddleware.verifyToken', req, {
         reason: 'ACCOUNT_INACTIVE',
         tokenMaND: maND,
         trangThai: authState.TrangThai,
       });
-      return errorResponse(
-        res,
-        'Tài khoản đã bị khóa hoặc ngừng hoạt động!',
-        401
-      );
+      const inactiveMessage =
+        authState.TrangThai === 'BiKhoa'
+          ? 'Tài khoản đã bị khóa. Vui lòng liên hệ Chủ trọ!'
+          : 'Tài khoản đã ngừng hoạt động. Vui lòng liên hệ Chủ trọ!';
+      return errorResponse(res, inactiveMessage, 401);
     }
 
     if (Number(authState.TokenVersion) !== tokenVersion) {
@@ -117,6 +105,7 @@ const verifyToken = async (req, res, next) => {
       tenTK: authState.TenTK,
       quyen: authState.Quyen,
       Quyen: authState.Quyen,
+      trangThai: authState.TrangThai,
       tv: Number(authState.TokenVersion),
     };
     return next();

@@ -1,3 +1,4 @@
+// client/src/types/datPhong.type.ts
 export type TrangThaiDatPhong =
   | 'ChoThanhToan'
   | 'DaDatCoc'
@@ -10,20 +11,41 @@ export type TrangThaiDatPhong =
 export type PhuongThucHoanCoc = 'TienMat' | 'ChuyenKhoan';
 export type KetQuaHoanCoc = 'ChotThue' | 'KhongThue' | 'TrungLap';
 
+export type LoaiGiaoDichDatCoc = 'ThuCoc' | 'HoanCoc';
+export type PhuongThucGiaoDichDatCoc = 'PayOS' | 'ChuyenKhoan' | 'TienMat';
+export type TrangThaiGiaoDichDatCoc = 'ChoXacNhan' | 'ThanhCong' | 'TuChoi';
+
+export interface GiaoDichDatCocItem {
+  MaGD: number;
+  MaDP: number;
+  LoaiGiaoDich: LoaiGiaoDichDatCoc;
+  PhuongThuc: PhuongThucGiaoDichDatCoc;
+  SoTien: number;
+  OrderCode?: number | null;
+  ThoiGianGiaoDich: string;
+  TrangThai: TrangThaiGiaoDichDatCoc;
+  GhiChu?: string | null;
+  NguoiXuLy?: number | null;
+  TenNguoiXuLy?: string | null;
+}
+
 export interface DatPhongItem {
   MaDP: number;
   MaTraCuu: string;
   TokenTraCuu?: string;
   MaPhong: number;
+  MaHDT?: number | null;
   HoTenKhach: string;
   SDT: string;
   Email: string;
   NgayHenXem: string;
   GhiChu?: string | null;
   SoTienCoc: number;
-  OrderCode: number;
+  SoTienThucThu?: number;
+  TrangThaiThuCoc?: TrangThaiGiaoDichDatCoc | null;
+  OrderCode?: number | null;
   ThoiGianTao: string;
-  ThoiGianHetHanQR: string;
+  ThoiGianHetHanQR?: string | null;
   ThoiGianThanhToan?: string | null;
   ThoiGianHetHanGiu?: string | null;
   TrangThai: TrangThaiDatPhong;
@@ -45,11 +67,32 @@ export interface DatPhongItem {
   EmailQuanLy?: string | null;
   TenNguoiXuLy?: string | null;
   AnhDaiDienPhong?: string | null;
+  CoTheXoa?: boolean;
+  LichSuGiaoDich?: GiaoDichDatCocItem[];
   ThongTinNganHangNhan?: {
     TenNganHang: string;
     STK: string;
     ChuTaiKhoan: string;
   } | null;
+}
+
+export interface PhongDatCocInfo {
+  MaPhong: number;
+  MaKhu: number;
+  TenPhong: string;
+  DienTich: number;
+  Gia: number;
+  TrangThai: string;
+  TrangThaiGoc?: string;
+  CoTheDatCoc?: boolean;
+  DangDuocGiuCoc?: boolean;
+  DangChoLapHopDong?: boolean;
+  TyLeCoc?: number;
+  SoTienCocQuyDinh?: number;
+  TenKhu: string;
+  DiaChi: string;
+  TenQuanLy?: string;
+  SDTQuanLy?: string;
 }
 
 export interface TaoYeuCauDatCocPayload {
@@ -68,12 +111,15 @@ export interface PayOSBookingQrResponse {
   tokenTraCuu: string;
   orderCode: number;
   soTienCoc: number;
+  tyLeCoc?: number;
+  giaPhong?: number;
   thoiGianHetHanQR: string;
   phong: {
     MaPhong: number;
     TenPhong: string;
     TenKhu: string;
     DiaChi: string;
+    Gia?: number;
   };
   payos: {
     checkoutUrl: string;
@@ -91,11 +137,20 @@ export interface KiemTraPayOSResponse {
   paid: boolean;
   trangThai: TrangThaiDatPhong;
   payosStatus?: string;
+  secondsRemaining?: number;
   maTraCuu: string;
   tokenTraCuu?: string;
   thoiGianThanhToan?: string | null;
   thoiGianHetHanGiu?: string | null;
   thoiGianHetHanQR?: string | null;
+  emailSent?: boolean;
+  expectedAmount?: number;
+  paidAmount?: number;
+  remainingAmount?: number;
+  overpaidAmount?: number;
+  amountStatus?: 'UNPAID' | 'UNDERPAID' | 'EXACT' | 'OVERPAID';
+  isWrongAmount?: boolean;
+  warningMessage?: string | null;
 }
 
 export interface ThongKeDatPhong {

@@ -62,13 +62,22 @@ function isInternalSystemError(error) {
 function handleServiceError(res, req, context, error, extra = {}) {
   logServerError(context, req, error, extra);
 
+  if (error && (error.code === "ER_DUP_ENTRY" || error.errno === 1062)) {
+    return res.status(409).json({
+      success: false,
+      code: "CONFLICT_DUPLICATE",
+      message: "Dữ liệu đã tồn tại trong hệ thống.",
+    });
+  }
+
   if (
     error &&
     (error.code === "ER_ROW_IS_REFERENCED_2" || error.errno === 1451)
   ) {
-    return res.status(400).json({
+    return res.status(409).json({
       success: false,
-      message: "Không thể xóa thông báo vì đang có dữ liệu liên quan.",
+      code: "CONFLICT_REFERENCED",
+      message: "Không thể xóa vì bản ghi đang có dữ liệu liên quan.",
     });
   }
 
@@ -82,6 +91,7 @@ function handleServiceError(res, req, context, error, extra = {}) {
   const status = Number(error.statusCode || error.status);
   return res.status(status).json({
     success: false,
+    ...(error.code ? { code: error.code } : {}),
     message: error.message || GENERIC_SERVER_ERROR_MESSAGE,
   });
 }
@@ -92,7 +102,9 @@ const normalizeNotificationSender = (item) => {
 
   const isDepositNoti =
     Number(item.MaLTB) === MA_LTB_DAT_COC ||
-    String(item.TenLTB || "").toLowerCase().includes("đặt cọc");
+    String(item.TenLTB || "")
+      .toLowerCase()
+      .includes("đặt cọc");
 
   if (!isDepositNoti) return item;
 
@@ -104,6 +116,148 @@ const normalizeNotificationSender = (item) => {
 };
 
 const ThongBaoController = {
+  // =========================================================
+  // A. QUẢN LÝ LOẠI THÔNG BÁO (LoaiThongBao)
+  // =========================================================
+
+  // GET /api/thong-bao/loai?onlyActive=true
+  async getLoaiThongBaoList(req, res) {
+    try {
+      const onlyActive = String(req.query?.onlyActive || "") === "true";
+      const data = await ThongBaoService.getLoaiThongBaoList({ onlyActive });
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.getLoaiThongBaoList",
+        error,
+      );
+    }
+  },
+
+  // POST /api/thong-bao/loai
+  async taoLoaiThongBao(req, res) {
+    try {
+      const data = await ThongBaoService.createLoaiThongBao(
+        req.user,
+        req.body || {},
+      );
+      return res.status(201).json({
+        success: true,
+        message: "Đã thêm loại thông báo mới thành công.",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.taoLoaiThongBao",
+        error,
+      );
+    }
+  },
+
+  // PUT /api/thong-bao/loai/:maLTB
+  async suaLoaiThongBao(req, res) {
+    try {
+      const maLTB = Number(req.params.maLTB);
+      if (!Number.isInteger(maLTB) || maLTB <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin loại thông báo không hợp lệ.",
+        });
+      }
+
+      const data = await ThongBaoService.updateLoaiThongBao(
+        req.user,
+        maLTB,
+        req.body || {},
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Đã cập nhật loại thông báo thành công.",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.suaLoaiThongBao",
+        error,
+        { maLTB: req.params.maLTB },
+      );
+    }
+  },
+
+  // PATCH /api/thong-bao/loai/:maLTB/trang-thai
+  async capNhatTrangThaiLoaiThongBao(req, res) {
+    try {
+      const maLTB = Number(req.params.maLTB);
+      if (!Number.isInteger(maLTB) || maLTB <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin loại thông báo không hợp lệ.",
+        });
+      }
+
+      const trangThai = req.body?.trangThai ?? req.body?.TrangThai;
+      const data = await ThongBaoService.updateTrangThaiLoaiThongBao(
+        req.user,
+        maLTB,
+        trangThai,
+      );
+      return res.status(200).json({
+        success: true,
+        message:
+          trangThai === "NgungHoatDong"
+            ? "Đã chuyển loại thông báo sang Ngưng hoạt động."
+            : "Đã kích hoạt lại loại thông báo.",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.capNhatTrangThaiLoaiThongBao",
+        error,
+        { maLTB: req.params.maLTB },
+      );
+    }
+  },
+
+  // DELETE /api/thong-bao/loai/:maLTB (Safe Delete -> 409 Conflict nếu đang có ThongBao dùng)
+  async xoaLoaiThongBao(req, res) {
+    try {
+      const maLTB = Number(req.params.maLTB);
+      if (!Number.isInteger(maLTB) || maLTB <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin loại thông báo không hợp lệ.",
+        });
+      }
+
+      const data = await ThongBaoService.deleteLoaiThongBao(req.user, maLTB);
+      return res.status(200).json({
+        success: true,
+        message: "Đã xóa loại thông báo thành công.",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.xoaLoaiThongBao",
+        error,
+        { maLTB: req.params.maLTB },
+      );
+    }
+  },
+
+  // =========================================================
+  // B. QUẢN LÝ THÔNG BÁO & NHẬN THÔNG BÁO (ThongBao, NhanThongBao)
+  // =========================================================
+
   // GET /api/thong-bao/metadata
   async getMetadata(req, res) {
     try {
@@ -313,7 +467,7 @@ const ThongBaoController = {
     }
   },
 
-  // DELETE /api/thong-bao/:maTB
+  // DELETE /api/thong-bao/:maTB (Safe Delete -> 409 Conflict nếu thông báo gốc còn phản hồi con)
   async xoaThongBao(req, res) {
     try {
       const maTB = Number(req.params.maTB);
@@ -340,6 +494,44 @@ const ThongBaoController = {
         "ThongBaoController.xoaThongBao",
         error,
         { maTB: req.params.maTB },
+      );
+    }
+  },
+
+  // DELETE /api/thong-bao/:maTB/nguoi-nhan/:ndNhan (Safe Delete -> 409 Conflict chống thông báo mồ côi)
+  async xoaNguoiNhanThongBao(req, res) {
+    try {
+      const maTB = Number(req.params.maTB);
+      const ndNhan = Number(req.params.ndNhan);
+      if (
+        !Number.isInteger(maTB) ||
+        maTB <= 0 ||
+        !Number.isInteger(ndNhan) ||
+        ndNhan <= 0
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin thông báo hoặc người nhận không hợp lệ.",
+        });
+      }
+
+      const data = await ThongBaoService.deleteNguoiNhanThongBao(
+        req.user,
+        maTB,
+        ndNhan,
+      );
+      return res.status(200).json({
+        success: true,
+        message: "Đã gỡ người nhận khỏi thông báo.",
+        data,
+      });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "ThongBaoController.xoaNguoiNhanThongBao",
+        error,
+        { maTB: req.params.maTB, ndNhan: req.params.ndNhan },
       );
     }
   },

@@ -159,41 +159,40 @@ export default function ChuTroTamTruPage() {
     switch (item.TrangThaiHienThi) {
       case "DaChuyenTiep":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200">
+          <span className="inline-block rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-700">
             {item.MaHDTKeTiep
               ? `Chuyển sang HĐ #${item.MaHDTKeTiep}`
               : "Đã chuyển tiếp"}
           </span>
         );
       case "CanXoaTamTru":
-      case "CanHuy":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-600 text-white">
+          <span className="inline-block rounded-full bg-rose-600 px-2.5 py-1 text-xs font-bold text-white">
             Cần xóa tạm trú
           </span>
         );
       case "CanCapNhat":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-800 border border-orange-300">
+          <span className="inline-block rounded-full border border-orange-300 bg-orange-100 px-2.5 py-1 text-xs font-bold text-orange-800">
             Đổi chủ hộ — Cần cập nhật CT01
           </span>
         );
       case "HetHan":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
+          <span className="inline-block rounded-full border border-rose-200 bg-rose-100 px-2.5 py-1 text-xs font-bold text-rose-700">
             Hết hạn tạm trú
           </span>
         );
       case "SapHetHan":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+          <span className="inline-block rounded-full border border-amber-300 bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
             Sắp hết hạn
           </span>
         );
       case "DangCho":
         return (
           <div className="space-y-1">
-            <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+            <span className="inline-block rounded-full border border-amber-200 bg-amber-100 px-2.5 py-1 text-xs font-bold text-amber-800">
               Chờ duyệt tạm trú
             </span>
             <p className="text-[11px] font-semibold text-slate-600">
@@ -205,32 +204,31 @@ export default function ChuTroTamTruPage() {
         );
       case "DaGiaHan":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+          <span className="inline-block rounded-full border border-teal-200 bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-800">
             Đã gia hạn
           </span>
         );
       case "DaDangKy":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          <span className="inline-block rounded-full border border-emerald-200 bg-emerald-100 px-2.5 py-1 text-xs font-bold text-emerald-800">
             Đang tạm trú
           </span>
         );
       case "DaHuyTamTru":
-      case "DaHuy":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
+          <span className="inline-block rounded-full bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-600">
             Đã xóa tạm trú
           </span>
         );
       case "DaKetThuc":
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200">
+          <span className="inline-block rounded-full border border-slate-200 bg-slate-100 px-2.5 py-1 text-xs font-bold text-slate-500">
             Đã kết thúc
           </span>
         );
       default:
         return (
-          <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
+          <span className="inline-block rounded-full border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-bold text-rose-700">
             Chưa đăng ký
           </span>
         );
@@ -240,25 +238,25 @@ export default function ChuTroTamTruPage() {
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
-        <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+        <div className="min-h-screen bg-slate-50 text-slate-900">
           <QuanLyHeader user={user} />
 
-          <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
+          <main className="mx-auto max-w-7xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
             {/* Header */}
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex flex-col justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-xs md:flex-row md:items-center">
               <div>
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900 mb-2">
+                <span className="mb-2 inline-block rounded-full border border-teal-300 bg-[#00FFCC] px-3 py-1 text-[11px] font-bold text-slate-900">
                   {user.Quyen === "ChuTro"
                     ? "Chủ trọ • Toàn hệ thống"
                     : "Quản lý cơ sở"}
                 </span>
-                <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+                <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
                   Quản Lý Hồ Sơ Tạm Trú (VNeID / CT01)
                 </h1>
-                <p className="text-xs text-slate-500 mt-1">
-                  Quản lý lịch sử nhiều đợt trên bảng HoSoTamTru, theo dõi hậu
-                  kiểm xóa tạm trú sau khi thanh lý/chuyển cơ sở và cập nhật chủ
-                  hộ khi đổi đại diện.
+                <p className="mt-1 text-xs text-slate-500">
+                  Quản lý hồ sơ tạm trú nhiều đợt, theo dõi hậu kiểm xóa tạm trú
+                  sau khi thanh lý/chuyển cơ sở và cập nhật chủ hộ khi đổi đại
+                  diện.
                 </p>
               </div>
 
@@ -267,7 +265,7 @@ export default function ChuTroTamTruPage() {
                   <button
                     type="button"
                     onClick={() => setTrangThai("CanCapNhat")}
-                    className="px-4 py-2.5 rounded-2xl bg-orange-50 border border-orange-300 text-orange-800 text-xs font-bold hover:bg-orange-100 transition cursor-pointer shrink-0"
+                    className="shrink-0 cursor-pointer rounded-2xl border border-orange-300 bg-orange-50 px-4 py-2.5 text-xs font-bold text-orange-800 transition hover:bg-orange-100"
                   >
                     {thongKe.canCapNhat} hồ sơ cần cập nhật CT01 →
                   </button>
@@ -276,7 +274,7 @@ export default function ChuTroTamTruPage() {
                   <button
                     type="button"
                     onClick={() => setTrangThai("SapHetHan")}
-                    className="px-4 py-2.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-800 text-xs font-bold hover:bg-amber-100 transition cursor-pointer shrink-0"
+                    className="shrink-0 cursor-pointer rounded-2xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs font-bold text-amber-800 transition hover:bg-amber-100"
                   >
                     {thongKe.sapHetHan} tạm trú sắp hết hạn →
                   </button>
@@ -285,7 +283,7 @@ export default function ChuTroTamTruPage() {
                   <button
                     type="button"
                     onClick={() => setTrangThai("CanXoaTamTru")}
-                    className="px-4 py-2.5 rounded-2xl bg-rose-50 border border-rose-300 text-rose-700 text-xs font-bold hover:bg-rose-100 transition cursor-pointer shrink-0"
+                    className="shrink-0 cursor-pointer rounded-2xl border border-rose-300 bg-rose-50 px-4 py-2.5 text-xs font-bold text-rose-700 transition hover:bg-rose-100"
                   >
                     Cảnh báo: {thongKe.canHuy} khách cần xóa tạm trú →
                   </button>
@@ -294,7 +292,7 @@ export default function ChuTroTamTruPage() {
             </div>
 
             {/* Bộ lọc */}
-            <div className="bg-white border border-slate-200 rounded-3xl p-4 sm:p-5 shadow-xs space-y-4">
+            <div className="space-y-4 rounded-3xl border border-slate-200 bg-white p-4 shadow-xs sm:p-5">
               <div className="flex flex-wrap gap-2">
                 {tabs.map((t) => {
                   const active = trangThai === t.key;
@@ -305,14 +303,14 @@ export default function ChuTroTamTruPage() {
                         ? "bg-orange-500 text-white"
                         : t.highlight === "amber"
                           ? "bg-amber-500 text-white"
-                          : "bg-[#00FFCC] text-slate-900";
+                          : "border border-teal-300 bg-[#00FFCC] text-slate-900";
                   const idleCls =
                     t.highlight === "rose"
-                      ? "bg-rose-50 text-rose-700 border border-rose-200 hover:bg-rose-100"
+                      ? "border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
                       : t.highlight === "orange"
-                        ? "bg-orange-50 text-orange-800 border border-orange-200 hover:bg-orange-100"
+                        ? "border border-orange-200 bg-orange-50 text-orange-800 hover:bg-orange-100"
                         : t.highlight === "amber"
-                          ? "bg-amber-50 text-amber-800 border border-amber-200 hover:bg-amber-100"
+                          ? "border border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
                           : "bg-slate-100 text-slate-600 hover:bg-slate-200";
 
                   return (
@@ -320,13 +318,13 @@ export default function ChuTroTamTruPage() {
                       key={t.key || "all"}
                       type="button"
                       onClick={() => setTrangThai(t.key)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-bold transition cursor-pointer inline-flex items-center gap-1.5 ${
+                      className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-bold transition ${
                         active ? activeCls : idleCls
                       }`}
                     >
                       <span>{t.label}</span>
                       <span
-                        className={`px-1.5 py-0.5 rounded-full text-[10px] ${
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] ${
                           active ? "bg-black/15" : "bg-white/80 text-slate-700"
                         }`}
                       >
@@ -337,12 +335,12 @@ export default function ChuTroTamTruPage() {
                 })}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 {khuTroList.length > 1 && (
                   <select
                     value={maKhu}
                     onChange={(e) => setMaKhu(e.target.value)}
-                    className="px-4 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:border-[#00FFCC] focus:outline-none"
                   >
                     <option value="">Tất cả cơ sở</option>
                     {khuTroList.map((k) => (
@@ -357,8 +355,8 @@ export default function ChuTroTamTruPage() {
                   type="text"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="Tìm theo mã HĐ, mã cư trú, họ tên, phòng, CCCD, SĐT..."
-                  className={`px-4 py-2.5 rounded-xl border border-slate-300 text-sm bg-white ${
+                  placeholder="Tìm theo họ tên, phòng, cơ sở, CCCD, SĐT..."
+                  className={`rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm focus:border-[#00FFCC] focus:outline-none ${
                     khuTroList.length > 1 ? "sm:col-span-2" : "sm:col-span-3"
                   }`}
                 />
@@ -366,7 +364,7 @@ export default function ChuTroTamTruPage() {
             </div>
 
             {/* Bảng danh sách */}
-            <div className="bg-white border border-slate-200 rounded-3xl shadow-xs overflow-hidden">
+            <div className="overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xs">
               {loading ? (
                 <div className="p-10 text-center text-sm font-semibold text-slate-500">
                   Đang tải danh sách hồ sơ tạm trú...
@@ -377,14 +375,14 @@ export default function ChuTroTamTruPage() {
                 </div>
               ) : (
                 <div className="overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-sm">
+                  <table className="w-full border-collapse text-left text-sm">
                     <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-500">
-                        <th className="py-3.5 px-4">Khách thuê & CCCD</th>
-                        <th className="py-3.5 px-4">Phòng / Hợp đồng</th>
-                        <th className="py-3.5 px-4">Trạng thái tạm trú</th>
-                        <th className="py-3.5 px-4">Thời hạn hiện tại</th>
-                        <th className="py-3.5 px-4 text-right">Thao tác</th>
+                      <tr className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500 uppercase">
+                        <th className="px-4 py-3.5">Khách thuê & CCCD</th>
+                        <th className="px-4 py-3.5">Phòng / Hợp đồng</th>
+                        <th className="px-4 py-3.5">Trạng thái tạm trú</th>
+                        <th className="px-4 py-3.5">Thời hạn hiện tại</th>
+                        <th className="px-4 py-3.5 text-right">Thao tác</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -410,11 +408,11 @@ export default function ChuTroTamTruPage() {
                                     : "hover:bg-slate-50/70"
                             }
                           >
-                            <td className="py-3.5 px-4 align-top">
+                            <td className="px-4 py-3.5 align-top">
                               <p className="font-bold text-slate-900">
                                 {item.HoTen}
                               </p>
-                              <div className="flex flex-wrap items-center gap-1.5 mt-1 text-xs text-slate-600">
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
                                 <span>
                                   CCCD: <b>{item.CCCD || "Chưa cập nhật"}</b>
                                 </span>
@@ -422,13 +420,13 @@ export default function ChuTroTamTruPage() {
                                   <button
                                     type="button"
                                     onClick={() => copyText("CCCD", item.CCCD)}
-                                    className="px-1.5 py-0.5 rounded bg-slate-200 hover:bg-[#00FFCC] text-[10px] font-bold text-slate-800 cursor-pointer"
+                                    className="cursor-pointer rounded bg-slate-200 px-1.5 py-0.5 text-[10px] font-bold text-slate-800 hover:bg-[#00FFCC]"
                                   >
                                     Copy
                                   </button>
                                 )}
                               </div>
-                              <p className="text-xs text-slate-500 mt-0.5">
+                              <p className="mt-0.5 text-xs text-slate-500">
                                 SĐT: {item.SDT || "—"} •{" "}
                                 {item.VaiTro === "DaiDien"
                                   ? "Đại diện"
@@ -436,12 +434,12 @@ export default function ChuTroTamTruPage() {
                               </p>
                             </td>
 
-                            <td className="py-3.5 px-4 align-top">
+                            <td className="px-4 py-3.5 align-top">
                               <p className="font-bold text-slate-900">
                                 {item.TenPhong}{" "}
                                 <Link
                                   href={`/chuTro/hopDong/chiTiet?id=${item.MaHDT}`}
-                                  className="text-xs font-semibold text-teal-700 hover:underline no-underline"
+                                  className="text-xs font-semibold text-teal-700 no-underline hover:underline"
                                 >
                                   (HĐ #{item.MaHDT})
                                 </Link>
@@ -450,24 +448,26 @@ export default function ChuTroTamTruPage() {
                                 {item.TenKhu}
                               </p>
                               {item.MaHDTCu && (
-                                <p className="text-[11px] font-semibold text-teal-700 mt-0.5">
+                                <p className="mt-0.5 text-[11px] font-semibold text-teal-700">
                                   Nối tiếp từ HĐ #{item.MaHDTCu}
                                 </p>
                               )}
-                              <p className="text-xs mt-1">
+                              <p className="mt-1 text-xs">
                                 HĐ:{" "}
-                                <span className={`font-semibold ${hdStatus.cls}`}>
+                                <span
+                                  className={`font-semibold ${hdStatus.cls}`}
+                                >
                                   {hdStatus.text}
                                 </span>
                               </p>
                               {item.NgayDi && (
-                                <p className="text-xs text-rose-600 font-semibold">
+                                <p className="text-xs font-semibold text-rose-600">
                                   Ngày rời đi: {formatDateVN(item.NgayDi)}
                                 </p>
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top space-y-1">
+                            <td className="space-y-1 px-4 py-3.5 align-top">
                               {renderTrangThaiCell(item)}
                               {Number(item.SoDotTamTru || 0) > 1 && (
                                 <p className="text-[11px] font-semibold text-slate-500">
@@ -476,7 +476,7 @@ export default function ChuTroTamTruPage() {
                               )}
                               {item.GhiChuTamTru && (
                                 <p
-                                  className="text-[11px] text-slate-500 max-w-xs truncate"
+                                  className="max-w-xs truncate text-[11px] text-slate-500"
                                   title={item.GhiChuTamTru}
                                 >
                                   {item.GhiChuTamTru}
@@ -484,7 +484,7 @@ export default function ChuTroTamTruPage() {
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top text-xs">
+                            <td className="px-4 py-3.5 align-top text-xs">
                               {item.NgayBDTamTru && item.NgayKTTamTru ? (
                                 <div>
                                   <p className="font-bold text-slate-800">
@@ -523,25 +523,25 @@ export default function ChuTroTamTruPage() {
                               )}
                             </td>
 
-                            <td className="py-3.5 px-4 align-top text-right whitespace-nowrap">
+                            <td className="px-4 py-3.5 text-right align-top whitespace-nowrap">
                               <div className="inline-flex flex-wrap justify-end gap-1.5">
                                 {item.CanHuyTamTru && (
                                   <button
                                     type="button"
                                     onClick={() => handleHuyTamTruNhanh(item)}
-                                    className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer"
+                                    className="cursor-pointer rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
                                   >
                                     Xác nhận đã xóa
                                   </button>
                                 )}
                                 <Link
                                   href={`/chuTro/tamTru/${item.MaCTHDT}`}
-                                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold no-underline transition ${
+                                  className={`rounded-xl px-3.5 py-1.5 text-xs font-bold no-underline transition ${
                                     item.HopDongDangHieuLuc &&
                                     !item.DaChuyenTiep &&
                                     !item.CanHuyTamTru
-                                      ? "bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900"
-                                      : "border border-slate-300 bg-white hover:bg-slate-100 text-slate-700"
+                                      ? "border border-teal-300 bg-[#00FFCC] text-slate-900 hover:bg-[#00e6b8]"
+                                      : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
                                   }`}
                                 >
                                   {item.HopDongDangHieuLuc &&

@@ -1,7 +1,7 @@
 // client/src/app/chuTro/thongKe/page.tsx
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
@@ -31,8 +31,28 @@ const formatCompactVND = (val: number) => {
   return String(num);
 };
 
+const formatDateVN = (dateStr?: string | null) => {
+  if (!dateStr) return '—';
+  const raw = String(dateStr).trim();
+  const isoMatch = raw.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    return `${isoMatch[3]}/${isoMatch[2]}/${isoMatch[1]}`;
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return raw;
+  return d.toLocaleDateString('vi-VN');
+};
+
+const formatMonthVN = (ym?: string) => {
+  if (!ym) return '—';
+  const parts = String(ym).split('-');
+  return parts.length === 2 ? `${parts[1]}/${parts[0]}` : ym;
+};
+
 export default function ThongKeChuTroPage() {
   const { showError } = useAlertModal();
+  const showErrorRef = useRef(showError);
+  showErrorRef.current = showError;
 
   const [loading, setLoading] = useState<boolean>(true);
   const [stats, setStats] = useState<any>(null);
@@ -109,12 +129,12 @@ export default function ThongKeChuTroPage() {
           setDenThang(json.data.boLoc.denThang);
         }
       } catch {
-        showError('Không thể tải dữ liệu thống kê lúc này.');
+        showErrorRef.current('Không thể tải dữ liệu thống kê lúc này.');
       } finally {
         setLoading(false);
       }
     },
-    [selectedMaKhu, presetMonths, tuThang, denThang, showError]
+    [selectedMaKhu, presetMonths, tuThang, denThang]
   );
 
   useEffect(() => {
@@ -221,7 +241,7 @@ export default function ThongKeChuTroPage() {
                     onClick={() => handleSelectPreset(btn.val)}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                       presetMonths === btn.val
-                        ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
                         : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -238,7 +258,7 @@ export default function ThongKeChuTroPage() {
                 onClick={() => handleSelectKhu('ALL')}
                 className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                   selectedMaKhu === 'ALL'
-                    ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                    ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
                     : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                 }`}
               >
@@ -252,7 +272,7 @@ export default function ThongKeChuTroPage() {
                   onClick={() => handleSelectKhu(String(khu.MaKhu))}
                   className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                     selectedMaKhu === String(khu.MaKhu)
-                      ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                      ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
                       : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
@@ -296,12 +316,13 @@ export default function ThongKeChuTroPage() {
                 <span className="text-xs text-slate-500 font-medium whitespace-nowrap">
                   Kỳ xem:{' '}
                   <strong className="font-bold text-slate-900">
-                    {stats?.boLoc?.tuThang || '—'} → {stats?.boLoc?.denThang || '—'}
+                    {formatMonthVN(stats?.boLoc?.tuThang)} →{' '}
+                    {formatMonthVN(stats?.boLoc?.denThang)}
                   </strong>
                 </span>
                 <button
                   type="submit"
-                  className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] px-5 py-2 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
+                  className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] border border-teal-300 px-5 py-2 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
                 >
                   Lọc theo kỳ
                 </button>
@@ -360,8 +381,14 @@ export default function ThongKeChuTroPage() {
                   {phong.phongDangThue || 0} / {phong.tongSoPhong || 0} phòng
                 </div>
                 <div className="text-xs text-slate-500 mt-1">
-                  Trống: <strong className="text-slate-800">{phong.phongTrong || 0}</strong> • Bảo trì:{' '}
-                  <strong className="text-slate-800">{phong.phongBaoTri || 0}</strong>
+                  Trống:{' '}
+                  <strong className="text-slate-800">
+                    {phong.phongTrong || 0}
+                  </strong>{' '}
+                  • Bảo trì:{' '}
+                  <strong className="text-slate-800">
+                    {phong.phongBaoTri || 0}
+                  </strong>
                 </div>
               </div>
 
@@ -393,11 +420,12 @@ export default function ThongKeChuTroPage() {
                     Điện & Nước
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-bold text-[10px]">
-                    IoT
+                    Chỉ số
                   </span>
                 </div>
                 <div className="text-sm sm:text-base font-bold text-slate-900 mt-2 truncate">
-                  {dienNuoc.tongDienTieuThu || 0} kWh • {dienNuoc.tongNuocTieuThu || 0} m³
+                  {dienNuoc.tongDienTieuThu || 0} kWh •{' '}
+                  {dienNuoc.tongNuocTieuThu || 0} m³
                 </div>
                 <div className="text-xs text-slate-500 mt-1 truncate">
                   Thành tiền:{' '}
@@ -413,8 +441,8 @@ export default function ThongKeChuTroPage() {
             <div className="bg-white rounded-2xl border border-teal-200 p-4 sm:p-5 shadow-2xs space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
-                  <span className="px-3 py-1 rounded-full bg-[#00FFCC] text-slate-900 font-bold text-xs">
-                    Kỳ {vanHanh.kyHienTai || 'hiện tại'}
+                  <span className="px-3 py-1 rounded-full bg-[#00FFCC] text-slate-900 border border-teal-300 font-bold text-xs">
+                    Kỳ {formatMonthVN(vanHanh.kyHienTai)}
                   </span>
                   <h2 className="text-sm sm:text-base font-bold text-slate-900">
                     Tiến Độ Vận Hành Hàng Tháng
@@ -430,7 +458,9 @@ export default function ThongKeChuTroPage() {
                   href="/chuTro/dienNuoc"
                   className="p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 transition no-underline"
                 >
-                  <div className="text-xs text-slate-500">Chốt chỉ số Điện Nước</div>
+                  <div className="text-xs text-slate-500">
+                    Chốt chỉ số Điện Nước
+                  </div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 mt-1">
                     {vanHanh.soPhongDaGhiDienNuoc || 0} /{' '}
                     {vanHanh.tongPhongDangThue || 0} phòng
@@ -441,7 +471,9 @@ export default function ThongKeChuTroPage() {
                   href="/chuTro/hoaDon"
                   className="p-3.5 rounded-xl bg-slate-50 hover:bg-teal-50 border border-slate-200 transition no-underline"
                 >
-                  <div className="text-xs text-slate-500">Lập hóa đơn kỳ này</div>
+                  <div className="text-xs text-slate-500">
+                    Lập hóa đơn kỳ này
+                  </div>
                   <div className="text-sm sm:text-base font-bold text-slate-900 mt-1">
                     {vanHanh.soPhongDaLapHoaDon || 0} /{' '}
                     {vanHanh.tongPhongDangThue || 0} phòng
@@ -452,7 +484,9 @@ export default function ThongKeChuTroPage() {
                   href="/chuTro/hopDong"
                   className="p-3.5 rounded-xl bg-amber-50 hover:bg-amber-100/70 border border-amber-200 transition no-underline"
                 >
-                  <div className="text-xs text-amber-800">HĐ sắp hết hạn (30 ngày)</div>
+                  <div className="text-xs text-amber-800">
+                    HĐ sắp hết hạn (30 ngày)
+                  </div>
                   <div className="text-sm sm:text-base font-bold text-amber-700 mt-1">
                     {nguoiThue?.hopDong?.soHopDongSapHetHan || 0} hợp đồng
                   </div>
@@ -462,7 +496,9 @@ export default function ThongKeChuTroPage() {
                   href="/chuTro/thanhToan"
                   className="p-3.5 rounded-xl bg-teal-50 hover:bg-teal-100/70 border border-teal-200 transition no-underline"
                 >
-                  <div className="text-xs text-teal-800">Giao dịch chờ xác nhận</div>
+                  <div className="text-xs text-teal-800">
+                    Giao dịch chờ xác nhận
+                  </div>
                   <div className="text-sm sm:text-base font-bold text-teal-800 mt-1">
                     {vanHanh.giaoDichChoDuyet || 0} giao dịch
                   </div>
@@ -484,7 +520,7 @@ export default function ThongKeChuTroPage() {
                   onClick={() => setActiveTab(tab.id as ActiveTab)}
                   className={`px-4 py-2 rounded-full text-xs font-bold whitespace-nowrap transition cursor-pointer ${
                     activeTab === tab.id
-                      ? 'bg-[#00FFCC] text-slate-900 shadow-xs'
+                      ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-xs'
                       : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-100'
                   }`}
                 >
@@ -606,12 +642,12 @@ export default function ThongKeChuTroPage() {
                               color: 'bg-teal-500',
                             },
                             {
-                              label: 'Tiền điện (IoT)',
+                              label: 'Tiền điện',
                               val: doanhThu?.coCauDoanhThu?.tienDien || 0,
                               color: 'bg-amber-500',
                             },
                             {
-                              label: 'Tiền nước (IoT)',
+                              label: 'Tiền nước',
                               val: doanhThu?.coCauDoanhThu?.tienNuoc || 0,
                               color: 'bg-sky-500',
                             },
@@ -631,7 +667,9 @@ export default function ThongKeChuTroPage() {
                             return (
                               <div key={item.label} className="space-y-1">
                                 <div className="flex justify-between text-xs font-semibold">
-                                  <span className="text-slate-700">{item.label}</span>
+                                  <span className="text-slate-700">
+                                    {item.label}
+                                  </span>
                                   <span className="text-slate-900 font-bold">
                                     {formatVND(item.val)} ({pct}%)
                                   </span>
@@ -736,7 +774,7 @@ export default function ThongKeChuTroPage() {
 
                                 <td className="py-3.5 px-4 whitespace-nowrap">
                                   <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-800 font-semibold text-xs">
-                                    {item.KyThang}
+                                    {formatMonthVN(item.KyThang)}
                                   </span>
                                 </td>
 
@@ -767,7 +805,7 @@ export default function ThongKeChuTroPage() {
                                     )}
                                     <Link
                                       href="/chuTro/thanhToan"
-                                      className="px-3 py-1.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 font-bold text-xs transition no-underline"
+                                      className="px-3 py-1.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 font-bold text-xs transition no-underline"
                                     >
                                       Thu tiền
                                     </Link>
@@ -946,14 +984,17 @@ export default function ThongKeChuTroPage() {
                         <div>
                           <div className="text-xs font-bold text-teal-900">
                             Tổng tiền cọc đang giữ (
-                            {nguoiThue?.hopDong?.soHopDongHieuLuc || 0} HĐ hiệu lực)
+                            {nguoiThue?.hopDong?.soHopDongHieuLuc || 0} HĐ hiệu
+                            lực)
                           </div>
                           <div className="text-[11px] text-teal-700 mt-0.5">
                             Đối soát khi gia hạn hoặc thanh lý hợp đồng
                           </div>
                         </div>
                         <span className="text-sm sm:text-base font-bold text-teal-900">
-                          {formatVND(nguoiThue?.hopDong?.tongTienCocDangGiu || 0)}
+                          {formatVND(
+                            nguoiThue?.hopDong?.tongTienCocDangGiu || 0
+                          )}
                         </span>
                       </div>
 
@@ -980,8 +1021,8 @@ export default function ThongKeChuTroPage() {
                                       {hd.TenPhong} ({hd.TenKhu})
                                     </span>
                                     <div className="text-[11px] text-slate-600 mt-0.5">
-                                      Đại diện: {hd.TenDaiDien || '—'} • Hết hạn:{' '}
-                                      {hd.NgayKT}
+                                      Đại diện: {hd.TenDaiDien || '—'} • Hết
+                                      hạn: {formatDateVN(hd.NgayKT)}
                                     </div>
                                   </div>
                                   <span className="px-2.5 py-1 rounded-full font-bold bg-amber-100 text-amber-800 border border-amber-200 whitespace-nowrap">
@@ -1112,8 +1153,8 @@ export default function ThongKeChuTroPage() {
                                       {rm.TenKhu}
                                     </span>
                                     <div className="text-xs text-slate-600 mt-1">
-                                      Điện: <strong>{rm.SoDien} kWh</strong> • Nước:{' '}
-                                      <strong>{rm.SoNuoc} m³</strong>
+                                      Điện: <strong>{rm.SoDien} kWh</strong> •
+                                      Nước: <strong>{rm.SoNuoc} m³</strong>
                                     </div>
                                   </div>
                                   <span className="text-xs font-bold text-slate-900 whitespace-nowrap">
@@ -1128,7 +1169,7 @@ export default function ThongKeChuTroPage() {
 
                       <Link
                         href="/chuTro/dienNuoc"
-                        className="mt-4 w-full py-2.5 text-center rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold shadow-2xs transition no-underline"
+                        className="mt-4 w-full py-2.5 text-center rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-2xs transition no-underline"
                       >
                         Quản lý chỉ số Điện Nước
                       </Link>

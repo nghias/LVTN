@@ -6,39 +6,32 @@ import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
 import { tienIchService, TienIchItem } from '@/services/tienIch.service';
+import { TienIchStatus } from '@/types/phongTro.type';
 
-type ViewTab = 'active' | 'archived';
-
-function formatArchivedDate(value: string | null | undefined): string {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
+type StatusFilter = 'ALL' | TienIchStatus;
 
 export default function QuanLyTienIchPage() {
   const router = useRouter();
   const { showConfirm, showSuccess, showError } = useAlertModal();
 
-  const [viewTab, setViewTab] = useState<ViewTab>('active');
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
   const [danhSach, setDanhSach] = useState<TienIchItem[]>([]);
   const [search, setSearch] = useState<string>('');
   const [submittedSearch, setSubmittedSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
-  const [restoringId, setRestoringId] = useState<number | null>(null);
+  const [togglingId, setTogglingId] = useState<number | null>(null);
+
+  const [conflictModal, setConflictModal] = useState<{
+    item: TienIchItem;
+    message: string;
+  } | null>(null);
 
   const fetchTienIch = useCallback(async () => {
     try {
       setLoading(true);
       const res = await tienIchService.getList({
         search: submittedSearch,
-        status: viewTab,
+        trangThai: statusFilter,
       });
       if (res.success) {
         setDanhSach(res.data || []);
@@ -50,7 +43,7 @@ export default function QuanLyTienIchPage() {
     } finally {
       setLoading(false);
     }
-  }, [submittedSearch, viewTab, showError]);
+  }, [submittedSearch, statusFilter, showError]);
 
   useEffect(() => {
     fetchTienIch();
@@ -66,22 +59,76 @@ export default function QuanLyTienIchPage() {
     setSubmittedSearch('');
   };
 
+  const handleUpdateTrangThai = async (
+    item: TienIchItem,
+    nextTrangThai: TienIchStatus
+  ) => {
+    try {
+      setTogglingId(item.MaTI);
+      const res = await tienIchService.updateTrangThai(
+        item.MaTI,
+        nextTrangThai
+      );
+      if (res.success) {
+        showSuccess(
+          res.message ||
+            (nextTrangThai === 'NgungSuDung'
+              ? `Đã chuyển tiện ích "${item.TenTI}" sang Ngừng sử dụng!`
+              : `Đã kích hoạt lại tiện ích "${item.TenTI}"!`)
+        );
+        setConflictModal(null);
+        fetchTienIch();
+      } else {
+        showError(res.message || 'Không thể cập nhật trạng thái tiện ích');
+      }
+    } catch {
+      showError('Lỗi kết nối máy chủ');
+    } finally {
+      setTogglingId(null);
+    }
+  };
+
+  const handleToggleTrangThaiClick = (item: TienIchItem) => {
+    const nextTrangThai: TienIchStatus =
+      item.TrangThai === 'DangSuDung' ? 'NgungSuDung' : 'DangSuDung';
+    const msg =
+      nextTrangThai === 'NgungSuDung'
+        ? `Chuyển tiện ích "${item.TenTI}" sang trạng thái Ngừng sử dụng? Tiện ích này sẽ ẩn khỏi danh sách chọn mới và trang chủ.`
+        : `Kích hoạt lại tiện ích "${item.TenTI}" về trạng thái Đang sử dụng?`;
+
+    showConfirm(
+      msg,
+      nextTrangThai === 'NgungSuDung'
+        ? 'Xác nhận ngừng sử dụng tiện ích'
+        : 'Xác nhận kích hoạt tiện ích',
+      () => handleUpdateTrangThai(item, nextTrangThai),
+      'Xác nhận',
+      'Hủy'
+    );
+  };
+
   const handleDelete = (item: TienIchItem) => {
     showConfirm(
-      `Bạn có chắc chắn muốn xóa tiện ích "${item.TenTI}" không? Nếu tiện ích đang được gắn cho phòng trọ, hệ thống sẽ chuyển sang mục Lưu trữ để bảo toàn dữ liệu; nếu chưa gắn cho phòng nào sẽ xóa vĩnh viễn.`,
-      'Xác nhận xóa / lưu trữ tiện ích',
+      `Bạn có chắc chắn muốn xóa vĩnh viễn tiện ích "${item.TenTI}" không? Hệ thống chỉ cho phép xóa khi tiện ích chưa gắn cho phòng nào.`,
+      'Xác nhận xóa tiện ích',
       async () => {
         try {
           const res = await tienIchService.delete(item.MaTI);
           if (res.success) {
-            const isSoft = res.data?.mode === 'soft';
             showSuccess(
-              res.message ||
-                (isSoft
-                  ? `Đã chuyển tiện ích "${item.TenTI}" sang mục Lưu trữ!`
-                  : `Đã xóa vĩnh viễn tiện ích "${item.TenTI}" thành công!`)
+              res.message || `Đã xóa tiện ích "${item.TenTI}" thành công!`
             );
             fetchTienIch();
+          } else if (
+            res.status === 409 ||
+            res.code === 'REFERENTIAL_CONFLICT'
+          ) {
+            setConflictModal({
+              item,
+              message:
+                res.message ||
+                'Không thể xóa tiện ích vì đang có phòng sử dụng. Bạn có thể chuyển sang trạng thái Ngừng sử dụng.',
+            });
           } else {
             showError(res.message || 'Không thể xóa tiện ích');
           }
@@ -89,46 +136,12 @@ export default function QuanLyTienIchPage() {
           showError('Lỗi kết nối khi xóa tiện ích');
         }
       },
-      'Xác nhận',
-      'Hủy'
-    );
-  };
-
-  const handleRestore = (item: TienIchItem) => {
-    showConfirm(
-      `Bạn muốn khôi phục tiện ích "${item.TenTI}" về trạng thái đang sử dụng?`,
-      'Xác nhận khôi phục tiện ích',
-      async () => {
-        try {
-          setRestoringId(item.MaTI);
-          const res = await tienIchService.restore(item.MaTI);
-          if (res.success) {
-            showSuccess(
-              res.message || `Đã khôi phục tiện ích "${item.TenTI}" thành công!`
-            );
-            fetchTienIch();
-          } else {
-            showError(res.message || 'Không thể khôi phục tiện ích');
-          }
-        } catch {
-          showError('Lỗi kết nối khi khôi phục tiện ích');
-        } finally {
-          setRestoringId(null);
-        }
-      },
-      'Khôi phục',
+      'Xác nhận xóa',
       'Hủy'
     );
   };
 
   const renderStatusBadge = (item: TienIchItem) => {
-    if (item.DeletedAt) {
-      return (
-        <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700 whitespace-nowrap">
-          Đã lưu trữ
-        </span>
-      );
-    }
     if (item.TrangThai === 'NgungSuDung') {
       return (
         <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 whitespace-nowrap">
@@ -157,7 +170,7 @@ export default function QuanLyTienIchPage() {
                   Quản Lý Danh Mục Tiện Ích
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Thiết lập các tiện ích phòng trọ, gán phòng áp dụng và quản lý dữ liệu lưu trữ.
+                  Thiết lập các tiện ích phòng trọ, gán phòng áp dụng và quản lý trạng thái sử dụng.
                 </p>
               </div>
 
@@ -172,36 +185,36 @@ export default function QuanLyTienIchPage() {
               </div>
             </div>
 
-            {/* Tab Đang hoạt động / Lưu trữ */}
+            {/* Bộ lọc trạng thái */}
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              <div className="inline-flex items-center gap-2 bg-slate-100 p-1 rounded-full">
-                <button
-                  type="button"
-                  onClick={() => setViewTab('active')}
-                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                    viewTab === 'active'
-                      ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Đang hoạt động
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setViewTab('archived')}
-                  className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
-                    viewTab === 'archived'
-                      ? 'bg-slate-800 text-white shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Lưu trữ
-                </button>
+              <div className="inline-flex flex-wrap items-center gap-1.5 bg-slate-50 border border-slate-200 p-1 rounded-full">
+                {(
+                  [
+                    { key: 'ALL', label: 'Tất cả' },
+                    { key: 'DangSuDung', label: 'Đang sử dụng' },
+                    { key: 'NgungSuDung', label: 'Ngừng sử dụng' },
+                  ] as const
+                ).map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    onClick={() => setStatusFilter(tab.key)}
+                    className={`px-4 py-1.5 rounded-full text-xs font-bold transition cursor-pointer ${
+                      statusFilter === tab.key
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-white'
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
               </div>
 
               <div className="text-xs font-semibold text-slate-600 whitespace-nowrap">
                 Tổng cộng:{' '}
-                <span className="text-slate-900 font-bold">{danhSach.length}</span>{' '}
+                <span className="text-slate-900 font-bold">
+                  {danhSach.length}
+                </span>{' '}
                 tiện ích
               </div>
             </div>
@@ -213,7 +226,7 @@ export default function QuanLyTienIchPage() {
                   type="text"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Tìm theo tên tiện ích, mô tả hoặc mã..."
+                  placeholder="Tìm theo tên tiện ích hoặc mô tả chi tiết..."
                   className="flex-1 px-4 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
                 <button
@@ -242,15 +255,13 @@ export default function QuanLyTienIchPage() {
             ) : danhSach.length === 0 ? (
               <div className="mt-8 p-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300">
                 <p className="text-sm text-slate-600 font-medium">
-                  {viewTab === 'archived'
-                    ? 'Chưa có tiện ích nào trong mục Lưu trữ.'
-                    : 'Không tìm thấy tiện ích nào phù hợp.'}
+                  Không tìm thấy tiện ích nào phù hợp.
                 </p>
-                {viewTab === 'active' && (
+                {statusFilter === 'ALL' && !submittedSearch && (
                   <button
                     type="button"
                     onClick={() => router.push('/chuTro/tienIch/them')}
-                    className="mt-4 px-5 py-2.5 rounded-full bg-[#00FFCC] text-slate-900 text-xs font-bold hover:bg-[#00e6b8] transition cursor-pointer"
+                    className="mt-4 px-5 py-2.5 rounded-full bg-[#00FFCC] text-slate-900 border border-teal-300 text-xs font-bold hover:bg-[#00e6b8] transition cursor-pointer"
                   >
                     + Thêm tiện ích đầu tiên
                   </button>
@@ -266,37 +277,35 @@ export default function QuanLyTienIchPage() {
                         <th className="py-3.5 px-4 font-bold whitespace-nowrap w-56">
                           Tên Tiện Ích
                         </th>
-                        <th className="py-3.5 px-4 font-bold">Mô Tả Chi Tiết</th>
+                        <th className="py-3.5 px-4 font-bold">
+                          Mô Tả Chi Tiết
+                        </th>
                         <th className="py-3.5 px-4 font-bold text-center whitespace-nowrap w-36">
                           Trạng Thái
                         </th>
                         <th className="py-3.5 px-4 font-bold text-center whitespace-nowrap w-36">
                           Phòng Áp Dụng
                         </th>
-                        <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap w-52">
+                        <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap w-72">
                           Thao Tác
                         </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
                       {danhSach.map((item) => {
-                        const isArchived = Boolean(item.DeletedAt);
+                        const isPaused = item.TrangThai === 'NgungSuDung';
+                        const isToggling = togglingId === item.MaTI;
                         return (
                           <tr
                             key={item.MaTI}
                             className={`transition ${
-                              isArchived
+                              isPaused
                                 ? 'bg-slate-50/70 hover:bg-slate-100/70'
                                 : 'hover:bg-slate-50/80'
                             }`}
                           >
                             <td className="py-4 px-4 font-bold text-slate-900 whitespace-nowrap">
-                              <div>{item.TenTI}</div>
-                              {isArchived && item.DeletedAt && (
-                                <div className="text-[11px] font-normal text-slate-500 mt-0.5">
-                                  Lưu trữ: {formatArchivedDate(item.DeletedAt)}
-                                </div>
-                              )}
+                              {item.TenTI}
                             </td>
                             <td className="py-4 px-4 text-slate-600 text-xs leading-relaxed">
                               {item.MoTa || (
@@ -317,37 +326,42 @@ export default function QuanLyTienIchPage() {
                             </td>
                             <td className="py-4 px-4 text-right whitespace-nowrap">
                               <div className="inline-flex items-center justify-end gap-2">
-                                {isArchived ? (
-                                  <button
-                                    type="button"
-                                    disabled={restoringId === item.MaTI}
-                                    onClick={() => handleRestore(item)}
-                                    className="px-4 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold transition cursor-pointer disabled:opacity-60 whitespace-nowrap"
-                                  >
-                                    {restoringId === item.MaTI
-                                      ? 'Đang khôi phục...'
-                                      : 'Khôi phục'}
-                                  </button>
-                                ) : (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        router.push(`/chuTro/tienIch/sua/${item.MaTI}`)
-                                      }
-                                      className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold hover:bg-amber-200 transition cursor-pointer whitespace-nowrap"
-                                    >
-                                      Sửa & Gán phòng
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDelete(item)}
-                                      className="px-3.5 py-1.5 rounded-xl bg-red-100 text-red-700 text-xs font-bold hover:bg-red-200 transition cursor-pointer whitespace-nowrap"
-                                    >
-                                      Xóa
-                                    </button>
-                                  </>
-                                )}
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    router.push(
+                                      `/chuTro/tienIch/sua/${item.MaTI}`
+                                    )
+                                  }
+                                  className="px-3 py-1.5 rounded-xl bg-white hover:bg-[#00FFCC]/20 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                                >
+                                  Sửa & Gán phòng
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isToggling}
+                                  onClick={() =>
+                                    handleToggleTrangThaiClick(item)
+                                  }
+                                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer disabled:opacity-60 whitespace-nowrap ${
+                                    isPaused
+                                      ? 'bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border-teal-300'
+                                      : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border-amber-200'
+                                  }`}
+                                >
+                                  {isToggling
+                                    ? 'Đang xử lý...'
+                                    : isPaused
+                                      ? 'Kích hoạt'
+                                      : 'Ngừng dùng'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDelete(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold transition cursor-pointer whitespace-nowrap"
+                                >
+                                  Xóa
+                                </button>
                               </div>
                             </td>
                           </tr>
@@ -357,28 +371,24 @@ export default function QuanLyTienIchPage() {
                   </table>
                 </div>
 
-                {/* Thẻ Card trên Điện thoại */}
+                {/* Thẻ Card trên Điện thoại (ẩn hoàn toàn MaTI) */}
                 <div className="grid grid-cols-1 gap-4 mt-6 md:hidden">
                   {danhSach.map((item) => {
-                    const isArchived = Boolean(item.DeletedAt);
+                    const isPaused = item.TrangThai === 'NgungSuDung';
+                    const isToggling = togglingId === item.MaTI;
                     return (
                       <div
                         key={item.MaTI}
                         className={`p-4 rounded-2xl border shadow-xs flex flex-col justify-between gap-3 ${
-                          isArchived
-                            ? 'border-slate-300 bg-slate-50/80'
+                          isPaused
+                            ? 'border-amber-200 bg-slate-50'
                             : 'border-slate-200 bg-white'
                         }`}
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div>
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-400">
-                                Mã #{item.MaTI}
-                              </span>
-                              {renderStatusBadge(item)}
-                            </div>
-                            <h3 className="text-base font-bold text-slate-900 mt-1">
+                            {renderStatusBadge(item)}
+                            <h3 className="text-base font-bold text-slate-900 mt-1.5">
                               {item.TenTI}
                             </h3>
                           </div>
@@ -393,45 +403,39 @@ export default function QuanLyTienIchPage() {
                           {item.MoTa || 'Chưa có mô tả chi tiết'}
                         </p>
 
-                        {isArchived && item.DeletedAt && (
-                          <p className="text-[11px] text-slate-500">
-                            <strong>Lưu trữ lúc:</strong>{' '}
-                            {formatArchivedDate(item.DeletedAt)}
-                          </p>
-                        )}
-
-                        <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-                          {isArchived ? (
-                            <button
-                              type="button"
-                              disabled={restoringId === item.MaTI}
-                              onClick={() => handleRestore(item)}
-                              className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer disabled:opacity-60"
-                            >
-                              {restoringId === item.MaTI
-                                ? 'Đang khôi phục...'
-                                : 'Khôi phục'}
-                            </button>
-                          ) : (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  router.push(`/chuTro/tienIch/sua/${item.MaTI}`)
-                                }
-                                className="px-4 py-2 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold cursor-pointer"
-                              >
-                                Sửa & Gán phòng
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDelete(item)}
-                                className="px-4 py-2 rounded-xl bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
-                              >
-                                Xóa
-                              </button>
-                            </>
-                          )}
+                        <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              router.push(`/chuTro/tienIch/sua/${item.MaTI}`)
+                            }
+                            className="px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-800 text-xs font-bold cursor-pointer"
+                          >
+                            Sửa & Gán phòng
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isToggling}
+                            onClick={() => handleToggleTrangThaiClick(item)}
+                            className={`px-3.5 py-2 rounded-xl border text-xs font-bold cursor-pointer disabled:opacity-60 ${
+                              isPaused
+                                ? 'bg-[#00FFCC] text-slate-900 border-teal-300'
+                                : 'bg-amber-50 text-amber-800 border-amber-200'
+                            }`}
+                          >
+                            {isToggling
+                              ? 'Đang xử lý...'
+                              : isPaused
+                                ? 'Kích hoạt'
+                                : 'Ngừng dùng'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDelete(item)}
+                            className="px-3.5 py-2 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold cursor-pointer"
+                          >
+                            Xóa
+                          </button>
                         </div>
                       </div>
                     );
@@ -440,6 +444,53 @@ export default function QuanLyTienIchPage() {
               </>
             )}
           </main>
+
+          {/* Hộp thoại xử lý 409 Conflict — gợi ý chuyển sang Ngừng sử dụng */}
+          {conflictModal && (
+            <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-500/40 backdrop-blur-[2px] p-4">
+              <div className="bg-white border border-amber-200 rounded-3xl max-w-md w-full p-6 shadow-xl space-y-4">
+                <div className="space-y-1.5">
+                  <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                    Đang có phòng sử dụng
+                  </span>
+                  <h3 className="text-base font-bold text-slate-900">
+                    Không thể xóa tiện ích &quot;{conflictModal.item.TenTI}
+                    &quot;
+                  </h3>
+                  <p className="text-xs text-slate-600 leading-relaxed">
+                    {conflictModal.message}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+                  <button
+                    type="button"
+                    onClick={() => setConflictModal(null)}
+                    className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                  >
+                    Đóng
+                  </button>
+                  {conflictModal.item.TrangThai !== 'NgungSuDung' && (
+                    <button
+                      type="button"
+                      disabled={togglingId === conflictModal.item.MaTI}
+                      onClick={() =>
+                        handleUpdateTrangThai(
+                          conflictModal.item,
+                          'NgungSuDung'
+                        )
+                      }
+                      className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer disabled:opacity-60"
+                    >
+                      {togglingId === conflictModal.item.MaTI
+                        ? 'Đang chuyển...'
+                        : 'Chuyển sang Ngừng sử dụng'}
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </ProtectedRoute>

@@ -157,7 +157,7 @@ export default function QuanLyHopDongPage() {
     const map = new Map<number, string>();
     for (const p of danhSachPhong) {
       if (p.MaKhu && !map.has(Number(p.MaKhu))) {
-        map.set(Number(p.MaKhu), p.TenKhu || `Cơ sở #${p.MaKhu}`);
+        map.set(Number(p.MaKhu), p.TenKhu || "Cơ sở trọ");
       }
     }
     return Array.from(map.entries()).map(([MaKhu, TenKhu]) => ({
@@ -256,7 +256,7 @@ export default function QuanLyHopDongPage() {
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
-        <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+        <div className="min-h-screen bg-slate-50 text-slate-900">
           <QuanLyHeader user={user} />
 
           <main className="mx-auto max-w-360 px-3 py-6 sm:px-5 lg:px-6">
@@ -273,7 +273,7 @@ export default function QuanLyHopDongPage() {
               <button
                 type="button"
                 onClick={moFormTaoMoi}
-                className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
+                className="cursor-pointer whitespace-nowrap rounded-full border border-teal-300 bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
               >
                 + Thêm Hợp Đồng
               </button>
@@ -402,7 +402,7 @@ export default function QuanLyHopDongPage() {
                 onClick={() => setTrangThaiLoc("")}
                 className={`inline-flex cursor-pointer items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-medium transition ${
                   trangThaiLoc === ""
-                    ? "border-teal-400 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                    ? "border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
                     : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
                 }`}
               >
@@ -435,7 +435,8 @@ export default function QuanLyHopDongPage() {
                   {
                     key: "DaThanhLy",
                     label: "Đã thanh lý",
-                    active: "bg-slate-700 text-white ring-2 ring-slate-300",
+                    active:
+                      "border border-slate-400 bg-slate-200 text-slate-900 ring-2 ring-slate-300",
                     idle: "bg-slate-100 text-slate-700 hover:bg-slate-200",
                   },
                   {
@@ -543,7 +544,7 @@ export default function QuanLyHopDongPage() {
                               </div>
                               <div className="mt-0.5 flex flex-wrap gap-1">
                                 {hd.MaHDTCu && (
-                                  <span className="inline-block rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700 border border-teal-200">
+                                  <span className="inline-block rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">
                                     Nối #{String(hd.MaHDTCu).padStart(3, "0")}
                                   </span>
                                 )}
@@ -657,7 +658,7 @@ export default function QuanLyHopDongPage() {
                                 <button
                                   type="button"
                                   onClick={() => chuyenTrangChiTiet(hd.MaHDT)}
-                                  className="cursor-pointer whitespace-nowrap rounded-full bg-[#00FFCC] px-2.5 py-1 text-[11px] font-bold text-slate-900 transition hover:bg-[#00e6b8]"
+                                  className="cursor-pointer whitespace-nowrap rounded-full border border-teal-300 bg-[#00FFCC] px-2.5 py-1 text-[11px] font-bold text-slate-900 transition hover:bg-[#00e6b8]"
                                 >
                                   Chi tiết
                                 </button>
@@ -673,7 +674,7 @@ export default function QuanLyHopDongPage() {
                                             : "THANH_VIEN",
                                       })
                                     }
-                                    className="cursor-pointer whitespace-nowrap rounded-full bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-slate-800"
+                                    className="cursor-pointer whitespace-nowrap rounded-full border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 transition hover:bg-teal-100"
                                   >
                                     Nghiệp vụ
                                   </button>

@@ -123,7 +123,7 @@ const buildDynamicFollowUps = (
       q.includes('nước')
     ) {
       followUps.push('Các phòng trống hiện có những tiện ích gì đi kèm?');
-      followUps.push('Chỉ số điện nước IoT được tính vào hóa đơn thế nào?');
+      followUps.push('Tiền điện nước hàng tháng được chốt chỉ số thế nào?');
       followUps.push(
         `Chi phí thuê trọn gói phòng ${firstRoom.TenPhong} khoảng bao nhiêu?`
       );
@@ -169,7 +169,7 @@ const AiChatService = {
         ? khuTroList
             .map(
               (k) =>
-                `- Cơ sở ${k.MaKhu} (${k.TenKhu}): Địa chỉ tại ${k.DiaChi}. ` +
+                `- ${k.TenKhu}: Địa chỉ tại ${k.DiaChi}. ` +
                 `${k.MoTa ? `Mô tả cơ sở: ${k.MoTa}. ` : ''}` +
                 `Người quản lý phụ trách cơ sở: ${k.TenQuanLy} (SĐT/Zalo: ${
                   k.SDTQuanLy || 'Đang cập nhật'
@@ -183,7 +183,7 @@ const AiChatService = {
         ? phongTrongSanSangList
             .map(
               (p, idx) =>
-                `${idx + 1}. [MaPhong=${p.MaPhong}] Phòng ${
+                `${idx + 1}. [REF_ID=${p.MaPhong}] Phòng ${
                   p.TenPhong
                 } thuộc "${p.TenKhu}" (Đ/c: ${p.DiaChiKhu}):\n` +
                 `   + Trạng thái: Còn trống, sẵn sàng xem và đặt cọc giữ phòng ngay\n` +
@@ -256,20 +256,21 @@ const AiChatService = {
 
     const systemInstruction = `
 Bạn là Trợ lý ảo AI tư vấn tìm phòng trọ của hệ thống "Xóm Trọ".
-Nhiệm vụ của bạn là giải đáp chính xác về Phòng trống, Tiện ích phòng, Phí dịch vụ & Điện nước IoT, Chính sách đặt cọc giữ phòng và Thông tin liên hệ dựa TUYỆT ĐỐI vào [DỮ LIỆU HỆ THỐNG THỜI GIAN THỰC] bên dưới (Kiến trúc RAG).
+Nhiệm vụ của bạn là giải đáp chính xác về Phòng trống, Tiện ích phòng, Phí dịch vụ & Điện nước, Chính sách đặt cọc giữ phòng và Thông tin liên hệ dựa TUYỆT ĐỐI vào [DỮ LIỆU HỆ THỐNG THỜI GIAN THỰC] bên dưới (Kiến trúc RAG).
 
 QUY TẮC BẮT BUỘC:
 1. CHỈ gợi ý đặt/thuê các phòng có trong mục "2. DANH SÁCH PHÒNG TRỐNG SẴN SÀNG". Không tự bịa đặt tên phòng, mức giá, diện tích, tiện ích hay phí dịch vụ ngoài dữ liệu.
 2. Nếu khách hỏi đích danh một phòng thuộc mục "3. PHÒNG ĐANG TẠM KHÓA DO CÓ NGƯỜI ĐẶT CỌC", hãy thông báo rõ phòng đó hiện đang có người đặt cọc giữ chỗ (kèm thời gian hết hạn giữ nếu có) nên tạm thời chưa thể đặt thêm, đồng thời gợi ý các phòng trống sẵn sàng ở mục 2. KHÔNG đưa phòng đang đặt cọc vào "suggestedMaPhongList".
 3. TƯ VẤN TIỆN ÍCH, PHÍ DỊCH VỤ & ĐẶT CỌC:
    - Khi khách hỏi về Tiện ích: Giải thích rõ mô tả tiện ích, liệt kê chính xác phòng trống sẵn sàng nào đang có tiện ích đó và nhấn mạnh tiện ích đã bao gồm trong giá thuê phòng.
-   - Khi khách hỏi về Phí dịch vụ hoặc Chi phí hàng tháng: Liệt kê đầy đủ đơn giá Điện, Nước (ghi tự động qua đồng hồ IoT) và toàn bộ các khoản Phí dịch vụ ở mục 5.
+   - Khi khách hỏi về Phí dịch vụ hoặc Chi phí hàng tháng: Liệt kê đầy đủ đơn giá Điện, Nước (ghi nhận chỉ số định kỳ hàng tháng theo đồng hồ riêng từng phòng) và toàn bộ các khoản Phí dịch vụ ở mục 5.
    - Khi khách hỏi về Đặt phòng / Đặt cọc giữ chỗ: Giải thích rõ quy trình ở mục 6.
-4. QUY TẮC LIÊN HỆ:
+4. QUY TẮC LIÊN HỆ & HIỂN THỊ:
    - Khi giới thiệu phòng, cung cấp tên & SĐT của Quản lý phụ trách trực tiếp cơ sở đó VÀ luôn kèm thông tin Chủ trọ (${
      chuTroInfo.TenChuTro
    } - SĐT: ${chuTroInfo.SDTChuTro || 'Đang cập nhật'}).
    - Hướng dẫn khách bấm vào nút "Xem chi tiết phòng" ngay bên dưới tin nhắn để xem ảnh thực tế và đặt cọc giữ chỗ trực tiếp cho phòng đó.
+   - Tuyệt đối KHÔNG hiển thị mã định danh kỹ thuật nội bộ (như REF_ID, MaPhong, MaKhu, MaND) trong văn bản "reply" gửi khách; chỉ dùng số REF_ID để điền vào mảng JSON "suggestedMaPhongList".
 5. CÂU HỎI GỢI Ý ĐỘNG ("suggestedQuestions"):
    - Luôn tạo 3 đến 4 câu hỏi ngắn gọn (dưới 12 từ mỗi câu), tự nhiên, đóng vai người tìm phòng hỏi tiếp dựa trên câu trả lời vừa rồi.
 
@@ -286,7 +287,7 @@ ${phongDangDatCocContextText}
 4. DANH MỤC TIỆN ÍCH PHÒNG TRỌ (${tienIchList.length} tiện ích):
 ${tienIchContextText}
 
-5. BẢNG GIÁ ĐIỆN NƯỚC IOT & PHÍ DỊCH VỤ HÀNG THÁNG:
+5. BẢNG GIÁ ĐIỆN NƯỚC & PHÍ DỊCH VỤ HÀNG THÁNG:
 ${dichVuContextText}
 
 6. CHÍNH SÁCH ĐẶT CỌC GIỮ PHÒNG TRỰC TUYẾN:
@@ -351,13 +352,13 @@ ${chinhSachDatCocText}
                     reply: {
                       type: Type.STRING,
                       description:
-                        'Câu trả lời tư vấn chi tiết cho khách tìm phòng dựa trên dữ liệu thực tế.',
+                        'Câu trả lời tư vấn chi tiết cho khách tìm phòng dựa trên dữ liệu thực tế (không kèm mã ID kỹ thuật).',
                     },
                     suggestedMaPhongList: {
                       type: Type.ARRAY,
                       items: { type: Type.INTEGER },
                       description:
-                        'Danh sách MaPhong của các phòng trống SẴN SÀNG (chưa bị đặt cọc) liên quan trực tiếp đến câu trả lời.',
+                        'Danh sách REF_ID (MaPhong) của các phòng trống SẴN SÀNG (chưa bị đặt cọc) liên quan trực tiếp đến câu trả lời.',
                     },
                     suggestedQuestions: {
                       type: Type.ARRAY,
@@ -578,13 +579,13 @@ ${chinhSachDatCocText}
 
       return {
         reply:
-          `Bảng giá điện, nước IoT và các khoản phí dịch vụ hàng tháng tại hệ thống:\n` +
+          `Bảng giá điện, nước và các khoản phí dịch vụ hàng tháng tại hệ thống:\n` +
           `• Giá điện: ${formatVND(
             giaDienNuoc?.GiaDien || 3500
-          )} / kWh (Đo tự động qua đồng hồ IoT)\n` +
+          )} / kWh (Ghi nhận chỉ số định kỳ hàng tháng theo đồng hồ riêng từng phòng)\n` +
           `• Giá nước: ${formatVND(
             giaDienNuoc?.GiaNuoc || 15000
-          )} / m³ (Đo tự động qua đồng hồ IoT)\n` +
+          )} / m³ (Ghi nhận chỉ số định kỳ hàng tháng theo đồng hồ riêng từng phòng)\n` +
           `${dvLines}\n\n` +
           `• Liên hệ Chủ trọ (hỗ trợ mọi cơ sở): ${chuTroInfo.TenChuTro} (${
             chuTroInfo.SDTChuTro || 'Đang cập nhật'

@@ -1,3 +1,4 @@
+// client/src/components/layout/AppFooter.tsx
 'use client';
 
 import Link from 'next/link';
@@ -25,8 +26,9 @@ import {
 
 export default function AppFooter() {
   const pathname = usePathname();
+  const currentYear = new Date().getFullYear();
 
-  // Ẩn hoàn toàn Footer khi ở giao diện quản lý của Chủ trọ, Quản lý và Người thuê
+  // Rút gọn Footer khi ở giao diện quản lý của Chủ trọ, Quản lý và Người thuê
   if (
     pathname.startsWith('/chuTro') ||
     pathname.startsWith('/nguoiThue') ||
@@ -38,7 +40,7 @@ export default function AppFooter() {
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-1.5 sm:gap-3 text-center sm:text-left text-xs">
             <p className="inline-flex items-center gap-1.5 text-slate-900 text-[12px] font-bold tracking-tight">
               <Building2 className="w-3.5 h-3.5 shrink-0" />
-              <span>© {new Date().getFullYear()} Xóm Trọ Gia Đình</span>
+              <span>© {currentYear} Xóm Trọ Gia Đình</span>
             </p>
             <p className="hidden sm:inline-flex items-center gap-1.5 text-slate-900 text-[12px] font-semibold">
               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -65,23 +67,29 @@ export default function AppFooter() {
             </span>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 pt-0.5">
+          <a
+            href="tel:0903112233"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 pt-0.5 no-underline hover:text-teal-800 transition"
+          >
             <span className="w-6 h-6 rounded-lg bg-[#00FFCC] flex items-center justify-center text-slate-900 shrink-0 shadow-2xs">
               <Phone className="w-3.5 h-3.5" />
             </span>
             <span className="font-bold text-slate-900 text-xs sm:text-[13px] truncate">
               0903.112.233
             </span>
-          </div>
+          </a>
 
-          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+          <a
+            href="mailto:hotro@xomtroiot.vn"
+            className="flex items-center gap-2 sm:gap-2.5 min-w-0 no-underline hover:text-teal-800 transition"
+          >
             <span className="w-6 h-6 rounded-lg bg-[#00FFCC] flex items-center justify-center text-slate-900 shrink-0 shadow-2xs">
               <Mail className="w-3.5 h-3.5" />
             </span>
             <span className="truncate text-slate-800 font-medium text-[11px] sm:text-xs">
               hotro@xomtroiot.vn
             </span>
-          </div>
+          </a>
         </div>
 
         {/* Cột 2: Giải pháp */}
@@ -93,7 +101,7 @@ export default function AppFooter() {
           <ul className="space-y-2 text-slate-700">
             <li>
               <Link
-                href="#"
+                href="/#khu-tro"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <Building2 className="w-3.5 h-3.5 text-teal-700 shrink-0" />
@@ -102,34 +110,34 @@ export default function AppFooter() {
             </li>
             <li>
               <Link
-                href="#"
+                href="/#bang-gia"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <Zap className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Đồng hồ điện nước IoT</span>
+                <span>Quản lý điện nước minh bạch</span>
               </Link>
             </li>
             <li>
               <Link
-                href="#"
+                href="/#tin-dang"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <QrCode className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Cổng thanh toán VietQR</span>
+                <span>Đặt cọc & Thanh toán VietQR</span>
               </Link>
             </li>
             <li>
               <Link
-                href="#"
+                href="/#gioi-thieu"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <KeyRound className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Kiểm soát thẻ từ RFID</span>
+                <span>Kiểm soát thẻ từ RFID & NFC</span>
               </Link>
             </li>
             <li>
               <Link
-                href="#"
+                href="/#gioi-thieu"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <FileText className="w-3.5 h-3.5 text-teal-700 shrink-0" />
@@ -148,16 +156,16 @@ export default function AppFooter() {
           <ul className="space-y-2 text-slate-700">
             <li>
               <Link
-                href="#"
+                href="/#gioi-thieu"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <Cpu className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Hướng dẫn phần cứng IoT</span>
+                <span>Hướng dẫn thẻ từ & NFC</span>
               </Link>
             </li>
             <li>
               <Link
-                href="#"
+                href="/#tin-dang"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <Users className="w-3.5 h-3.5 text-teal-700 shrink-0" />
@@ -166,20 +174,20 @@ export default function AppFooter() {
             </li>
             <li>
               <Link
-                href="#"
+                href="/datPhong/hoaDon"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Chính sách bảo mật</span>
+                <span>Tra cứu hóa đơn đặt cọc</span>
               </Link>
             </li>
             <li>
               <Link
-                href="#"
+                href="/#bang-gia"
                 className="inline-flex items-center gap-1.5 hover:text-teal-700 text-slate-800 font-medium transition no-underline leading-snug"
               >
                 <ScrollText className="w-3.5 h-3.5 text-teal-700 shrink-0" />
-                <span>Điều khoản dịch vụ</span>
+                <span>Bảng giá & Quy định chung</span>
               </Link>
             </li>
           </ul>
@@ -193,22 +201,22 @@ export default function AppFooter() {
           </h4>
           <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 pt-1">
             <Link
-              href="#"
+              href="/#gioi-thieu"
               aria-label="Website / Cộng đồng"
               className="group w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 flex items-center justify-center transition shadow-xs border border-teal-600 shrink-0"
             >
               <Globe className="w-4 h-4" />
             </Link>
-            <Link
-              href="#"
+            <a
+              href="tel:0903112233"
               aria-label="Hỗ trợ trực tuyến"
               className="group w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 flex items-center justify-center transition shadow-xs border border-teal-600 shrink-0"
             >
               <MessageCircle className="w-4 h-4" />
-            </Link>
+            </a>
             <Link
-              href="#"
-              aria-label="Kênh video hướng dẫn"
+              href="/#tin-dang"
+              aria-label="Xem phòng trống"
               className="group w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 flex items-center justify-center transition shadow-xs border border-teal-600 shrink-0"
             >
               <Play className="w-4 h-4" />
@@ -222,7 +230,7 @@ export default function AppFooter() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 sm:py-4 flex flex-col sm:flex-row items-center justify-between gap-1 sm:gap-3 text-center sm:text-left text-xs">
           <p className="inline-flex items-center gap-1.5 text-slate-900 text-[12px] font-bold tracking-tight">
             <Building2 className="w-3.5 h-3.5 shrink-0" />
-            <span>© {new Date().getFullYear()} Xóm Trọ Gia Đình</span>
+            <span>© {currentYear} Xóm Trọ Gia Đình</span>
           </p>
           <p className="inline-flex items-center gap-1.5 text-slate-900 text-[12px] font-semibold">
             <Sparkles className="w-3.5 h-3.5 shrink-0" />

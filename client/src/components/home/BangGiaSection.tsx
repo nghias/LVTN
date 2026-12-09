@@ -1,4 +1,4 @@
-// src/components/home/BangGiaSection.tsx
+// client/src/components/home/BangGiaSection.tsx
 "use client";
 
 import {
@@ -69,18 +69,18 @@ export default function BangGiaSection({
   return (
     <section
       id="bang-gia"
-      className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-10 shadow-lg"
+      className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-10 shadow-xs"
     >
       <div className="max-w-2xl mx-auto text-center mb-8">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold bg-[#00FFCC] text-slate-900 mb-3">
+        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold bg-[#00FFCC] text-slate-900 border border-teal-300 mb-3">
           <BadgeCheck className="w-4 h-4 shrink-0" />
           <span>Minh bạch chi phí 100%</span>
         </span>
         <h2 className="text-xl sm:text-2xl font-bold text-slate-900">
-          Đơn Giá Điện Nước & Phụ Phí Niêm Yết
+          Đơn Giá Điện Nước & Phí Dịch Vụ Niêm Yết
         </h2>
         <p suppressHydrationWarning className="text-xs text-slate-500 mt-1.5">
-          Áp dụng thống nhất khi tính Hóa đơn tự động hàng tháng trên hệ thống
+          Áp dụng thống nhất khi tính Hóa đơn hàng tháng trên hệ thống
           {formattedNgayApDung ? ` (Cập nhật: ${formattedNgayApDung})` : ""}
         </p>
       </div>
@@ -89,7 +89,7 @@ export default function BangGiaSection({
         {/* Đơn giá Điện */}
         <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
               Đơn giá Điện
             </span>
             <div className="w-9 h-9 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0">
@@ -100,18 +100,18 @@ export default function BangGiaSection({
             suppressHydrationWarning
             className="text-2xl font-bold text-slate-900 my-2"
           >
-            {formatVND(Number(giaDienNuoc?.GiaDien || 3500))}{" "}
+            {formatVND(Number(giaDienNuoc?.GiaDien || 3800))}{" "}
             <span className="text-xs font-normal text-slate-500">/ kWh</span>
           </p>
           <span className="text-[11px] text-slate-500">
-            Thu thập chỉ số tự động từ đồng hồ điện tử riêng từng phòng
+            Ghi nhận chỉ số định kỳ minh bạch theo đồng hồ riêng từng phòng
           </span>
         </div>
 
         {/* Đơn giá Nước */}
         <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
               Đơn giá Nước
             </span>
             <div className="w-9 h-9 rounded-xl bg-sky-50 border border-sky-200 flex items-center justify-center text-sky-600 shrink-0">
@@ -122,23 +122,23 @@ export default function BangGiaSection({
             suppressHydrationWarning
             className="text-2xl font-bold text-slate-900 my-2"
           >
-            {formatVND(Number(giaDienNuoc?.GiaNuoc || 15000))}{" "}
+            {formatVND(Number(giaDienNuoc?.GiaNuoc || 18000))}{" "}
             <span className="text-xs font-normal text-slate-500">/ m³</span>
           </p>
           <span className="text-[11px] text-slate-500">
-            Cập nhật tự động và lưu trữ lịch sử tiêu thụ hàng tháng
+            Lưu trữ đầy đủ lịch sử tiêu thụ hàng tháng theo từng phòng
           </span>
         </div>
 
-        {/* Phí dịch vụ cố định */}
-        {safePhiDichVuList.slice(0, 2).map((dv) => (
+        {/* Toàn bộ danh mục Phí dịch vụ niêm yết */}
+        {safePhiDichVuList.map((dv) => (
           <div
             key={dv.MaDV}
             className="p-5 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col justify-between"
           >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Phí dịch vụ cố định
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Phí dịch vụ
               </span>
               {renderDichVuIcon(dv.TenDV)}
             </div>
@@ -150,7 +150,16 @@ export default function BangGiaSection({
                 ? "Miễn phí"
                 : `${formatVND(Number(dv.DonGia))} / ${dv.DonViTinh || "tháng"}`}
             </p>
-            <span className="text-xs font-bold text-slate-700">{dv.TenDV}</span>
+            <div>
+              <span className="text-xs font-bold text-slate-800 block">
+                {dv.TenDV}
+              </span>
+              {dv.MoTa && (
+                <span className="text-[11px] text-slate-500 block mt-0.5 line-clamp-2">
+                  {dv.MoTa}
+                </span>
+              )}
+            </div>
           </div>
         ))}
       </div>

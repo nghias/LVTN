@@ -25,28 +25,35 @@ router.post(
   HoaDonController.taoHoaDonThang
 );
 
-// 3. Xem danh sách hóa đơn (Cho phép cả ChuTro, QuanLy và KhachThue)
+// 3. Xóa an toàn 1 khoản phí phát sinh (Safe Referential-Check Delete -> 409 Conflict nếu dính thanh toán)
+router.delete(
+  '/phat-sinh/:maPS',
+  authorizeRoles('ChuTro', 'QuanLy'),
+  HoaDonController.xoaPhatSinh
+);
+
+// 4. Xem danh sách hóa đơn (Cho phép cả ChuTro, QuanLy và KhachThue)
 router.get(
   '/',
   authorizeRoles('ChuTro', 'QuanLy', 'KhachThue'),
   HoaDonController.getDanhSachHoaDon
 );
 
-// 4. Xem chi tiết 1 hóa đơn (Cho phép cả ChuTro, QuanLy và KhachThue)
+// 5. Xem chi tiết 1 hóa đơn (Cho phép cả ChuTro, QuanLy và KhachThue)
 router.get(
   '/:maHD',
   authorizeRoles('ChuTro', 'QuanLy', 'KhachThue'),
   HoaDonController.getChiTietHoaDon
 );
 
-// 5. Sửa hóa đơn (Chỉ ChuTro & QuanLy)
+// 6. Sửa hóa đơn (Chỉ ChuTro & QuanLy)
 router.put(
   '/:maHD',
   authorizeRoles('ChuTro', 'QuanLy'),
   HoaDonController.suaHoaDon
 );
 
-// 6. Xóa hóa đơn (Chỉ ChuTro & QuanLy)
+// 7. Xóa an toàn hóa đơn (Chỉ ChuTro & QuanLy)
 router.delete(
   '/:maHD',
   authorizeRoles('ChuTro', 'QuanLy'),

@@ -1,4 +1,4 @@
-// server/src/app/routers/thongKe.router.js
+// server/src/routers/thongKe.router.js
 const express = require('express');
 const router = express.Router();
 const ThongKeController = require('../app/controllers/thongKe.controller');
@@ -16,7 +16,7 @@ router.get(
 router.get(
   '/nguoi-thue',
   verifyToken,
-  authorizeRoles('KhachThue', 'NguoiThue', 'ChuTro', 'QuanLy'),
+  authorizeRoles('KhachThue', 'ChuTro', 'QuanLy'),
   ThongKeController.getThongKeNguoiThue
 );
 

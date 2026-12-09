@@ -25,6 +25,7 @@ const cleanDecimalString = (val: unknown): string => {
 
 interface SuaHoaDonFormValues {
   ngayTinh: string;
+  soNgayO: string;
   soDienMoi: string;
   soNuocMoi: string;
 }
@@ -37,6 +38,8 @@ export default function SuaHoaDonPage() {
 
   const [detail, setDetail] = useState<HoaDonChiTiet | null>(null);
   const [ngayTinh, setNgayTinh] = useState<string>('');
+  const [soNgayO, setSoNgayO] = useState<string>('30');
+  const [ghiChu, setGhiChu] = useState<string>('');
   const [soDienMoi, setSoDienMoi] = useState<string>('0');
   const [soNuocMoi, setSoNuocMoi] = useState<string>('0');
   const [phatSinhList, setPhatSinhList] = useState<PhatSinhDraftItem[]>([]);
@@ -50,10 +53,19 @@ export default function SuaHoaDonPage() {
   const giaDien = Math.round(Number(detail?.GiaDien) || 0);
   const giaNuoc = Math.round(Number(detail?.GiaNuoc) || 0);
 
-  // Khai báo bộ luật validation cho form Sửa Hóa Đơn
   const validationRules = useMemo(
     () => ({
       ngayTinh: [Validators.required('ngày tính hóa đơn')],
+      soNgayO: [
+        Validators.required('số ngày ở'),
+        (val: any) => {
+          const num = Number(val);
+          if (!Number.isFinite(num) || num < 1 || num > 31) {
+            return 'Số ngày ở phải từ 1 đến 31 ngày.';
+          }
+          return null;
+        },
+      ],
       soDienMoi: [
         Validators.required('số điện mới (kWh)'),
         (val: any) =>
@@ -94,6 +106,8 @@ export default function SuaHoaDonPage() {
           const d: HoaDonChiTiet = res.data;
           setDetail(d);
           setNgayTinh(d.NgayTinh ? d.NgayTinh.slice(0, 10) : '');
+          setSoNgayO(String(d.SoNgayO ?? 30));
+          setGhiChu(d.GhiChu || '');
           setSoDienMoi(String(d.SoDienMoi ?? 0));
           setSoNuocMoi(String(d.SoNuocMoi ?? 0));
           setPhatSinhList(
@@ -104,7 +118,7 @@ export default function SuaHoaDonPage() {
             }))
           );
         } else {
-          showError('Không tìm thấy thông tin hóa đơn cần sửa.');
+          showError(res.message || 'Không tìm thấy thông tin hóa đơn cần sửa.');
           router.push('/chuTro/hoaDon');
         }
       } catch {
@@ -124,7 +138,23 @@ export default function SuaHoaDonPage() {
   const dienTieuThu = Math.max(0, (Number(soDienMoi) || 0) - soDienCu);
   const nuocTieuThu = Math.max(0, (Number(soNuocMoi) || 0) - soNuocCu);
 
-  const tienPhong = Math.round(Number(detail?.TienPhong) || 0);
+  const origSoNgayO = Math.max(1, Number(detail?.SoNgayO) || 30);
+  const origTienPhong = Math.round(Number(detail?.TienPhong) || 0);
+  const baseMonthlyRent =
+    origSoNgayO < 30
+      ? Math.round((origTienPhong * 30) / origSoNgayO)
+      : origTienPhong;
+
+  const parsedDays = Number(soNgayO);
+  const tienPhong =
+    Number.isFinite(parsedDays) && parsedDays >= 1 && parsedDays <= 31
+      ? parsedDays === origSoNgayO
+        ? origTienPhong
+        : parsedDays < 30
+          ? Math.round((baseMonthlyRent / 30) * parsedDays)
+          : baseMonthlyRent
+      : origTienPhong;
+
   const tienPhuPhi = Math.round(Number(detail?.TienPhuPhi) || 0);
   const tienDienMoi = dienTieuThu * giaDien;
   const tienNuocMoi = nuocTieuThu * giaNuoc;
@@ -159,10 +189,13 @@ export default function SuaHoaDonPage() {
     e.preventDefault();
     setAttemptedSubmit(true);
 
-    // 1. Kiểm tra Ngày tính, Số điện mới và Số nước mới
-    const isBasicValid = validateAll({ ngayTinh, soDienMoi, soNuocMoi });
+    const isBasicValid = validateAll({
+      ngayTinh,
+      soNgayO,
+      soDienMoi,
+      soNuocMoi,
+    });
 
-    // 2. Kiểm tra từng dòng Phí phát sinh (nếu có)
     const hasPhatSinhError = phatSinhList.some(
       (ps) => validatePhatSinhRow(ps, true).hasError
     );
@@ -176,7 +209,9 @@ export default function SuaHoaDonPage() {
       const res = await hoaDonService.update(maHD, {
         SoDienMoi: Number(soDienMoi),
         SoNuocMoi: Number(soNuocMoi),
+        SoNgayO: Number(soNgayO),
         NgayTinh: ngayTinh,
+        GhiChu: ghiChu.trim() || null,
         PhatSinhList: phatSinhList
           .filter((ps) => ps.TenPS.trim() !== '')
           .map((ps) => ({
@@ -188,12 +223,18 @@ export default function SuaHoaDonPage() {
 
       if (res.success) {
         showSuccess(
-          'Cập nhật hóa đơn thành công!',
+          res.message || 'Cập nhật hóa đơn thành công!',
           'Thành công',
           1.5,
           () => {
             router.push(`/chuTro/hoaDon/chiTiet/${maHD}`);
           }
+        );
+      } else if (res.status === 409) {
+        showError(
+          res.message ||
+            'Không thể chỉnh sửa hóa đơn đã phát sinh thanh toán hoặc đang có giao dịch chờ xác nhận.',
+          'Không thể cập nhật hóa đơn'
         );
       } else {
         showError(res.message || 'Không thể cập nhật hóa đơn.');
@@ -213,7 +254,7 @@ export default function SuaHoaDonPage() {
       title={`Sửa Hóa Đơn ${
         detail ? `— ${detail.TenPhong} (${detail.TenKhu})` : ''
       }`}
-      subtitle="Sửa nhanh chỉ số điện/nước mới hoặc thêm/bỏ các khoản phí phát sinh. Tổng tiền sẽ được hệ thống tính lại tự động."
+      subtitle="Sửa nhanh chỉ số điện/nước mới, số ngày ở hoặc thêm/bỏ các khoản phí phát sinh. Tổng tiền sẽ được hệ thống tính lại tự động."
       maxWidth="max-w-4xl"
       loading={loading || !detail}
       loadingText="Đang tải thông tin hóa đơn..."
@@ -224,8 +265,8 @@ export default function SuaHoaDonPage() {
           noValidate
           className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
         >
-          {/* Thông tin cố định của phòng & ngày tính */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          {/* Thông tin cố định của phòng, số ngày ở & ngày tính */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <FormField label="Phòng & Cơ sở">
               <input
                 type="text"
@@ -236,13 +277,35 @@ export default function SuaHoaDonPage() {
               />
             </FormField>
 
-            <FormField label="Tiền phòng & Phí dịch vụ cố định">
+            <FormField label="Tiền phòng & Dịch vụ">
               <input
                 type="text"
                 value={`${formatVND(tienPhong)} + DV ${formatVND(tienPhuPhi)}`}
                 disabled
                 readOnly
                 className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-slate-100 text-sm font-bold text-slate-600 cursor-not-allowed"
+              />
+            </FormField>
+
+            <FormField
+              label="Số ngày ở (1–31)"
+              required
+              error={errors.soNgayO}
+            >
+              <input
+                type="text"
+                inputMode="numeric"
+                value={soNgayO}
+                onChange={(e) => {
+                  const clean = e.target.value.replace(/\D/g, '').slice(0, 2);
+                  setSoNgayO(clean);
+                  validateField('soNgayO', clean);
+                }}
+                onBlur={() => validateField('soNgayO', soNgayO)}
+                placeholder="30"
+                className={`w-full px-4 py-3 rounded-xl border text-sm font-bold focus:outline-none transition ${inputErrorClass(
+                  errors.soNgayO
+                )}`}
               />
             </FormField>
 
@@ -265,6 +328,18 @@ export default function SuaHoaDonPage() {
               />
             </FormField>
           </div>
+
+          {/* Ghi chú hóa đơn */}
+          <FormField label="Ghi chú hóa đơn (Tùy chọn)">
+            <input
+              type="text"
+              maxLength={255}
+              value={ghiChu}
+              onChange={(e) => setGhiChu(e.target.value)}
+              placeholder="Nhập ghi chú hóa đơn (nếu có)..."
+              className="w-full px-4 py-3 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+            />
+          </FormField>
 
           {/* Sửa nhanh Chỉ số Điện & Nước */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -369,14 +444,15 @@ export default function SuaHoaDonPage() {
                   3. Danh Sách Phí Phát Sinh ({phatSinhList.length} khoản)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Tổng phí phát sinh: <strong>{formatVND(tienPhatSinhMoi)}</strong>
+                  Tổng phí phát sinh:{' '}
+                  <strong>{formatVND(tienPhatSinhMoi)}</strong>
                 </p>
               </div>
 
               <button
                 type="button"
                 onClick={handleAddPhatSinh}
-                className="px-4 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold cursor-pointer"
+                className="px-4 py-2 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer"
               >
                 + Thêm khoản phát sinh
               </button>
@@ -384,7 +460,8 @@ export default function SuaHoaDonPage() {
 
             {phatSinhList.length === 0 ? (
               <p className="text-xs font-semibold text-slate-500 py-2">
-                Không có phí phát sinh nào trong hóa đơn này. Nhấn &ldquo;+ Thêm khoản phát sinh&rdquo; nếu cần cộng thêm chi phí.
+                Không có phí phát sinh nào trong hóa đơn này. Nhấn &ldquo;+ Thêm
+                khoản phát sinh&rdquo; nếu cần cộng thêm chi phí.
               </p>
             ) : (
               <PhatSinhRowsEditor
@@ -397,11 +474,14 @@ export default function SuaHoaDonPage() {
             )}
           </div>
 
-          {/* Bảng đối chiếu Tổng tiền sau khi sửa (Nền sáng đồng bộ #00FFCC) */}
+          {/* Bảng đối chiếu Tổng tiền sau khi sửa */}
           <div className="p-5 rounded-2xl bg-[#00FFCC]/20 border border-teal-300 text-slate-900 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1 text-xs">
               <p className="text-slate-700 font-bold">
-                Tiền phòng ({formatVND(tienPhong)}) + Điện ({formatVND(tienDienMoi)}) + Nước ({formatVND(tienNuocMoi)}) + Dịch vụ ({formatVND(tienPhuPhi)}) + Phát sinh ({formatVND(tienPhatSinhMoi)})
+                Tiền phòng ({formatVND(tienPhong)}) + Điện (
+                {formatVND(tienDienMoi)}) + Nước ({formatVND(tienNuocMoi)}) +
+                Dịch vụ ({formatVND(tienPhuPhi)}) + Phát sinh (
+                {formatVND(tienPhatSinhMoi)})
               </p>
             </div>
             <div className="text-right">

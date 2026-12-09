@@ -101,8 +101,9 @@ export default function UserHeaderActions({
         </Link>
       )}
 
-      {/* 1. Nút Chuông thông báo độc lập */}
+      {/* 1. Nút Chuông thông báo độc lập (truyền userId để Socket join đúng room user_{MaND}) */}
       <NotificationBell
+        userId={Number(user.MaND) || undefined}
         onOpen={() => {
           onCloseMobileMenu();
           setAccountMenuOpen(false);

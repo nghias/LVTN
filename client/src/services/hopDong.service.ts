@@ -6,12 +6,14 @@ import {
   DuLieuTaoMoiHopDong,
   GiaHanHopDongPayload,
   HopDongCuaToiItem,
+  HopDongDeleteConflictDetails,
   HopDongItem,
   RoiPhongThanhVienPayload,
   SuaHopDongPayload,
   TaoHopDongPayload,
   ThanhLyHopDongPayload,
   ThemThanhVienPayload,
+  TrangThaiHopDong,
   YeuCauHuyHopDongPayload,
 } from "../types/hopDong.type";
 import { clearClientAuthToken, getClientAuthToken } from "./auth.service";
@@ -24,18 +26,28 @@ const HOP_DONG_API = API_BASE.endsWith("/api")
 
 export class HopDongApiError extends Error {
   status?: number;
-  code?: string;
+  code?: "REFERENTIAL_CONFLICT" | "UNPAID_DEBT_WARNING" | string;
+  suggestedTrangThai?: TrangThaiHopDong | null;
+  details?: HopDongDeleteConflictDetails | null;
   data?: any;
 
   constructor(
     message: string,
-    options?: { status?: number; code?: string; data?: any }
+    options?: {
+      status?: number;
+      code?: string;
+      suggestedTrangThai?: TrangThaiHopDong | null;
+      details?: HopDongDeleteConflictDetails | null;
+      data?: any;
+    }
   ) {
     super(message);
     this.name = "HopDongApiError";
     this.status = options?.status;
     this.code = options?.code;
-    this.data = options?.data;
+    this.suggestedTrangThai = options?.suggestedTrangThai ?? null;
+    this.details = options?.details ?? null;
+    this.data = options?.data ?? null;
     Object.setPrototypeOf(this, HopDongApiError.prototype);
   }
 }
@@ -46,6 +58,8 @@ export interface HopDongApiResponse<T = any> {
   duLieu?: T;
   userRole?: string;
   code?: string;
+  suggestedTrangThai?: TrangThaiHopDong | null;
+  details?: HopDongDeleteConflictDetails | null;
 }
 
 function getHeaders(isJson = false): HeadersInit {
@@ -75,6 +89,8 @@ async function handleResponse<T = any>(
       {
         status: res.status,
         code: data.code,
+        suggestedTrangThai: data.suggestedTrangThai ?? null,
+        details: data.details ?? null,
         data: data.duLieu ?? data.data ?? null,
       }
     );
@@ -155,7 +171,7 @@ export const hopDongService = {
     return handleResponse<{
       MaHDT: number;
       danhSachMaHDT: number[];
-      TrangThai: string;
+      TrangThai: TrangThaiHopDong;
     }>(res, "Lỗi khi tạo hợp đồng mới");
   },
 
@@ -170,6 +186,7 @@ export const hopDongService = {
     return handleResponse(res, "Lỗi khi cập nhật hợp đồng");
   },
 
+  // Safe Referential-Check Delete: trả HopDongApiError (status=409, code='REFERENTIAL_CONFLICT', suggestedTrangThai, details) nếu dính ràng buộc
   xoaHopDong: async (maHDT: number) => {
     const res = await fetch(`${HOP_DONG_API}/xoa/${maHDT}`, {
       method: "DELETE",
@@ -263,7 +280,7 @@ export const hopDongService = {
     return handleResponse<{
       MaHDTCu: number;
       MaHDTMoi: number;
-      TrangThai: string;
+      TrangThai: TrangThaiHopDong;
       TienCocChuyenTiep: number;
       TienCocThuThem: number;
       DanhSachCanXoaTamTru: Array<{

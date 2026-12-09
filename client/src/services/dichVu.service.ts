@@ -1,8 +1,6 @@
 // client/src/services/dichVu.service.ts
 import {
-  ArchiveStatusFilter,
   CachTinhDichVu,
-  DeleteModeResult,
   PhamViApDung,
   TrangThaiDichVu,
 } from '../types/phongTro.type';
@@ -41,7 +39,6 @@ export interface DichVuItem {
   CachTinh: CachTinhDichVu;
   MoTa: string;
   TrangThai: TrangThaiDichVu;
-  DeletedAt: string | null;
   PhamViApDung: PhamViApDung;
   TenPhamVi: string;
   SoHopDongApDung: number;
@@ -62,7 +59,6 @@ export interface DichVuPayload {
 
 export interface DichVuListParams {
   search?: string;
-  status?: ArchiveStatusFilter;
   maKhu?: 'ALL' | 'GLOBAL' | number | string;
   nhomDichVu?: string;
   cachTinh?: CachTinhDichVu | 'ALL' | '';
@@ -71,6 +67,7 @@ export interface DichVuListParams {
 
 export interface DichVuListResponse {
   success: boolean;
+  status?: number;
   message?: string;
   data?: DichVuItem[];
   khuTroList?: DichVuKhuOption[];
@@ -78,7 +75,11 @@ export interface DichVuListResponse {
 
 export interface DichVuSingleResponse<T> {
   success: boolean;
+  status?: number;
+  code?: string;
   message?: string;
+  suggestedTrangThai?: TrangThaiDichVu;
+  linkedCounts?: Record<string, number>;
   data?: T;
 }
 
@@ -112,17 +113,21 @@ async function requestDichVu<T>(
     clearClientAuthToken();
   }
 
-  return res.json().catch(() => ({
+  const body = await res.json().catch(() => ({
     success: false,
     message: 'Phản hồi từ máy chủ không hợp lệ.',
-  })) as Promise<T>;
+  }));
+
+  return {
+    ...body,
+    status: res.status,
+  } as T;
 }
 
 export const dichVuService = {
   getList: (params?: DichVuListParams) => {
     const query = new URLSearchParams();
     if (params?.search?.trim()) query.set('search', params.search.trim());
-    if (params?.status) query.set('status', params.status);
     if (
       params?.maKhu !== undefined &&
       params.maKhu !== '' &&
@@ -161,13 +166,14 @@ export const dichVuService = {
       body: JSON.stringify(payload),
     }),
 
-  delete: (maDV: number | string) =>
-    requestDichVu<DichVuSingleResponse<DeleteModeResult>>(`/${maDV}`, {
-      method: 'DELETE',
+  updateTrangThai: (maDV: number | string, trangThai: TrangThaiDichVu) =>
+    requestDichVu<DichVuSingleResponse<DichVuItem>>(`/${maDV}/trang-thai`, {
+      method: 'PATCH',
+      body: JSON.stringify({ TrangThai: trangThai }),
     }),
 
-  restore: (maDV: number | string) =>
-    requestDichVu<DichVuSingleResponse<DichVuItem>>(`/${maDV}/restore`, {
-      method: 'PATCH',
+  delete: (maDV: number | string) =>
+    requestDichVu<DichVuSingleResponse<null>>(`/${maDV}`, {
+      method: 'DELETE',
     }),
 };

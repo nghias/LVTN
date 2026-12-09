@@ -32,7 +32,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
 
   const formatDateVN = (dateStr?: string) => {
     if (!dateStr) return "—";
-    const d = new Date(dateStr);
+    const d = new Date(dateStr.includes("T") ? dateStr : `${dateStr}T00:00:00`);
     if (Number.isNaN(d.getTime())) return dateStr;
     return d.toLocaleDateString("vi-VN");
   };
@@ -72,7 +72,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
 
   const handleKhoaThe = (item: TheRaVaoItem) => {
     showConfirm(
-      `Khóa thẻ ra vào của "${item.HoTen}" (${item.TenPhong || "—"})? Sau khi khóa, thẻ sẽ không thể mở cửa.`,
+      `Khóa thẻ ra vào của "${item.HoTen}" (${item.TenPhong || "—"})? Sau khi khóa, thẻ sẽ bị vô hiệu hóa ngay tại cổng.`,
       "Xác nhận khóa thẻ",
       async () => {
         try {
@@ -88,20 +88,66 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
     );
   };
 
+  const handleThuHoiThe = (item: TheRaVaoItem) => {
+    showConfirm(
+      `Thu hồi thẻ ra vào của "${item.HoTen}" (${item.TenPhong || "—"})? Thẻ sẽ ngừng hoạt động vĩnh viễn và vẫn bảo toàn lịch sử ra vào để đối soát an ninh.`,
+      "Xác nhận thu hồi thẻ",
+      async () => {
+        try {
+          await theRaVaoService.thuHoiThe(item.MaThe, "Thu hồi thẻ bởi quản lý");
+          showSuccess("Đã thu hồi thẻ thành công!");
+          fetchDanhSachThe();
+        } catch (err: unknown) {
+          showError(
+            err instanceof Error ? err.message : "Không thể thu hồi thẻ."
+          );
+        }
+      },
+      "Thu hồi thẻ",
+      "Hủy"
+    );
+  };
+
+  const handleMoKhoaThe = (item: TheRaVaoItem) => {
+    showConfirm(
+      `Mở khóa và kích hoạt hoạt động trở lại thẻ của "${item.HoTen}" (${item.TenPhong || "—"})?`,
+      "Xác nhận mở khóa thẻ",
+      async () => {
+        try {
+          await theRaVaoService.moKhoaThe(
+            item.MaThe,
+            "Mở khóa thẻ hoạt động trở lại"
+          );
+          showSuccess("Đã mở khóa thẻ thành công!");
+          fetchDanhSachThe();
+        } catch (err: unknown) {
+          showError(
+            err instanceof Error ? err.message : "Không thể mở khóa thẻ."
+          );
+        }
+      },
+      "Mở khóa",
+      "Hủy"
+    );
+  };
+
   const handleXoaThe = (item: TheRaVaoItem) => {
     showConfirm(
-      `Xóa vĩnh viễn thẻ đã khóa của "${item.HoTen}"? Lịch sử quẹt của thẻ này cũng sẽ bị xóa và người dùng sẽ trở về danh sách chưa có thẻ.`,
+      `Xóa vĩnh viễn bản ghi thẻ chưa phát sinh lịch sử quẹt của "${item.HoTen}"? Hành động này không thể hoàn tác.`,
       "Xác nhận xóa thẻ",
       async () => {
         try {
           await theRaVaoService.xoaThe(item.MaThe);
           showSuccess("Đã xóa thẻ thành công!");
           fetchDanhSachThe();
-        } catch (err: unknown) {
-          showError(err instanceof Error ? err.message : "Không thể xóa thẻ.");
+        } catch (err: any) {
+          showError(
+            err?.message ||
+              "Không thể xóa thẻ do đang có ràng buộc dữ liệu lịch sử quẹt."
+          );
         }
       },
-      "Xóa thẻ",
+      "Xóa vĩnh viễn",
       "Hủy"
     );
   };
@@ -110,36 +156,43 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
     switch (status) {
       case "HoatDong":
         return (
-          <span className="px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 text-xs font-bold whitespace-nowrap">
             Đang hoạt động
           </span>
         );
       case "ChoCapLai":
         return (
-          <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-xs font-bold whitespace-nowrap">
             Chờ cấp lại
           </span>
         );
       case "ThuHoi":
         return (
-          <span className="px-2.5 py-1 rounded-full bg-slate-200 text-slate-700 text-xs font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 border border-slate-300 text-xs font-bold whitespace-nowrap">
             Đã thu hồi
           </span>
         );
       default:
         return (
-          <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-700 text-xs font-bold">
+          <span className="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold whitespace-nowrap">
             Đã khóa
           </span>
         );
     }
   };
 
+  const canDeleteCard = (item: TheRaVaoItem) => {
+    if (typeof item.CoTheXoa === "boolean") return item.CoTheXoa;
+    return (
+      ["BiKhoa", "ThuHoi"].includes(item.TrangThai) &&
+      Number(item.SoLuotQuet || 0) === 0
+    );
+  };
+
   const tongHoatDong = dsThe.filter((t) => t.TrangThai === "HoatDong").length;
   const tongChoCapLai = dsThe.filter((t) => t.TrangThai === "ChoCapLai").length;
-  const tongBiKhoa = dsThe.filter((t) =>
-    ["BiKhoa", "ThuHoi"].includes(t.TrangThai)
-  ).length;
+  const tongBiKhoa = dsThe.filter((t) => t.TrangThai === "BiKhoa").length;
+  const tongThuHoi = dsThe.filter((t) => t.TrangThai === "ThuHoi").length;
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -159,7 +212,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
               Danh Sách Thẻ Ra Vào
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Mỗi người dùng sở hữu tối đa 1 thẻ duy nhất. Mã thẻ được mã hóa bảo mật một chiều.
+              Mỗi người dùng sở hữu tối đa 1 thẻ duy nhất. Thẻ đã phát sinh lịch sử quẹt được bảo vệ ở trạng thái Khóa / Thu hồi để giữ nhật ký an ninh.
             </p>
           </div>
 
@@ -169,24 +222,44 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                 ? `/chuTro/theRaVao/capMoi?maKhu=${selectedMaKhu}`
                 : "/chuTro/theRaVao/capMoi"
             }
-            className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold shadow-xs transition no-underline shrink-0"
+            className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition no-underline shrink-0"
           >
             + Cấp thẻ mới
           </Link>
         </div>
 
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Đang hoạt động</p>
-            <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">{tongHoatDong}</p>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">
+              Đang hoạt động
+            </p>
+            <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">
+              {tongHoatDong}
+            </p>
           </div>
           <div className="p-3.5 rounded-2xl border border-amber-200 bg-amber-50/70">
-            <p className="text-[11px] font-bold text-amber-700 uppercase">Chờ cấp lại</p>
-            <p className="text-xl sm:text-2xl font-extrabold text-amber-800 mt-1">{tongChoCapLai}</p>
+            <p className="text-[11px] font-bold text-amber-700 uppercase">
+              Chờ cấp lại
+            </p>
+            <p className="text-xl sm:text-2xl font-extrabold text-amber-800 mt-1">
+              {tongChoCapLai}
+            </p>
+          </div>
+          <div className="p-3.5 rounded-2xl border border-rose-200 bg-rose-50/70">
+            <p className="text-[11px] font-bold text-rose-700 uppercase">
+              Đã khóa
+            </p>
+            <p className="text-xl sm:text-2xl font-extrabold text-rose-700 mt-1">
+              {tongBiKhoa}
+            </p>
           </div>
           <div className="p-3.5 rounded-2xl border border-slate-200 bg-slate-50">
-            <p className="text-[11px] font-bold text-slate-500 uppercase">Đã khóa</p>
-            <p className="text-xl sm:text-2xl font-extrabold text-red-700 mt-1">{tongBiKhoa}</p>
+            <p className="text-[11px] font-bold text-slate-500 uppercase">
+              Đã thu hồi
+            </p>
+            <p className="text-xl sm:text-2xl font-extrabold text-slate-700 mt-1">
+              {tongThuHoi}
+            </p>
           </div>
         </div>
 
@@ -198,8 +271,8 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                 onClick={() => setSelectedMaKhu("")}
                 className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                   selectedMaKhu === ""
-                    ? "bg-[#00FFCC] text-slate-900 border border-teal-400"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent"
                 }`}
               >
                 Tất cả cơ sở ({khuTroList.length})
@@ -212,8 +285,8 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                 onClick={() => setSelectedMaKhu(String(khu.MaKhu))}
                 className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                   selectedMaKhu === String(khu.MaKhu)
-                    ? "bg-[#00FFCC] text-slate-900 border border-teal-400"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent"
                 }`}
               >
                 {khu.TenKhu}
@@ -237,7 +310,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="Tên người dùng, phòng, ghi chú..."
+              placeholder="Tên chủ thẻ, tên phòng, cơ sở, ghi chú..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
             />
           </div>
@@ -264,7 +337,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
 
           <button
             type="submit"
-            className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer whitespace-nowrap"
+            className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer whitespace-nowrap"
           >
             Lọc dữ liệu
           </button>
@@ -283,7 +356,10 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             {/* Mobile Cards */}
             <div className="grid grid-cols-1 gap-3 md:hidden">
               {dsThe.map((item) => {
-                const isLocked = ["BiKhoa", "ThuHoi"].includes(item.TrangThai);
+                const isInactive = ["BiKhoa", "ThuHoi"].includes(item.TrangThai);
+                const scanCount = Number(item.SoLuotQuet || 0);
+                const deletable = canDeleteCard(item);
+
                 return (
                   <div
                     key={item.MaThe}
@@ -291,39 +367,93 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <p className="font-bold text-slate-900 text-sm">{item.HoTen}</p>
+                        <p className="font-bold text-slate-900 text-sm">
+                          {item.HoTen}
+                        </p>
                         <p className="text-xs text-slate-500">
                           {item.TenPhong || "—"} • {item.TenKhu || "—"}
                         </p>
                       </div>
                       {renderBadge(item.TrangThai)}
                     </div>
-                    <p className="text-xs text-slate-600">
-                      Ngày cấp: <span className="font-semibold text-slate-800">{formatDateVN(item.NgayTao)}</span>
-                    </p>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                      <span>
+                        Ngày cấp:{" "}
+                        <b className="text-slate-800">
+                          {formatDateVN(item.NgayTao)}
+                        </b>
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-semibold">
+                        {scanCount} lượt quẹt
+                      </span>
+                    </div>
+
                     {item.GhiChu && (
                       <p className="text-xs text-slate-500">{item.GhiChu}</p>
                     )}
+
                     <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-slate-100">
                       <Link
                         href={`/chuTro/theRaVao/capLai/${item.MaThe}`}
-                        className="px-3.5 py-2 rounded-xl bg-[#00FFCC] text-slate-900 text-xs font-bold no-underline"
+                        className="px-3 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold no-underline"
                       >
                         Cấp lại thẻ
                       </Link>
-                      {!isLocked ? (
+
+                      {!isInactive && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleKhoaThe(item)}
+                            className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold cursor-pointer"
+                          >
+                            Khóa thẻ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleThuHoiThe(item)}
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
+                          >
+                            Thu hồi
+                          </button>
+                        </>
+                      )}
+
+                      {item.TrangThai === "BiKhoa" && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => handleMoKhoaThe(item)}
+                            className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
+                          >
+                            Mở khóa
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleThuHoiThe(item)}
+                            className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
+                          >
+                            Thu hồi
+                          </button>
+                        </>
+                      )}
+
+                      {item.TrangThai === "ThuHoi" && (
                         <button
                           type="button"
-                          onClick={() => handleKhoaThe(item)}
-                          className="px-3.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-bold cursor-pointer"
+                          onClick={() => handleMoKhoaThe(item)}
+                          className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
                         >
-                          Khóa thẻ
+                          Kích hoạt lại
                         </button>
-                      ) : (
+                      )}
+
+                      {deletable && (
                         <button
                           type="button"
                           onClick={() => handleXoaThe(item)}
-                          className="px-3.5 py-2 rounded-xl bg-red-100 text-red-700 text-xs font-bold cursor-pointer"
+                          className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                         >
                           Xóa thẻ
                         </button>
@@ -335,25 +465,34 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200">
+            <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
                     <th className="py-3.5 px-4 font-bold">Chủ Thẻ</th>
                     <th className="py-3.5 px-4 font-bold">Phòng / Cơ Sở</th>
-                    <th className="py-3.5 px-4 font-bold">Ngày Cấp</th>
+                    <th className="py-3.5 px-4 font-bold">Ngày Cấp & Lượt Quẹt</th>
                     <th className="py-3.5 px-4 font-bold">Trạng Thái</th>
                     <th className="py-3.5 px-4 font-bold">Ghi Chú</th>
-                    <th className="py-3.5 px-4 font-bold text-right">Thao Tác</th>
+                    <th className="py-3.5 px-4 font-bold text-right">
+                      Thao Tác
+                    </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {dsThe.map((item) => {
-                    const isLocked = ["BiKhoa", "ThuHoi"].includes(item.TrangThai);
+                    const isInactive = ["BiKhoa", "ThuHoi"].includes(
+                      item.TrangThai
+                    );
+                    const scanCount = Number(item.SoLuotQuet || 0);
+                    const deletable = canDeleteCard(item);
+
                     return (
                       <tr key={item.MaThe} className="hover:bg-slate-50/80">
                         <td className="py-3.5 px-4">
-                          <p className="font-bold text-slate-900">{item.HoTen}</p>
+                          <p className="font-bold text-slate-900">
+                            {item.HoTen}
+                          </p>
                           <p className="text-[11px] text-slate-500">
                             {item.VaiTroHienThi || "Cư dân"}
                           </p>
@@ -367,7 +506,12 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                           </p>
                         </td>
                         <td className="py-3.5 px-4 text-slate-600">
-                          {formatDateVN(item.NgayTao)}
+                          <p className="font-semibold text-slate-800">
+                            {formatDateVN(item.NgayTao)}
+                          </p>
+                          <p className="text-[11px] text-slate-500">
+                            {scanCount} lượt quẹt
+                          </p>
                         </td>
                         <td className="py-3.5 px-4">
                           {renderBadge(item.TrangThai)}
@@ -375,30 +519,73 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
                         <td className="py-3.5 px-4 text-slate-600 max-w-xs truncate">
                           {item.GhiChu || "—"}
                         </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap space-x-2">
-                          <Link
-                            href={`/chuTro/theRaVao/capLai/${item.MaThe}`}
-                            className="inline-block px-3.5 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold no-underline"
-                          >
-                            Cấp lại thẻ
-                          </Link>
-                          {!isLocked ? (
-                            <button
-                              type="button"
-                              onClick={() => handleKhoaThe(item)}
-                              className="px-3.5 py-1.5 rounded-xl bg-amber-100 hover:bg-amber-200 text-amber-900 text-xs font-bold cursor-pointer"
+                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <Link
+                              href={`/chuTro/theRaVao/capLai/${item.MaThe}`}
+                              className="inline-block px-3 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold no-underline"
                             >
-                              Khóa thẻ
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => handleXoaThe(item)}
-                              className="px-3.5 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold cursor-pointer"
-                            >
-                              Xóa thẻ
-                            </button>
-                          )}
+                              Cấp lại
+                            </Link>
+
+                            {!isInactive && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleKhoaThe(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 text-xs font-bold cursor-pointer"
+                                >
+                                  Khóa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleThuHoiThe(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
+                                >
+                                  Thu hồi
+                                </button>
+                              </>
+                            )}
+
+                            {item.TrangThai === "BiKhoa" && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => handleMoKhoaThe(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
+                                >
+                                  Mở khóa
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleThuHoiThe(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
+                                >
+                                  Thu hồi
+                                </button>
+                              </>
+                            )}
+
+                            {item.TrangThai === "ThuHoi" && (
+                              <button
+                                type="button"
+                                onClick={() => handleMoKhoaThe(item)}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold cursor-pointer"
+                              >
+                                Kích hoạt lại
+                              </button>
+                            )}
+
+                            {deletable && (
+                              <button
+                                type="button"
+                                onClick={() => handleXoaThe(item)}
+                                className="px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
+                              >
+                                Xóa
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );

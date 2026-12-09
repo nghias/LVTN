@@ -106,7 +106,7 @@ const ALL_AREA_OPTIONS = [
 // Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho PhongSection & ChiTietPhongClient)
 export function renderTienIchIcon(
   tenTI?: string,
-  sizeClass: string = "w-3.5 h-3.5",
+  sizeClass: string = "w-3.5 h-3.5"
 ) {
   const name = (tenTI || "").toLowerCase();
 
@@ -204,14 +204,14 @@ export function formatDateSafe(dateVal?: string | Date | null): string {
   return result?.formattedDate || "Cập nhật mới nhất";
 }
 
-// Xác định trạng thái phòng, màu chữ/badge và quyền đặt cọc
+// Xác định trạng thái phòng chuẩn V2-Clean (3 trạng thái gốc + giữ chỗ dẫn xuất từ DatPhong)
 export function getRoomStatusDisplay(tin: TinDangItem): RoomStatusDisplay {
   const anyTin = tin as any;
   const raw = String(
     anyTin?.TrangThaiPhong ??
       anyTin?.PhongTrangThai ??
       (anyTin?.TrangThai !== "DangHienThi" ? anyTin?.TrangThai : "Trong") ??
-      "Trong",
+      "Trong"
   )
     .trim()
     .toLowerCase();
@@ -242,10 +242,15 @@ export function getRoomStatusDisplay(tin: TinDangItem): RoomStatusDisplay {
     };
   }
 
-  // 3. Đang được cọc -> Màu cam, không cho đặt cọc
+  // 3. Đang được cọc (dẫn xuất từ DatPhong) -> Màu cam, không cho đặt cọc thêm
+  const isDerivedReserved =
+    Number(anyTin?.DangDuocDatCoc) === 1 ||
+    Number(anyTin?.DangCoDonCoc) === 1 ||
+    anyTin?.CoTheDatCoc === false;
+
   if (
     ["dadatcoc", "đã đặt cọc", "danggiucho", "đang giữ chỗ"].includes(raw) ||
-    anyTin?.CoTheDatCoc === false
+    isDerivedReserved
   ) {
     return {
       key: "DaDatCoc",
@@ -430,11 +435,14 @@ export default function PhongSection({
     selectedTrangThai !== "ALL";
 
   return (
-    <section id="danh-sach-phong" className="space-y-6">
+    <section id="tin-dang" className="space-y-6 scroll-mt-20">
+      {/* Neo dự phòng cho các nút cuộn #danh-sach-phong */}
+      <div id="danh-sach-phong" className="scroll-mt-20" />
+
       {/* Tiêu đề & thống kê trạng thái phòng */}
       <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
-          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC]/30 text-slate-900 mb-2">
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC]/30 text-slate-900 border border-teal-300/70 mb-2">
             <Home className="w-3.5 h-3.5 text-teal-700 shrink-0" />
             <span>Hệ thống phòng trọ trực tuyến</span>
           </span>
@@ -452,18 +460,18 @@ export default function PhongSection({
 
         {/* Các nút lọc nhanh (Tất cả / Còn trống / Đang được cọc) */}
         <div className="flex flex-wrap items-center gap-2">
-<button
-  type="button"
-  onClick={() => setSelectedTrangThai("ALL")}
-  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-    selectedTrangThai === "ALL"
-      ? "bg-[#00FFCC] text-slate-900 border-teal-300"
-      : "bg-white text-slate-700 border-slate-200 hover:bg-[#00FFCC]/20"
-  }`}
->
-  <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-  <span>Tất cả ({roomCounts.total})</span>
-</button>
+          <button
+            type="button"
+            onClick={() => setSelectedTrangThai("ALL")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+              selectedTrangThai === "ALL"
+                ? "bg-[#00FFCC] text-slate-900 border-teal-300"
+                : "bg-white text-slate-700 border-slate-200 hover:bg-[#00FFCC]/20"
+            }`}
+          >
+            <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
+            <span>Tất cả ({roomCounts.total})</span>
+          </button>
 
           <button
             type="button"
@@ -554,7 +562,7 @@ export default function PhongSection({
             type="button"
             onClick={handleResetAll}
             disabled={!hasActiveFilter}
-            className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-300 bg-[#00FFCC] text-black transition ${
+            className={`w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-bold border border-teal-300 bg-[#00FFCC] text-slate-900 transition ${
               hasActiveFilter
                 ? "hover:bg-[#00e6b8] cursor-pointer"
                 : "opacity-50 cursor-not-allowed"
@@ -612,7 +620,7 @@ export default function PhongSection({
             const contact = extractManagerContact(tin, khuTroList);
             const roomImages = extractRoomImageList(tin);
             const mainImage = resolveRoomImageUrl(
-              roomImages.length > 0 ? roomImages[0].DuongDan : tin.AnhDaiDien,
+              roomImages.length > 0 ? roomImages[0].DuongDan : tin.AnhDaiDien
             );
 
             const roomTienIch: TienIchItem[] =
@@ -647,7 +655,7 @@ export default function PhongSection({
                   />
                 )}
 
-                {/* Ảnh phòng & nhãn khu trọ + trạng thái */}
+                {/* Ảnh phòng & nhãn khu trọ + trạng thái (100% nhãn nền sáng) */}
                 <div className="relative h-52 w-full bg-slate-100 overflow-hidden">
                   <img
                     src={mainImage}
@@ -659,8 +667,8 @@ export default function PhongSection({
 
                   {/* Khu trọ */}
                   <div className="absolute top-3 left-3 max-w-[58%]">
-                    <span className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900/80 text-[#00FFCC] backdrop-blur-xs">
-                      <Building2 className="w-3 h-3 shrink-0" />
+                    <span className="inline-flex items-center gap-1 max-w-full px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/95 text-slate-900 border border-teal-300 backdrop-blur-xs shadow-xs">
+                      <Building2 className="w-3 h-3 text-teal-700 shrink-0" />
                       <span className="truncate">{tin.TenKhu}</span>
                     </span>
                   </div>
@@ -679,8 +687,8 @@ export default function PhongSection({
 
                   {/* Số lượng ảnh */}
                   <div className="absolute bottom-3 right-3">
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-900/75 text-white">
-                      <Camera className="w-3 h-3 shrink-0" />
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-white/90 text-slate-800 border border-slate-200/80 backdrop-blur-xs shadow-xs">
+                      <Camera className="w-3 h-3 text-teal-700 shrink-0" />
                       <span>{roomImages.length || 1} ảnh</span>
                     </span>
                   </div>

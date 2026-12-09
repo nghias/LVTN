@@ -15,56 +15,71 @@ import {
   ThongTinPhongKhach,
 } from "@/types/thongBao.type";
 
-const AUTO_REFRESH_MS = 10000; // Tự động đồng bộ ngầm mỗi 10 giây khi tab đang mở
+const AUTO_REFRESH_MS = 10000;
 
-// Danh mục loaithongbao chuẩn theo DB qltro mới (dùng fallback nếu API trả rỗng)
 const DB_LOAI_THONG_BAO_DEFAULT: LoaiThongBao[] = [
   {
     MaLTB: 1,
     TenLTB: "Thông báo chung",
     MoTa: "Nội quy, lịch cúp điện nước, kiểm tra PCCC định kỳ",
+    TrangThai: "HoatDong",
   },
   {
     MaLTB: 2,
     TenLTB: "Hóa đơn & Thanh toán",
     MoTa: "Nhắc nhở đóng tiền phòng, xác nhận thanh toán",
+    TrangThai: "HoatDong",
   },
   {
     MaLTB: 3,
     TenLTB: "Tạm trú & Hợp đồng",
     MoTa: "Thông báo hết hạn tạm trú, gia hạn tạm trú và hợp đồng",
+    TrangThai: "HoatDong",
   },
   {
     MaLTB: 4,
     TenLTB: "Phản ánh & Sửa chữa",
     MoTa: "Khách báo hỏng thiết bị hoặc phản ánh sinh hoạt",
+    TrangThai: "HoatDong",
   },
   {
     MaLTB: 5,
     TenLTB: "Tư vấn thuê trọ",
     MoTa: "Tin nhắn hỏi thông tin phòng trống từ khách mới",
+    TrangThai: "HoatDong",
   },
   {
     MaLTB: 6,
     TenLTB: "Đặt cọc giữ phòng",
     MoTa: "Thông báo khi có khách thanh toán cọc giữ chỗ hoặc đơn hết hạn giữ phòng",
+    TrangThai: "HoatDong",
   },
 ];
 
-// Thứ tự các loại thông báo khách thuê được phép chọn khi gửi phản ánh / báo cáo sự cố
 const TENANT_REPORT_LTB_ORDER = [4, 2, 3, 1];
-const DEFAULT_REPORT_MA_LTB = 4; // 4: Phản ánh & Sửa chữa
+const DEFAULT_REPORT_MA_LTB = 4;
 
 type NguoiThueUser = React.ComponentProps<typeof NguoiThueHeader>["user"];
 
 const formatDateTime = (dateStr?: string | null) => {
   if (!dateStr) return "";
-  const normalized = String(dateStr).includes("T")
-    ? String(dateStr)
-    : String(dateStr).replace(" ", "T");
+  const raw = String(dateStr);
+  const normalized = raw.includes("T") ? raw : raw.replace(" ", "T");
   const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return String(dateStr);
-  return date.toLocaleString("vi-VN", {
+  if (Number.isNaN(date.getTime())) return raw;
+
+  const SEVEN_HOURS_MS = 7 * 60 * 60 * 1000;
+  const hasExplicitTz = /[zZ]|[+-]\d{2}:\d{2}$/.test(normalized);
+  const adjustedTime = hasExplicitTz
+    ? date.getTime()
+    : date.getTime() + SEVEN_HOURS_MS;
+
+  const finalDate =
+    !hasExplicitTz && adjustedTime <= Date.now() + 60 * 1000
+      ? new Date(adjustedTime)
+      : date;
+
+  return finalDate.toLocaleString("vi-VN", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
@@ -72,6 +87,9 @@ const formatDateTime = (dateStr?: string | null) => {
     minute: "2-digit",
   });
 };
+
+const getBaseTitle = (title?: string) =>
+  (title || "").replace(/^((Re:|Phản hồi:)\s*)+/i, "").trim();
 
 const getRoleLabel = (quyen?: string) => {
   switch (quyen) {
@@ -88,7 +106,7 @@ const getRoleLabel = (quyen?: string) => {
 };
 
 function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
-  const { showSuccess } = useAlertModal();
+  const { showSuccess, showError, showConfirm } = useAlertModal();
 
   // Danh sách & Bộ lọc
   const [tab, setTab] = useState<"da_nhan" | "da_gui">("da_nhan");
@@ -113,6 +131,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
   const [detailLoading, setDetailLoading] = useState(false);
   const [replyText, setReplyText] = useState("");
   const [sendingReply, setSendingReply] = useState(false);
+  const [deletingId, setDeletingId] = useState<number | null>(null);
   const [replyMessage, setReplyMessage] = useState<{
     type: "success" | "error";
     text: string;
@@ -126,7 +145,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState("");
 
-  // Refs quản lý tải ngầm (silent sync) không nháy loading & không reset Socket khi đổi tab
   const requestSeqRef = useRef(0);
   const isSilentFetchingRef = useRef(false);
   const selectedDetailIdRef = useRef<number | null>(null);
@@ -140,7 +158,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     selectedDetailIdRef.current = selectedDetail?.MaTB ?? null;
   }, [selectedDetail?.MaTB]);
 
-  // Xác định MaND hiện tại (ưu tiên từ ProtectedRoute, fallback JWT localStorage)
   const activeUserId = useMemo(() => {
     const rawUser = user as { MaND?: number; maND?: number } | null | undefined;
     const fromUser = Number(rawUser?.MaND ?? rawUser?.maND ?? 0);
@@ -149,7 +166,9 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     if (typeof window !== "undefined") {
       try {
         const token =
-          localStorage.getItem("token") || localStorage.getItem("accessToken");
+          localStorage.getItem("token") ||
+          localStorage.getItem("accessToken") ||
+          sessionStorage.getItem("token");
         if (token) {
           const payload = JSON.parse(atob(token.split(".")[1]));
           return Number(payload.maND ?? payload.MaND ?? 0);
@@ -161,7 +180,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     return 0;
   }, [user]);
 
-  // Danh sách loại thông báo dùng để lọc hộp thư (ẩn loại 6 - Đặt cọc giữ phòng)
   const filterLoaiThongBaoList = useMemo(() => {
     const source =
       loaiThongBaoList.length > 0
@@ -171,22 +189,28 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     return filtered.length > 0 ? filtered : source;
   }, [loaiThongBaoList]);
 
-  // Danh sách loại thông báo dành cho Khách thuê gửi báo cáo sự cố / phản ánh
+  // Chỉ hiển thị loại thông báo đang HoatDong khi khách gửi phản ánh mới
   const reportLoaiThongBaoList = useMemo(() => {
     const source =
       loaiThongBaoList.length > 0
         ? loaiThongBaoList
         : DB_LOAI_THONG_BAO_DEFAULT;
 
-    const allowed = source.filter((ltb) =>
+    const activeOnly = source.filter(
+      (ltb) => !ltb.TrangThai || ltb.TrangThai === "HoatDong",
+    );
+
+    const allowed = activeOnly.filter((ltb) =>
       TENANT_REPORT_LTB_ORDER.includes(Number(ltb.MaLTB)),
     );
     const list =
       allowed.length > 0
         ? allowed
-        : DB_LOAI_THONG_BAO_DEFAULT.filter((ltb) =>
-            TENANT_REPORT_LTB_ORDER.includes(Number(ltb.MaLTB)),
-          );
+        : activeOnly.length > 0
+          ? activeOnly.filter((ltb) => Number(ltb.MaLTB) !== 6)
+          : DB_LOAI_THONG_BAO_DEFAULT.filter((ltb) =>
+              TENANT_REPORT_LTB_ORDER.includes(Number(ltb.MaLTB)),
+            );
 
     return [...list].sort((a, b) => {
       const idxA = TENANT_REPORT_LTB_ORDER.indexOf(Number(a.MaLTB));
@@ -203,7 +227,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     [reportLoaiThongBaoList, formMaLTB],
   );
 
-  // Đảm bảo formMaLTB luôn khớp với danh sách hiện có
   useEffect(() => {
     if (reportLoaiThongBaoList.length === 0) return;
     const exists = reportLoaiThongBaoList.some(
@@ -214,7 +237,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   }, [reportLoaiThongBaoList, formMaLTB]);
 
-  // Tải danh sách thông báo (hỗ trợ silent = true để cập nhật ngầm không hiện loading)
   const fetchDanhSach = useCallback(
     async (silent = false) => {
       if (silent && isSilentFetchingRef.current) return;
@@ -236,7 +258,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
           tab,
         });
 
-        // Bỏ qua kết quả cũ nếu người dùng đã chuyển bộ lọc/tab
         if (seq !== requestSeqRef.current) return;
 
         setItems(data.items || []);
@@ -271,7 +292,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     [keyword, maLTB, trangThai, tab],
   );
 
-  // Đồng bộ ngầm chi tiết hội thoại đang mở (không bật detailLoading)
   const refreshSelectedDetailSilently = useCallback(async () => {
     const currentId = selectedDetailIdRef.current;
     if (!currentId) return;
@@ -294,7 +314,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     fetchDanhSach(false);
   }, [fetchDanhSach]);
 
-  // 1. Kết nối WebSocket nhận thông báo & phản hồi thời gian thực (giữ ổn định, không ngắt khi đổi tab)
   useEffect(() => {
     if (!activeUserId) return;
 
@@ -350,7 +369,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
         }
       }
 
-      // Tải ngầm để đồng bộ chuẩn xác danh sách & số chưa đọc mà không hiện loading
       fetchDanhSachRef.current(true);
     };
 
@@ -383,8 +401,16 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     };
 
     const handleDeletedNotification = ({ MaTB }: { MaTB: number }) => {
-      setItems((prev) => prev.filter((n) => n.MaTB !== Number(MaTB)));
-      setSelectedDetail((prev) => (prev?.MaTB === Number(MaTB) ? null : prev));
+      const deletedId = Number(MaTB);
+      setItems((prev) => prev.filter((n) => n.MaTB !== deletedId));
+      setSelectedDetail((prev) => {
+        if (!prev) return null;
+        if (prev.MaTB === deletedId) return null;
+        return {
+          ...prev,
+          dsPhanHoi: prev.dsPhanHoi.filter((r) => r.MaTB !== deletedId),
+        };
+      });
       fetchDanhSachRef.current(true);
     };
 
@@ -399,7 +425,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     };
   }, [activeUserId, refreshSelectedDetailSilently]);
 
-  // 2. Dự phòng tải ngầm mỗi 10s & khi quay lại tab trình duyệt (không hiện loading)
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -425,7 +450,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     };
   }, [refreshSelectedDetailSilently]);
 
-  // Mở xem chi tiết 1 thông báo & đánh dấu đã đọc
   const handleSelectItem = async (item: ThongBaoItem) => {
     if (!item?.MaTB) return;
     setDetailLoading(true);
@@ -451,7 +475,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   };
 
-  // Đánh dấu đã đọc tất cả
   const handleMarkAllRead = async () => {
     if (unreadCount === 0) return;
     try {
@@ -463,7 +486,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   };
 
-  // Gửi trả lời trong luồng thông báo
   const handleReplySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDetail || !replyText.trim()) return;
@@ -507,7 +529,61 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   };
 
-  // Mở modal gửi phản ánh / sự cố
+  // Safe Delete cho phản ánh/phản hồi do chính người thuê gửi (hiển thị rõ 409 nếu có phản hồi con)
+  const handleDeleteOwnItem = (
+    targetMaTB: number,
+    isReply: boolean,
+    label: string,
+  ) => {
+    showConfirm(
+      `Bạn có chắc chắn muốn xóa ${isReply ? "phản hồi" : "phản ánh"} "${label}"? Hành động này không thể hoàn tác.`,
+      `Xác nhận xóa ${isReply ? "phản hồi" : "phản ánh"}`,
+      async () => {
+        try {
+          setDeletingId(targetMaTB);
+          await thongBaoService.xoaThongBao(targetMaTB);
+          showSuccess(
+            isReply ? "Đã xóa phản hồi thành công!" : "Đã xóa phản ánh thành công!",
+          );
+
+          if (isReply) {
+            setSelectedDetail((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    dsPhanHoi: prev.dsPhanHoi.filter(
+                      (r) => r.MaTB !== targetMaTB,
+                    ),
+                  }
+                : null,
+            );
+            setItems((prev) =>
+              prev.map((item) =>
+                selectedDetail && item.MaTB === selectedDetail.MaTB
+                  ? { ...item, SoPhanHoi: Math.max(0, (item.SoPhanHoi || 1) - 1) }
+                  : item,
+              ),
+            );
+          } else {
+            setItems((prev) => prev.filter((item) => item.MaTB !== targetMaTB));
+            setSelectedDetail((prev) =>
+              prev?.MaTB === targetMaTB ? null : prev,
+            );
+          }
+        } catch (err: any) {
+          showError(
+            err?.message ||
+              "Không thể xóa vì thông báo đang có phản hồi liên kết.",
+          );
+        } finally {
+          setDeletingId(null);
+        }
+      },
+      "Xóa vĩnh viễn",
+      "Hủy",
+    );
+  };
+
   const handleOpenCreateModal = () => {
     setCreateError("");
     const defaultId =
@@ -520,7 +596,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     setOpenCreateModal(true);
   };
 
-  // Gửi phản ánh / báo cáo sự cố mới
   const handleCreatePhanAnh = async (e: React.FormEvent) => {
     e.preventDefault();
 
@@ -569,12 +644,15 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
     }
   };
 
+  const canDeleteSelectedRoot =
+    Boolean(selectedDetail) &&
+    activeUserId > 0 &&
+    Number(selectedDetail?.NDGui) === activeUserId;
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Header tràn toàn chiều ngang */}
       <NguoiThueHeader user={user} />
 
-      {/* Nội dung chính */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-5">
         {/* Banner tiêu đề & Nút Báo cáo sự cố */}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-2xs flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
@@ -584,7 +662,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                 Thông báo &amp; Phản ánh sự cố
               </h1>
               {thongTinPhong && (
-                <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#00FFCC]/30 text-slate-900 border border-[#00FFCC]">
+                <span className="px-3 py-1 rounded-full text-xs font-bold bg-[#00FFCC]/30 text-slate-900 border border-teal-300">
                   {thongTinPhong.TenPhong} • {thongTinPhong.TenKhu}
                 </span>
               )}
@@ -595,7 +673,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
             </p>
           </div>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
             {unreadCount > 0 && (
               <button
                 type="button"
@@ -608,7 +686,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
             <button
               type="button"
               onClick={handleOpenCreateModal}
-              className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 text-slate-900 text-xs font-bold shadow-xs cursor-pointer transition flex items-center gap-1.5"
+              className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs cursor-pointer transition flex items-center gap-1.5"
             >
               <span>+ Báo cáo sự cố / Gửi phản ánh</span>
             </button>
@@ -618,7 +696,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
         {/* Thanh công cụ: Tabs + Bộ lọc tìm kiếm */}
         <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            {/* Chuyển Tab Đã nhận / Đã gửi */}
             <div className="inline-flex p-1 rounded-xl bg-slate-100 border border-slate-200">
               <button
                 type="button"
@@ -628,13 +705,13 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                 }}
                 className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition flex items-center gap-1.5 ${
                   tab === "da_nhan"
-                    ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900 border border-transparent"
                 }`}
               >
                 <span>Hộp thư đến</span>
                 {unreadCount > 0 && (
-                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-red-500 text-white">
+                  <span className="px-1.5 py-0.5 text-[10px] rounded-full bg-rose-500 text-white">
                     {unreadCount}
                   </span>
                 )}
@@ -648,15 +725,14 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                 }}
                 className={`px-4 py-2 rounded-lg text-xs font-bold cursor-pointer transition ${
                   tab === "da_gui"
-                    ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
-                    : "text-slate-600 hover:text-slate-900"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900 border border-transparent"
                 }`}
               >
                 Phản ánh đã gửi
               </button>
             </div>
 
-            {/* Bộ lọc Trạng thái đọc (Chỉ hiện ở Hộp thư đến) */}
             {tab === "da_nhan" && (
               <div className="flex items-center gap-1.5">
                 {[
@@ -670,10 +746,10 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                     onClick={() =>
                       setTrangThai(st.value as "" | "ChuaDoc" | "DaDoc")
                     }
-                    className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition ${
+                    className={`px-3 py-1.5 rounded-full text-xs font-bold cursor-pointer transition border ${
                       trangThai === st.value
-                        ? "bg-slate-900 text-white"
-                        : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                        ? "bg-[#00FFCC] text-slate-900 border-teal-300"
+                        : "bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200"
                     }`}
                   >
                     {st.label}
@@ -683,7 +759,6 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
             )}
           </div>
 
-          {/* Ô tìm kiếm & Chọn Loại thông báo */}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
             <div className="sm:col-span-2">
               <input
@@ -711,9 +786,9 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
           </div>
         </div>
 
-        {/* Bố cục 2 cột: Danh sách bên trái - Chi tiết & Phản hồi bên phải */}
+        {/* Bố cục 2 cột */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Cột trái: Danh sách thông báo (5 cột) */}
+          {/* Cột trái: Danh sách thông báo */}
           <div className="lg:col-span-5 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
             <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <span className="text-xs font-bold text-slate-800">
@@ -769,7 +844,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                           isUnread ? "font-bold" : "font-semibold"
                         }`}
                       >
-                        {item.TieuDe}
+                        {getBaseTitle(item.TieuDe)}
                       </h3>
 
                       <p className="text-xs text-slate-600 mt-1 line-clamp-2 leading-relaxed">
@@ -792,7 +867,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
             </div>
           </div>
 
-          {/* Cột phải: Nội dung chi tiết & Trả lời thông báo (7 cột) */}
+          {/* Cột phải: Nội dung chi tiết & Trả lời thông báo */}
           <div className="lg:col-span-7 bg-white rounded-2xl border border-slate-200 shadow-2xs overflow-hidden flex flex-col min-h-120">
             {detailLoading ? (
               <div className="flex-1 flex items-center justify-center p-10 text-xs text-slate-400">
@@ -800,7 +875,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
               </div>
             ) : !selectedDetail ? (
               <div className="flex-1 flex flex-col items-center justify-center p-10 text-center">
-                <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-[#00FFCC] flex items-center justify-center text-slate-700 mb-3 font-bold">
+                <div className="w-12 h-12 rounded-2xl bg-[#00FFCC]/20 border border-teal-300 flex items-center justify-center text-slate-700 mb-3 font-bold">
                   🔔
                 </div>
                 <p className="font-bold text-slate-800">
@@ -813,18 +888,37 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
               </div>
             ) : (
               <>
-                {/* Header chi tiết */}
                 <div className="p-5 bg-slate-50 border-b border-slate-200">
                   <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900">
+                    <span className="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
                       {selectedDetail.TenLTB}
                     </span>
-                    <span className="text-xs text-slate-400">
-                      Ngày gửi: {formatDateTime(selectedDetail.NgayGui)}
-                    </span>
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-xs text-slate-400">
+                        Ngày gửi: {formatDateTime(selectedDetail.NgayGui)}
+                      </span>
+                      {canDeleteSelectedRoot && (
+                        <button
+                          type="button"
+                          disabled={deletingId === selectedDetail.MaTB}
+                          onClick={() =>
+                            handleDeleteOwnItem(
+                              selectedDetail.MaTB,
+                              false,
+                              getBaseTitle(selectedDetail.TieuDe),
+                            )
+                          }
+                          className="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700 cursor-pointer disabled:opacity-50"
+                        >
+                          {deletingId === selectedDetail.MaTB
+                            ? "Đang xóa..."
+                            : "Xóa phản ánh"}
+                        </button>
+                      )}
+                    </div>
                   </div>
                   <h2 className="text-base font-bold text-slate-900 mt-2">
-                    {selectedDetail.TieuDe}
+                    {getBaseTitle(selectedDetail.TieuDe)}
                   </h2>
                   <div className="flex items-center gap-2 mt-1.5 text-xs text-slate-600">
                     <span>
@@ -836,16 +930,13 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                   </div>
                 </div>
 
-                {/* Nội dung chính & Danh sách phản hồi */}
                 <div className="p-5 space-y-5 flex-1 max-h-105 overflow-y-auto">
-                  {/* Nội dung gốc */}
                   <div className="p-4 rounded-2xl bg-[#00FFCC]/10 border border-teal-200">
                     <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
                       {selectedDetail.NoiDung}
                     </p>
                   </div>
 
-                  {/* Luồng trao đổi / Phản hồi */}
                   <div className="space-y-3">
                     <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400">
                       Trao đổi &amp; Phản hồi (
@@ -857,34 +948,58 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                         Chưa có phản hồi nào cho thông báo này.
                       </p>
                     ) : (
-                      selectedDetail.dsPhanHoi.map((rep) => (
-                        <div
-                          key={rep.MaTB}
-                          className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
-                        >
-                          <div className="flex items-center justify-between gap-2 mb-1.5">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-slate-900">
-                                {rep.TenNguoiGui}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
-                                {getRoleLabel(rep.QuyenNguoiGui)}
-                              </span>
+                      selectedDetail.dsPhanHoi.map((rep) => {
+                        const isOwnReply =
+                          activeUserId > 0 && Number(rep.NDGui) === activeUserId;
+
+                        return (
+                          <div
+                            key={rep.MaTB}
+                            className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200"
+                          >
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-bold text-slate-900">
+                                  {rep.TenNguoiGui}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600">
+                                  {getRoleLabel(rep.QuyenNguoiGui)}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2.5">
+                                <span className="text-[11px] text-slate-400">
+                                  {formatDateTime(rep.NgayGui)}
+                                </span>
+                                {isOwnReply && (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === rep.MaTB}
+                                    onClick={() =>
+                                      handleDeleteOwnItem(
+                                        rep.MaTB,
+                                        true,
+                                        rep.NoiDung.slice(0, 40),
+                                      )
+                                    }
+                                    className="text-[11px] font-bold text-rose-600 hover:underline cursor-pointer disabled:opacity-50"
+                                  >
+                                    {deletingId === rep.MaTB
+                                      ? "Đang xóa..."
+                                      : "Xóa"}
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <span className="text-[11px] text-slate-400">
-                              {formatDateTime(rep.NgayGui)}
-                            </span>
+                            <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                              {rep.NoiDung}
+                            </p>
                           </div>
-                          <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
-                            {rep.NoiDung}
-                          </p>
-                        </div>
-                      ))
+                        );
+                      })
                     )}
                   </div>
                 </div>
 
-                {/* Khung nhập trả lời thông báo */}
                 <form
                   onSubmit={handleReplySubmit}
                   className="p-4 bg-slate-50 border-t border-slate-200 space-y-2"
@@ -894,7 +1009,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                       className={`text-xs font-semibold ${
                         replyMessage.type === "success"
                           ? "text-teal-700"
-                          : "text-red-600"
+                          : "text-rose-600"
                       }`}
                     >
                       {replyMessage.text}
@@ -912,7 +1027,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                     <button
                       type="submit"
                       disabled={sendingReply || !replyText.trim()}
-                      className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold shrink-0 cursor-pointer transition"
+                      className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 disabled:opacity-50 text-xs font-bold shrink-0 cursor-pointer transition"
                     >
                       {sendingReply ? "Đang gửi..." : "Gửi trả lời"}
                     </button>
@@ -926,8 +1041,14 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
 
       {/* Modal Báo cáo sự cố / Gửi phản ánh mới */}
       {openCreateModal && (
-        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden">
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+          onClick={() => !creating && setOpenCreateModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white w-full max-w-lg rounded-2xl shadow-xl border border-slate-200 overflow-hidden"
+          >
             <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
               <div>
                 <h3 className="font-bold text-slate-900">
@@ -950,7 +1071,7 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
 
             <form onSubmit={handleCreatePhanAnh} className="p-5 space-y-4">
               {createError && (
-                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-600 font-medium">
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-600 font-medium">
                   {createError}
                 </div>
               )}
@@ -1007,14 +1128,14 @@ function NguoiThueThongBaoContent({ user }: { user: NguoiThueUser }) {
                 <button
                   type="button"
                   onClick={() => setOpenCreateModal(false)}
-                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 cursor-pointer"
+                  className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={creating}
-                  className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold cursor-pointer transition"
+                  className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 disabled:opacity-50 text-xs font-bold cursor-pointer transition"
                 >
                   {creating ? "Đang gửi..." : "Gửi tới Ban quản lý"}
                 </button>

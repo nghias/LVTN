@@ -26,7 +26,7 @@ function formatCountdown(remainMs: number) {
 
 function formatDateTimeVN(isoStr?: string) {
   if (!isoStr) return "—";
-  const d = new Date(isoStr);
+  const d = new Date(isoStr.replace(" ", "T"));
   if (Number.isNaN(d.getTime())) return isoStr;
   return d.toLocaleString("vi-VN", {
     hour: "2-digit",
@@ -36,6 +36,33 @@ function formatDateTimeVN(isoStr?: string) {
     month: "2-digit",
     year: "numeric",
   });
+}
+
+function extractScanDateAndTime(ls: LichSuTheItem) {
+  if (ls.NgayQuetThe && ls.GioQuetThe) {
+    const d = new Date(`${ls.NgayQuetThe}T00:00:00`);
+    return {
+      dateLabel: Number.isNaN(d.getTime())
+        ? ls.NgayQuetThe
+        : d.toLocaleDateString("vi-VN"),
+      timeLabel: ls.GioQuetThe,
+    };
+  }
+  if (ls.ThoiGianQuet) {
+    const d = new Date(ls.ThoiGianQuet.replace(" ", "T"));
+    if (!Number.isNaN(d.getTime())) {
+      return {
+        dateLabel: d.toLocaleDateString("vi-VN"),
+        timeLabel: d.toLocaleTimeString("vi-VN", {
+          hour: "2-digit",
+          minute: "2-digit",
+          second: "2-digit",
+          hour12: false,
+        }),
+      };
+    }
+  }
+  return { dateLabel: "—", timeLabel: "—" };
 }
 
 function LichSuRaVaoContent({ user }: { user: UserProfile }) {
@@ -53,7 +80,9 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   // Cảnh báo an ninh từ ESP32 (quẹt sai thẻ 3 lần / sai PIN 5 lần)
   const [canhBaoList, setCanhBaoList] = useState<CanhBaoAnNinhItem[]>([]);
   const [newAlertIds, setNewAlertIds] = useState<number[]>([]);
-  const [dismissingAlertId, setDismissingAlertId] = useState<number | null>(null);
+  const [dismissingAlertId, setDismissingAlertId] = useState<number | null>(
+    null
+  );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
   // Trạng thái mở cổng bằng NFC điện thoại
@@ -86,7 +115,6 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     };
   }, []);
 
-  // Chỉ chạy bộ đếm 1 giây khi có ít nhất 1 cơ sở đang trong thời gian khóa 5 phút
   const hasActiveLock = canhBaoList.some(
     (cb) => new Date(cb.khoaDen).getTime() > nowMs
   );
@@ -96,13 +124,6 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     const tick = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(tick);
   }, [hasActiveLock]);
-
-  const formatDateVN = (dateStr?: string) => {
-    if (!dateStr) return "—";
-    const d = new Date(dateStr);
-    if (Number.isNaN(d.getTime())) return dateStr;
-    return d.toLocaleDateString("vi-VN");
-  };
 
   const fetchLichSu = useCallback(
     async (
@@ -298,14 +319,14 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <Link
               href="/chuTro/theRaVao/danhSach"
-              className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold shadow-xs transition no-underline"
+              className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition no-underline"
             >
-              Thẻ ra vào
+              Danh sách thẻ ra vào
             </Link>
           </div>
         </div>
 
-        {/* CẢNH BÁO AN NINH CỔNG (QUẸT THẺ SAI 3 LẦN / SAI MẬT KHẨU 5 LẦN) */}
+        {/* CẢNH BÁO AN NINH CỔNG */}
         {canhBaoList.length > 0 && (
           <section className="rounded-2xl border-2 border-red-300 bg-red-50/80 p-4 sm:p-5 space-y-3 shadow-xs">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -395,7 +416,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
         )}
 
         {/* MỞ CỔNG NHANH BẰNG NFC TRÊN ĐIỆN THOẠI */}
-        <section className="p-5 sm:p-6 rounded-2xl border-2 border-[#00FFCC] bg-gradient-to-br from-white via-teal-50/50 to-[#00FFCC]/15 text-slate-900 shadow-2xs">
+        <section className="p-5 sm:p-6 rounded-2xl border-2 border-teal-300 bg-gradient-to-br from-white via-teal-50/50 to-[#00FFCC]/15 text-slate-900 shadow-2xs">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
             <div className="space-y-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -403,7 +424,9 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                   Mở cổng không cần thẻ
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200 text-[11px] font-semibold">
-                  {isChuTro ? "Áp dụng tất cả cơ sở" : "Áp dụng cơ sở phụ trách"}
+                  {isChuTro
+                    ? "Áp dụng tất cả cơ sở"
+                    : "Áp dụng cơ sở phụ trách"}
                 </span>
               </div>
 
@@ -415,8 +438,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 {nfcState === "scanning"
                   ? "Đang bật cảm biến NFC... Hãy đưa mặt lưng điện thoại chạm sát vào thẻ NFC gắn trên cổng trong 1–2 giây."
                   : nfcState === "verifying"
-                  ? "Đã đọc thẻ cổng! Đang xác thực quyền ra vào và gửi lệnh mở khóa..."
-                  : "Bấm nút bên cạnh rồi áp mặt lưng điện thoại vào thẻ NFC gắn tại cổng khu trọ để mở cửa."}
+                    ? "Đã đọc thẻ cổng! Đang xác thực quyền ra vào và gửi lệnh mở khóa..."
+                    : "Bấm nút bên cạnh rồi áp mặt lưng điện thoại vào thẻ NFC gắn tại cổng khu trọ để mở cửa."}
               </p>
 
               {!nfcSupported && (
@@ -446,7 +469,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                   type="button"
                   disabled={nfcState === "verifying"}
                   onClick={handleQuetNfcMoCong}
-                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-400 text-sm font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
+                  className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-300 text-sm font-extrabold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
                 >
                   <svg
                     width="20"
@@ -482,8 +505,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 onClick={() => setSelectedMaKhu("")}
                 className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                   selectedMaKhu === ""
-                    ? "bg-[#00FFCC] text-slate-900 border border-teal-400"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent"
                 }`}
               >
                 Tất cả cơ sở ({khuTroList.length})
@@ -496,8 +519,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 onClick={() => setSelectedMaKhu(String(khu.MaKhu))}
                 className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer ${
                   selectedMaKhu === String(khu.MaKhu)
-                    ? "bg-[#00FFCC] text-slate-900 border border-teal-400"
-                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                    ? "bg-[#00FFCC] text-slate-900 border border-teal-300"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200 border border-transparent"
                 }`}
               >
                 {khu.TenKhu}
@@ -518,7 +541,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="Tên người mở cửa, tên phòng..."
+              placeholder="Tên người mở cửa, tên phòng, tên cơ sở..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
             />
           </div>
@@ -550,7 +573,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           <div className="flex gap-2">
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer whitespace-nowrap"
             >
               Lọc lịch sử
             </button>
@@ -558,7 +581,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               <button
                 type="button"
                 onClick={handleClearFilter}
-                className="px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
+                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
               >
                 Xóa lọc
               </button>
@@ -580,6 +603,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             <div className="grid grid-cols-1 gap-3 md:hidden">
               {lichSu.map((ls) => {
                 const isNew = newLogIds.includes(ls.MaLS);
+                const { dateLabel, timeLabel } = extractScanDateAndTime(ls);
                 return (
                   <div
                     key={ls.MaLS}
@@ -599,11 +623,9 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                     </div>
                     <div className="text-right shrink-0">
                       <p className="font-mono font-bold text-teal-700 text-sm">
-                        {ls.GioQuetThe}
+                        {timeLabel}
                       </p>
-                      <p className="text-xs text-slate-500">
-                        {formatDateVN(ls.NgayQuetThe)}
-                      </p>
+                      <p className="text-xs text-slate-500">{dateLabel}</p>
                     </div>
                   </div>
                 );
@@ -611,7 +633,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             </div>
 
             {/* Desktop Table */}
-            <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200">
+            <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white">
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
@@ -625,6 +647,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {lichSu.map((ls) => {
                     const isNew = newLogIds.includes(ls.MaLS);
+                    const { dateLabel, timeLabel } = extractScanDateAndTime(ls);
                     return (
                       <tr
                         key={ls.MaLS}
@@ -633,10 +656,10 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                         }`}
                       >
                         <td className="py-3.5 px-4 font-semibold">
-                          {formatDateVN(ls.NgayQuetThe)}
+                          {dateLabel}
                         </td>
                         <td className="py-3.5 px-4 font-mono font-bold text-teal-700">
-                          {ls.GioQuetThe}
+                          {timeLabel}
                         </td>
                         <td className="py-3.5 px-4 font-bold text-slate-900">
                           {ls.HoTen}

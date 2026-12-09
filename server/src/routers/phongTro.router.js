@@ -23,10 +23,10 @@ router.get('/public/phong/:maPhong', PhongTroController.getPublicPhongDetail);
 router.use(verifyToken);
 router.use(authorizeRoles('ChuTro', 'QuanLy'));
 
-// Tiện ích đang hoạt động (dùng cho form Thêm/Sửa phòng)
+// Tiện ích đang sử dụng (dùng cho form Thêm/Sửa phòng)
 router.get('/tien-ich', PhongTroController.getAllTienIch);
 
-// Phòng trọ (?status=active|archived|all)
+// Phòng trọ (?maKhu=&trangThai=&keyword=)
 router.get('/phong', PhongTroController.getPhongList);
 router.get('/phong/:maPhong', PhongTroController.getPhongDetail);
 
@@ -42,7 +42,7 @@ router.put(
   PhongTroController.updatePhong
 );
 
+router.patch('/phong/:maPhong/trang-thai', PhongTroController.updateTrangThaiPhong);
 router.delete('/phong/:maPhong', PhongTroController.deletePhong);
-router.patch('/phong/:maPhong/restore', PhongTroController.restorePhong);
 
 module.exports = router;

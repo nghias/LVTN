@@ -23,6 +23,13 @@ const getRoleLabel = (quyen: string) => {
   return "Khách thuê";
 };
 
+const getRoomStatusLabel = (status?: string) => {
+  if (status === "Trong") return "Trống";
+  if (status === "DangThue") return "Đang thuê";
+  if (status === "BaoTri") return "Bảo trì";
+  return status || "—";
+};
+
 function ThemThongBaoContent() {
   const router = useRouter();
   const params = useParams<{ MaND?: string }>();
@@ -45,7 +52,7 @@ function ThemThongBaoContent() {
   const [loaiThongBaoList, setLoaiThongBaoList] = useState<LoaiThongBao[]>([]);
   const [recipients, setRecipients] = useState<NguoiNhanItem[]>([]);
 
-  const [maLTB, setMaLTB] = useState<number>(1);
+  const [maLTB, setMaLTB] = useState<number>(0);
   const [phamVi, setPhamVi] = useState<PhamViThongBao>("THEO_KHU");
   const [maKhu, setMaKhu] = useState<number>(queryMaKhu || 0);
   const [maPhong, setMaPhong] = useState<number>(queryMaPhong || 0);
@@ -70,7 +77,10 @@ function ThemThongBaoContent() {
         const supreme = Boolean(meta.isSupremeLandlord);
         const khus = meta.khuTroList || [];
         const phongs = meta.phongList || [];
-        const loais = meta.loaiThongBaoList || [];
+        // Chỉ lấy loại thông báo đang HoatDong khi soạn mới
+        const loais = (meta.loaiThongBaoList || []).filter(
+          (l) => !l.TrangThai || l.TrangThai === "HoatDong",
+        );
         const nguoiNhans = meta.nguoiNhanList || [];
 
         setIsSupremeLandlord(supreme);
@@ -178,6 +188,11 @@ function ThemThongBaoContent() {
     e.preventDefault();
     setErrorMsg("");
 
+    if (!maLTB) {
+      setErrorMsg("Vui lòng chọn loại thông báo đang hoạt động.");
+      return;
+    }
+
     if (phamVi === "THEO_PHONG" && !maPhong) {
       setErrorMsg("Vui lòng chọn phòng nhận thông báo.");
       return;
@@ -223,11 +238,10 @@ function ThemThongBaoContent() {
 
   return (
     <main className="max-w-3xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
-      {/* Điều hướng quay lại */}
       <div className="flex items-center justify-between gap-3">
         <Link
           href="/chuTro/thongBao"
-          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 transition no-underline"
+          className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-teal-700 transition no-underline"
         >
           ← Quay lại danh sách thông báo
         </Link>
@@ -237,11 +251,10 @@ function ThemThongBaoContent() {
         </span>
       </div>
 
-      {/* Khung Form chính */}
       <div className="bg-white border border-slate-200 rounded-3xl p-6 sm:p-8 shadow-xs space-y-5">
         <div className="border-b border-slate-100 pb-4">
           <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-            Soạn & Phát Thông Báo Trực Tiếp
+            Soạn &amp; Phát Thông Báo Trực Tiếp
           </h1>
           <p className="text-xs text-slate-500 mt-1">
             Gửi thông báo thời gian thực cho toàn hệ thống, theo khu/phòng, hoặc
@@ -272,11 +285,15 @@ function ThemThongBaoContent() {
                 className="w-full px-3.5 py-2.5 rounded-2xl border border-slate-200 bg-slate-50 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] focus:bg-white"
                 required
               >
-                {loaiThongBaoList.map((ltb) => (
-                  <option key={ltb.MaLTB} value={ltb.MaLTB}>
-                    {ltb.TenLTB}
-                  </option>
-                ))}
+                {loaiThongBaoList.length === 0 ? (
+                  <option value={0}>Chưa có loại thông báo hoạt động</option>
+                ) : (
+                  loaiThongBaoList.map((ltb) => (
+                    <option key={ltb.MaLTB} value={ltb.MaLTB}>
+                      {ltb.TenLTB}
+                    </option>
+                  ))
+                )}
               </select>
             </div>
 
@@ -295,15 +312,14 @@ function ThemThongBaoContent() {
                 {isSupremeLandlord && (
                   <>
                     <option value="TOAN_HE_THONG">
-                      Tất cả mọi người (Toàn bộ Khách thuê & Quản lý)
+                      Tất cả mọi người (Toàn bộ Khách thuê &amp; Quản lý)
                     </option>
                     <option value="TAT_CA_QUAN_LY">
-                      🛡️ Tất cả Quản lý khu trọ
+                      Tất cả Quản lý khu trọ
                     </option>
                   </>
                 )}
                 <option value="THEO_KHU">
-                  {" "}
                   {isSupremeLandlord
                     ? "Tất cả mọi người trong 1 Khu trọ"
                     : "Tất cả mọi người trong Khu trọ của tôi"}
@@ -359,7 +375,7 @@ function ThemThongBaoContent() {
                   <option value={0}>-- Chọn phòng --</option>
                   {filteredPhong.map((p) => (
                     <option key={p.MaPhong} value={p.MaPhong}>
-                      {p.TenPhong} ({p.TrangThai})
+                      {p.TenPhong} ({getRoomStatusLabel(p.TrangThai)})
                     </option>
                   ))}
                 </select>
@@ -463,7 +479,9 @@ function ThemThongBaoContent() {
                                   ? `${u.TenPhong} • ${u.TenKhu || ""}`
                                   : u.TenKhu
                                     ? `Khu: ${u.TenKhu}`
-                                    : `@${u.TenTK || u.MaND}`}
+                                    : u.TenTK
+                                      ? `@${u.TenTK}`
+                                      : "Tài khoản cư dân"}
                               </p>
                             </div>
                           </div>
@@ -471,7 +489,7 @@ function ThemThongBaoContent() {
                           <span
                             className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
                               u.Quyen === "QuanLy"
-                                ? "bg-teal-100 text-teal-800"
+                                ? "bg-teal-50 text-teal-800 border border-teal-200"
                                 : "bg-slate-100 text-slate-600"
                             }`}
                           >
@@ -517,13 +535,13 @@ function ThemThongBaoContent() {
             <div className="pt-3 flex items-center justify-end gap-2.5 border-t border-slate-100">
               <Link
                 href="/chuTro/thongBao"
-                className="px-5 py-2.5 rounded-full border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-100 transition no-underline"
+                className="px-5 py-2.5 rounded-full border border-slate-300 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50 transition no-underline"
               >
                 Hủy
               </Link>
               <button
                 type="submit"
-                disabled={submitting}
+                disabled={submitting || loaiThongBaoList.length === 0}
                 className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50"
               >
                 {submitting ? "Đang gửi thông báo..." : "Gửi Ngay →"}
@@ -540,7 +558,7 @@ export default function ThemThongBaoPage() {
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
-        <div className="min-h-screen flex flex-col bg-white text-slate-900">
+        <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
           <QuanLyHeader user={user} />
           <Suspense
             fallback={

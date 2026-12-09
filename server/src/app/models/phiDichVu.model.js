@@ -4,13 +4,6 @@ const db = require('../../database/db');
 const VALID_CACH_TINH = ['TheoPhong', 'TheoNguoi', 'TheoSoLuong'];
 const VALID_TRANG_THAI = ['DangApDung', 'NgungApDung'];
 
-function buildStatusCondition(status = 'active', alias = 'dv') {
-  const prefix = alias ? `${alias}.` : '';
-  if (status === 'archived') return `${prefix}DeletedAt IS NOT NULL`;
-  if (status === 'all') return '1 = 1';
-  return `${prefix}DeletedAt IS NULL`;
-}
-
 function normalizeMaKhu(value) {
   if (
     value === undefined ||
@@ -40,10 +33,9 @@ function normalizeNhomDichVu(value, fallback = 'Khac') {
 }
 
 const PhiDichVuModel = {
-  // 1. Lấy danh sách phí dịch vụ (tương thích cả getAll(search) lẫn getAll({ search, status, maKhu, ... }))
+  // 1. Lấy danh sách phí dịch vụ (không tìm theo mã nội bộ MaDV)
   getAll: async (searchOrOptions = '', options = {}) => {
     let search = '';
-    let status = 'active';
     let maKhu = undefined;
     let nhomDichVu = '';
     let cachTinh = '';
@@ -52,7 +44,6 @@ const PhiDichVuModel = {
 
     if (typeof searchOrOptions === 'object' && searchOrOptions !== null) {
       search = searchOrOptions.search || '';
-      status = searchOrOptions.status || 'active';
       maKhu = searchOrOptions.maKhu;
       nhomDichVu = searchOrOptions.nhomDichVu || '';
       cachTinh = searchOrOptions.cachTinh || '';
@@ -60,7 +51,6 @@ const PhiDichVuModel = {
       allowedMaKhuIds = searchOrOptions.allowedMaKhuIds ?? null;
     } else {
       search = searchOrOptions || '';
-      status = options?.status || 'active';
       maKhu = options?.maKhu;
       nhomDichVu = options?.nhomDichVu || '';
       cachTinh = options?.cachTinh || '';
@@ -79,21 +69,20 @@ const PhiDichVuModel = {
         dv.CachTinh,
         dv.MoTa,
         dv.TrangThai,
-        dv.DeletedAt,
         k.TenKhu
       FROM PhiDichVu dv
       LEFT JOIN KhuTro k ON dv.MaKhu = k.MaKhu
-      WHERE ${buildStatusCondition(status, 'dv')}
+      WHERE 1 = 1
     `;
     const params = [];
 
     if (maKhu !== undefined && maKhu !== '' && maKhu !== 'ALL') {
       if (maKhu === null || maKhu === 'GLOBAL' || Number(maKhu) === 0) {
-        sql += ` AND dv.MaKhu IS NULL `;
+        sql += ` AND dv.MaKhu IS NULL`;
       } else {
         const parsedKhu = Number(maKhu);
         if (Number.isInteger(parsedKhu) && parsedKhu > 0) {
-          sql += ` AND dv.MaKhu = ? `;
+          sql += ` AND dv.MaKhu = ?`;
           params.push(parsedKhu);
         }
       }
@@ -101,26 +90,26 @@ const PhiDichVuModel = {
 
     if (Array.isArray(allowedMaKhuIds)) {
       if (allowedMaKhuIds.length === 0) {
-        sql += ` AND dv.MaKhu IS NULL `;
+        sql += ` AND dv.MaKhu IS NULL`;
       } else {
         const placeholders = allowedMaKhuIds.map(() => '?').join(',');
-        sql += ` AND (dv.MaKhu IS NULL OR dv.MaKhu IN (${placeholders})) `;
+        sql += ` AND (dv.MaKhu IS NULL OR dv.MaKhu IN (${placeholders}))`;
         params.push(...allowedMaKhuIds.map(Number));
       }
     }
 
     if (nhomDichVu && String(nhomDichVu).trim() !== '' && nhomDichVu !== 'ALL') {
-      sql += ` AND dv.NhomDichVu = ? `;
+      sql += ` AND dv.NhomDichVu = ?`;
       params.push(String(nhomDichVu).trim());
     }
 
     if (cachTinh && VALID_CACH_TINH.includes(cachTinh)) {
-      sql += ` AND dv.CachTinh = ? `;
+      sql += ` AND dv.CachTinh = ?`;
       params.push(cachTinh);
     }
 
     if (trangThai && VALID_TRANG_THAI.includes(trangThai)) {
-      sql += ` AND dv.TrangThai = ? `;
+      sql += ` AND dv.TrangThai = ?`;
       params.push(trangThai);
     }
 
@@ -133,13 +122,12 @@ const PhiDichVuModel = {
           OR dv.DonViTinh LIKE ?
           OR dv.MoTa LIKE ?
           OR k.TenKhu LIKE ?
-          OR CAST(dv.MaDV AS CHAR) LIKE ?
         )
       `;
-      params.push(pattern, pattern, pattern, pattern, pattern, pattern);
+      params.push(pattern, pattern, pattern, pattern, pattern);
     }
 
-    sql += ` ORDER BY (dv.MaKhu IS NOT NULL) ASC, dv.MaKhu ASC, dv.MaDV ASC `;
+    sql += ` ORDER BY (dv.MaKhu IS NOT NULL) ASC, dv.MaKhu ASC, dv.MaDV ASC`;
     const [rows] = await db.execute(sql, params);
     return rows;
   },
@@ -154,8 +142,7 @@ const PhiDichVuModel = {
         k.TenKhu
       FROM PhiDichVu dv
       LEFT JOIN KhuTro k ON dv.MaKhu = k.MaKhu
-      WHERE dv.DeletedAt IS NULL
-        AND dv.TrangThai = 'DangApDung'
+      WHERE dv.TrangThai = 'DangApDung'
         AND (dv.MaKhu IS NULL ${normalized !== null ? 'OR dv.MaKhu = ?' : ''})
       ORDER BY (dv.MaKhu IS NOT NULL) DESC, dv.MaDV ASC
     `;
@@ -164,8 +151,7 @@ const PhiDichVuModel = {
   },
 
   // 2. Lấy chi tiết dịch vụ theo MaDV
-  getById: async (maDV, { includeDeleted = true } = {}) => {
-    const deletedCond = includeDeleted ? '' : 'AND dv.DeletedAt IS NULL';
+  getById: async (maDV, conn = db) => {
     const sql = `
       SELECT
         dv.MaDV,
@@ -177,39 +163,31 @@ const PhiDichVuModel = {
         dv.CachTinh,
         dv.MoTa,
         dv.TrangThai,
-        dv.DeletedAt,
         k.TenKhu
       FROM PhiDichVu dv
       LEFT JOIN KhuTro k ON dv.MaKhu = k.MaKhu
-      WHERE dv.MaDV = ? ${deletedCond}
+      WHERE dv.MaDV = ?
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [Number(maDV)]);
+    const [rows] = await conn.execute(sql, [Number(maDV)]);
     return rows[0] || null;
   },
 
-  // 3. Kiểm tra trùng tên dịch vụ trong cùng phạm vi cơ sở (UK(MaKhuKey, TenDV, ActiveKey))
-  getByName: async (
-    tenDV,
-    excludeMaDV = null,
-    { maKhu = null, includeDeleted = false } = {}
-  ) => {
+  // 3. Kiểm tra trùng tên dịch vụ trong cùng phạm vi cơ sở (UK(MaKhuKey, TenDV))
+  getByName: async (tenDV, excludeMaDV = null, { maKhu = null } = {}) => {
     const normalizedKhu = normalizeMaKhu(maKhu);
     let sql = `
       SELECT
         MaDV, MaKhu, TenDV, NhomDichVu, DonGia, DonViTinh,
-        CachTinh, MoTa, TrangThai, DeletedAt
+        CachTinh, MoTa, TrangThai
       FROM PhiDichVu
       WHERE IFNULL(MaKhu, 0) = IFNULL(?, 0)
         AND LOWER(TRIM(TenDV)) = LOWER(TRIM(?))
     `;
     const params = [normalizedKhu, String(tenDV || '').trim()];
 
-    if (!includeDeleted) {
-      sql += ` AND DeletedAt IS NULL `;
-    }
     if (excludeMaDV !== null && excludeMaDV !== undefined) {
-      sql += ` AND MaDV != ? `;
+      sql += ` AND MaDV != ?`;
       params.push(Number(excludeMaDV));
     }
 
@@ -253,7 +231,7 @@ const PhiDichVuModel = {
     return result.insertId;
   },
 
-  // 5. Cập nhật dịch vụ (chỉ áp dụng bản ghi chưa lưu trữ)
+  // 5. Cập nhật dịch vụ
   update: async (
     maDV,
     { MaKhu, TenDV, NhomDichVu, DonGia, DonViTinh, CachTinh, MoTa, TrangThai }
@@ -299,9 +277,22 @@ const PhiDichVuModel = {
       UPDATE PhiDichVu
       SET ${setClauses.join(', ')}
       WHERE MaDV = ?
-        AND DeletedAt IS NULL
     `;
     const [result] = await db.execute(sql, params);
+    return result.affectedRows > 0;
+  },
+
+  // 6. Đổi nhanh trạng thái dịch vụ (DangApDung <-> NgungApDung)
+  updateTrangThai: async (maDV, trangThai, conn = db) => {
+    if (!VALID_TRANG_THAI.includes(trangThai)) {
+      throw new Error('Trạng thái phí dịch vụ không hợp lệ!');
+    }
+    const sql = `
+      UPDATE PhiDichVu
+      SET TrangThai = ?
+      WHERE MaDV = ?
+    `;
+    const [result] = await conn.execute(sql, [trangThai, Number(maDV)]);
     return result.affectedRows > 0;
   },
 
@@ -329,80 +320,52 @@ const PhiDichVuModel = {
     };
   },
 
-  // 6a. Xóa mềm phí dịch vụ
-  softDelete: async (maDV) => {
-    const sql = `
-      UPDATE PhiDichVu
-      SET DeletedAt = NOW(), TrangThai = 'NgungApDung'
-      WHERE MaDV = ? AND DeletedAt IS NULL
-    `;
-    const [result] = await db.execute(sql, [Number(maDV)]);
-    return result.affectedRows > 0;
-  },
-
-  // 6b. Khôi phục phí dịch vụ từ Lưu trữ
-  restore: async (maDV) => {
+  // 7. Safe Referential-Check Delete: Transaction + SELECT ... FOR UPDATE
+  safeDelete: async (maDV) => {
     const id = Number(maDV);
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
       const [rows] = await conn.execute(
-        `SELECT MaDV, MaKhu, TenDV, DeletedAt
-         FROM PhiDichVu
-         WHERE MaDV = ?
-         FOR UPDATE`,
+        `SELECT MaDV, TenDV, TrangThai FROM PhiDichVu WHERE MaDV = ? FOR UPDATE`,
         [id]
       );
       const item = rows[0];
       if (!item) {
         await conn.rollback();
-        return { restored: false, reason: 'NOT_FOUND' };
-      }
-      if (item.DeletedAt === null) {
-        await conn.rollback();
-        return { restored: false, reason: 'NOT_ARCHIVED' };
+        return { deleted: false, reason: 'NOT_FOUND', hasLinked: false };
       }
 
-      if (item.MaKhu !== null) {
-        const [khuRows] = await conn.execute(
-          `SELECT MaKhu, DeletedAt FROM KhuTro WHERE MaKhu = ? LIMIT 1`,
-          [Number(item.MaKhu)]
-        );
-        if (!khuRows[0] || khuRows[0].DeletedAt !== null) {
-          await conn.rollback();
-          return { restored: false, reason: 'PARENT_KHU_ARCHIVED' };
-        }
-      }
-
-      const [dupRows] = await conn.execute(
-        `SELECT MaDV
-         FROM PhiDichVu
-         WHERE IFNULL(MaKhu, 0) = IFNULL(?, 0)
-           AND LOWER(TRIM(TenDV)) = LOWER(TRIM(?))
-           AND DeletedAt IS NULL
-           AND MaDV != ?
-         LIMIT 1`,
-        [item.MaKhu, item.TenDV, id]
+      const { hasLinked, counts } = await PhiDichVuModel.hasAnyLinkedData(
+        id,
+        conn
       );
-      if (dupRows.length > 0) {
+      if (hasLinked) {
         await conn.rollback();
         return {
-          restored: false,
-          reason: 'DUPLICATE_NAME',
-          TenDV: item.TenDV,
+          deleted: false,
+          reason: 'HAS_LINKED_DATA',
+          hasLinked: true,
+          linkedCounts: counts,
+          suggestedTrangThai: 'NgungApDung',
+          phiDichVu: {
+            TenDV: item.TenDV,
+            TrangThai: item.TrangThai,
+          },
         };
       }
 
       const [result] = await conn.execute(
-        `UPDATE PhiDichVu
-         SET DeletedAt = NULL, TrangThai = 'DangApDung'
-         WHERE MaDV = ? AND DeletedAt IS NOT NULL`,
+        `DELETE FROM PhiDichVu WHERE MaDV = ?`,
         [id]
       );
 
       await conn.commit();
-      return { restored: result.affectedRows > 0 };
+      return {
+        deleted: result.affectedRows > 0,
+        hasLinked: false,
+      };
     } catch (error) {
       await conn.rollback();
       throw error;
@@ -411,15 +374,8 @@ const PhiDichVuModel = {
     }
   },
 
-  // 6c. Xóa cứng phí dịch vụ (chỉ gọi khi hasAnyLinkedData = false)
-  hardDelete: async (maDV) => {
-    const sql = `DELETE FROM PhiDichVu WHERE MaDV = ?`;
-    const [result] = await db.execute(sql, [Number(maDV)]);
-    return result.affectedRows > 0;
-  },
-
-  // Giữ tương thích tên hàm cũ
-  delete: async (maDV) => PhiDichVuModel.hardDelete(maDV),
+  // Bí danh tương thích
+  delete: async (maDV) => PhiDichVuModel.safeDelete(maDV),
 };
 
 module.exports = PhiDichVuModel;

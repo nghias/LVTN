@@ -15,20 +15,7 @@ const TAM_TRU_API = API_BASE.endsWith("/api")
   ? `${API_BASE}/tam-tru`
   : `${API_BASE}/api/tam-tru`;
 
-export type TrangThaiHienThiTamTru =
-  | "ChuaDangKy"
-  | "DangCho"
-  | "DaDangKy"
-  | "DaGiaHan"
-  | "SapHetHan"
-  | "HetHan"
-  | "CanXoaTamTru"
-  | "CanHuy"
-  | "CanCapNhat"
-  | "DaChuyenTiep"
-  | "DaHuyTamTru"
-  | "DaHuy"
-  | "DaKetThuc";
+export type TrangThaiHienThiTamTru = TrangThaiTamTru | "SapHetHan";
 
 export interface LichSuHoSoTamTruItem {
   MaHSTT: number;
@@ -38,7 +25,6 @@ export interface LichSuHoSoTamTruItem {
   NgayBD: string | null;
   NgayKT: string | null;
   GhiChu: string | null;
-  UpdatedAt: string | null;
   DangMo: boolean;
 }
 
@@ -57,7 +43,6 @@ export interface TamTruItem {
   NgayBDTamTru: string | null;
   NgayKTTamTru: string | null;
   GhiChuTamTru?: string | null;
-  NgayCapNhatTamTru?: string | null;
   SoDotTamTru?: number;
   MaPhong: number;
   MaHDTCu?: number | null;
@@ -162,7 +147,7 @@ export const tamTruService = {
       };
     }>("/cua-toi"),
 
-  // 2. Xem toàn bộ lịch sử nhiều đợt HoSoTamTru của 1 MaCTHDT
+  // 2. Xem toàn bộ lịch sử nhiều đợt HoSoTamTru của 1 lượt cư trú
   getLichSuHoSo: (maCTHDT: number) =>
     requestJson<{
       success: boolean;
@@ -220,7 +205,12 @@ export const tamTruService = {
       success: boolean;
       data: {
         danhSach: TamTruItem[];
-        khuTroList: Array<{ MaKhu: number; TenKhu: string; DiaChi: string }>;
+        khuTroList: Array<{
+          MaKhu: number;
+          TenKhu: string;
+          DiaChi: string;
+          TrangThai?: "HoatDong" | "NgungHoatDong";
+        }>;
         thongKe: TamTruThongKe;
       };
     }>(`/danh-sach${qs}`);

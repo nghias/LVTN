@@ -72,14 +72,14 @@ export default function DanhSachHopDongSidebar({
   };
 
   return (
-    <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-      <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+    <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs">
+      <div className="flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-3">
         <span className="text-xs font-bold text-slate-800">
           Danh sách ({danhSach.length})
         </span>
       </div>
 
-      <div className="divide-y divide-slate-100 max-h-[70vh] overflow-y-auto">
+      <div className="max-h-[70vh] divide-y divide-slate-100 overflow-y-auto">
         {danhSach.map((hd) => {
           const isSelected = hd.MaHDT === selectedMaHDT;
           const laDaiDien = hd.VaiTroCuaToi === 'DaiDien';
@@ -89,36 +89,36 @@ export default function DanhSachHopDongSidebar({
             <div
               key={hd.MaHDT}
               onClick={() => onSelect(hd.MaHDT)}
-              className={`p-4 cursor-pointer transition ${
+              className={`cursor-pointer p-4 transition ${
                 isSelected
-                  ? 'bg-[#00FFCC]/25 border-l-4 border-teal-500'
+                  ? 'border-l-4 border-teal-500 bg-[#00FFCC]/20'
                   : 'bg-white hover:bg-slate-50'
               }`}
             >
-              <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white">
+              <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                <span className="rounded-full border border-teal-300 bg-[#00FFCC] px-2 py-0.5 text-[10px] font-bold text-slate-900">
                   HĐ #{hd.MaHDT}
                 </span>
                 {renderTrangThaiPill(hd.TrangThai)}
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
+                <span className="rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[10px] font-bold text-slate-600">
                   {laDaiDien ? 'Đại diện HĐ' : 'Ở ghép'}
                 </span>
                 {hd.MaHDTCu && (
-                  <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
+                  <span className="rounded-full border border-teal-200 bg-teal-50 px-2 py-0.5 text-[10px] font-semibold text-teal-700">
                     {getLoaiLienKetLabel(hd.LoaiLienKet)} #{hd.MaHDTCu}
                   </span>
                 )}
               </div>
 
               <h3
-                className={`text-xs text-slate-900 mt-1 line-clamp-2 leading-snug ${
+                className={`mt-1 line-clamp-2 text-xs leading-snug text-slate-900 ${
                   isSelected ? 'font-bold' : 'font-semibold'
                 }`}
               >
                 Phòng {chuanHoaNFC(hd.TenPhong)} • {chuanHoaNFC(hd.TenKhu)}
               </h3>
 
-              <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+              <p className="mt-1 text-xs leading-relaxed text-slate-600">
                 Giá:{' '}
                 <strong className="text-slate-900">
                   {formatVND(giaHienThi)}/tháng
@@ -142,14 +142,14 @@ export default function DanhSachHopDongSidebar({
                 </span>
               </div>
 
-              <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-2">
+              <div className="mt-3 flex items-center gap-2 border-t border-slate-100 pt-3">
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onOpenPdf(hd.MaHDT, false);
                   }}
-                  className="flex-1 rounded-xl bg-[#00FFCC] hover:bg-teal-300 py-2 px-3 text-xs font-bold text-slate-900 transition cursor-pointer"
+                  className="flex-1 cursor-pointer rounded-xl border border-teal-300 bg-[#00FFCC] px-3 py-2 text-xs font-bold text-slate-900 transition hover:bg-[#00e6b8]"
                 >
                   Xem & In PDF A4
                 </button>
@@ -159,7 +159,7 @@ export default function DanhSachHopDongSidebar({
                     e.stopPropagation();
                     onOpenPdf(hd.MaHDT, true);
                   }}
-                  className="rounded-xl bg-slate-900 hover:bg-slate-800 py-2 px-3 text-xs font-bold text-white transition cursor-pointer"
+                  className="cursor-pointer rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 transition hover:bg-teal-100"
                 >
                   Tải PDF
                 </button>

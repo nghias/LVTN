@@ -22,15 +22,13 @@ export default function ChiTietThongTinHopDong({
 }: ChiTietThongTinHopDongProps) {
   if (!chiTiet) {
     return (
-      <div className="p-5 text-sm text-slate-500 font-semibold animate-pulse">
+      <div className="animate-pulse p-5 text-sm font-semibold text-slate-500">
         Đang tải thông tin hợp đồng...
       </div>
     );
   }
 
-  const giaPhong = Number(
-    chiTiet.GiaPhongThoaThuan ?? chiTiet.GiaPhong ?? 0
-  );
+  const giaPhong = Number(chiTiet.GiaPhongThoaThuan ?? chiTiet.GiaPhong ?? 0);
   const tienCoc = Number(chiTiet.TienCoc || 0);
   const tienCocChuyenTiep = Number(chiTiet.TienCocChuyenTiep || 0);
 
@@ -110,7 +108,6 @@ export default function ChiTietThongTinHopDong({
           </span>
         );
         break;
-      case 'DaHuy':
       case 'DaHuyTamTru':
         badge = (
           <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
@@ -146,11 +143,11 @@ export default function ChiTietThongTinHopDong({
   };
 
   return (
-    <div className="p-5 sm:p-6 space-y-6">
+    <div className="space-y-6 p-5 sm:p-6">
       {/* 1. Thông tin tài chính & thời hạn */}
       <div>
-        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold tracking-wider text-slate-400 uppercase">
             1. Thông tin hợp đồng
           </h3>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -168,12 +165,12 @@ export default function ChiTietThongTinHopDong({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
             <span className="block text-[11px] text-slate-500">
               Giá thỏa thuận
             </span>
-            <span className="mt-0.5 block text-sm sm:text-base font-bold text-teal-700">
+            <span className="mt-0.5 block text-sm font-bold text-teal-700 sm:text-base">
               {formatVND(giaPhong)}/tháng
             </span>
           </div>
@@ -181,11 +178,11 @@ export default function ChiTietThongTinHopDong({
             <span className="block text-[11px] text-slate-500">
               Tiền đặt cọc
             </span>
-            <span className="mt-0.5 block text-sm sm:text-base font-bold text-slate-900">
+            <span className="mt-0.5 block text-sm font-bold text-slate-900 sm:text-base">
               {formatVND(tienCoc)}
             </span>
             {tienCocChuyenTiep > 0 && (
-              <span className="mt-0.5 block text-[10px] text-indigo-700 font-semibold">
+              <span className="mt-0.5 block text-[10px] font-semibold text-indigo-700">
                 Chuyển tiếp: {formatVND(tienCocChuyenTiep)}
               </span>
             )}
@@ -209,7 +206,7 @@ export default function ChiTietThongTinHopDong({
         </div>
 
         {coQuyetToan && (
-          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
+          <div className="mt-3 space-y-1 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
             <p className="font-bold text-slate-900">
               Thông tin tất toán / kết thúc hợp đồng
             </p>
@@ -241,9 +238,9 @@ export default function ChiTietThongTinHopDong({
       </div>
 
       {/* 2. Thông tin Bên cho thuê & Chỉ số điện nước bàn giao */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+          <h4 className="mb-3 text-xs font-bold tracking-wider text-slate-500 uppercase">
             Đại diện Bên cho thuê (Bên A)
           </h4>
           <div className="space-y-2 text-xs text-slate-600">
@@ -263,7 +260,7 @@ export default function ChiTietThongTinHopDong({
               </strong>
             </p>
             {chiTiet.ThongTinThanhToan && (
-              <div className="pt-2 mt-2 border-t border-slate-200">
+              <div className="mt-2 border-t border-slate-200 pt-2">
                 <span className="block text-[11px] text-slate-400">
                   Tài khoản nhận thanh toán tiền phòng:
                 </span>
@@ -278,7 +275,7 @@ export default function ChiTietThongTinHopDong({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3">
+          <h4 className="mb-3 text-xs font-bold tracking-wider text-slate-500 uppercase">
             Đơn giá Điện nước & Chỉ số bàn giao
           </h4>
           <div className="grid grid-cols-2 gap-2.5 text-xs">
@@ -309,19 +306,20 @@ export default function ChiTietThongTinHopDong({
       </div>
 
       {/* 3. Phí dịch vụ chụp giá & Tiện ích bàn giao */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+          <h4 className="mb-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
             Phí dịch vụ đăng ký hàng tháng
           </h4>
           {chiTiet.DanhSachPhiDichVu && chiTiet.DanhSachPhiDichVu.length > 0 ? (
             <div className="divide-y divide-slate-100 text-xs">
               {chiTiet.DanhSachPhiDichVu.map((dv, idx) => {
-                const donGiaApDung = dv.DonGiaApDung ?? dv.DonGia ?? dv.Gia ?? 0;
+                const donGiaApDung =
+                  dv.DonGiaApDung ?? dv.DonGia ?? dv.Gia ?? 0;
                 return (
                   <div
                     key={dv.MaDV ?? dv.MaPDV ?? idx}
-                    className="py-2 space-y-0.5"
+                    className="space-y-0.5 py-2"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold text-slate-700">
@@ -354,7 +352,7 @@ export default function ChiTietThongTinHopDong({
         </div>
 
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
-          <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+          <h4 className="mb-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
             Trang thiết bị & Tiện ích phòng
           </h4>
           {chiTiet.DanhSachTienIch && chiTiet.DanhSachTienIch.length > 0 ? (
@@ -378,18 +376,18 @@ export default function ChiTietThongTinHopDong({
 
       {/* 4. Danh sách thành viên & Tạm trú */}
       <div>
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
+        <h3 className="mb-3 text-xs font-bold tracking-wider text-slate-400 uppercase">
           2. Thành viên lưu trú & Tình trạng đăng ký Tạm trú (
           {chiTiet.DanhSachThanhVien?.length || 0})
         </h3>
         <div className="overflow-x-auto rounded-2xl border border-slate-200">
           <table className="w-full min-w-[540px] border-collapse text-left">
             <thead>
-              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold uppercase text-slate-500">
-                <th className="py-3 px-4">Họ và tên thành viên</th>
-                <th className="py-3 px-4">Vai trò</th>
-                <th className="py-3 px-4">Thời gian lưu trú</th>
-                <th className="py-3 px-4">Khai báo tạm trú</th>
+              <tr className="border-b border-slate-200 bg-slate-50 text-[11px] font-bold text-slate-500 uppercase">
+                <th className="px-4 py-3">Họ và tên thành viên</th>
+                <th className="px-4 py-3">Vai trò</th>
+                <th className="px-4 py-3">Thời gian lưu trú</th>
+                <th className="px-4 py-3">Khai báo tạm trú</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
@@ -398,7 +396,7 @@ export default function ChiTietThongTinHopDong({
                   key={tv.MaCTHDT ?? `${tv.MaND}-${idx}`}
                   className="hover:bg-slate-50"
                 >
-                  <td className="py-3 px-4 font-bold text-slate-900">
+                  <td className="px-4 py-3 font-bold text-slate-900">
                     {chuanHoaNFC(tv.HoTen)}
                     {tv.SDT && (
                       <span className="block text-[11px] font-normal text-slate-500">
@@ -406,11 +404,11 @@ export default function ChiTietThongTinHopDong({
                       </span>
                     )}
                   </td>
-                  <td className="py-3 px-4">
+                  <td className="px-4 py-3">
                     <span
                       className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                         tv.VaiTro === 'DaiDien'
-                          ? 'bg-slate-900 text-white'
+                          ? 'border border-teal-300 bg-[#00FFCC] text-slate-900'
                           : 'bg-slate-100 text-slate-700'
                       }`}
                     >
@@ -419,15 +417,15 @@ export default function ChiTietThongTinHopDong({
                         : 'Thành viên ở ghép'}
                     </span>
                   </td>
-                  <td className="py-3 px-4 text-slate-600">
+                  <td className="px-4 py-3 text-slate-600">
                     <div>Vào: {formatDateVN(tv.NgayVao || chiTiet.NgayBD)}</div>
                     {tv.NgayDi && (
-                      <div className="text-[11px] font-semibold text-amber-700 mt-0.5">
+                      <div className="mt-0.5 text-[11px] font-semibold text-amber-700">
                         Rời đi: {formatDateVN(tv.NgayDi)}
                       </div>
                     )}
                   </td>
-                  <td className="py-3 px-4">{renderTamTruBadge(tv)}</td>
+                  <td className="px-4 py-3">{renderTamTruBadge(tv)}</td>
                 </tr>
               ))}
             </tbody>

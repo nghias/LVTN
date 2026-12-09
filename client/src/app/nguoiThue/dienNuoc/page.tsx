@@ -11,6 +11,7 @@ import {
   ChiSoDienNuocItem,
   GiaDienNuocItem,
   PhongDienNuocOption,
+  LoaiChiSo,
 } from '@/services/dienNuoc.service';
 
 const getCurrentMonthLocal = (): string => {
@@ -28,9 +29,33 @@ const DEFAULT_GIA_HIEN_TAI: GiaDienNuocItem = {
   GiaNuoc: 18000,
   NgayApDung: '2026-08-01',
   GhiChu: null,
-  DeletedAt: null,
   PhamViApDung: 'ToanHeThong',
   TenPhamVi: 'Toàn hệ thống',
+};
+
+const getLoaiChiSoMeta = (loai?: LoaiChiSo | string) => {
+  switch (loai) {
+    case 'BanGiao':
+      return {
+        label: 'Bàn giao',
+        cls: 'bg-indigo-50 text-indigo-700 border border-indigo-200',
+      };
+    case 'ThayDongHo':
+      return {
+        label: 'Thay đồng hồ',
+        cls: 'bg-orange-50 text-orange-700 border border-orange-200',
+      };
+    case 'ChotTraPhong':
+      return {
+        label: 'Chốt trả phòng',
+        cls: 'bg-rose-50 text-rose-700 border border-rose-200',
+      };
+    default:
+      return {
+        label: 'Định kỳ',
+        cls: 'bg-teal-50 text-teal-800 border border-teal-200',
+      };
+  }
 };
 
 export default function NguoiThueDienNuocPage() {
@@ -44,7 +69,9 @@ export default function NguoiThueDienNuocPage() {
     useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
   const [selectedMaPhong, setSelectedMaPhong] = useState<string>('');
-  const [thangNam, setThangNam] = useState<string>(() => getCurrentMonthLocal());
+  const [thangNam, setThangNam] = useState<string>(() =>
+    getCurrentMonthLocal()
+  );
   const [search, setSearch] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
 
@@ -145,14 +172,12 @@ export default function NguoiThueDienNuocPage() {
     });
   };
 
-  // Nút "Kỳ mới nhất": Đưa bộ lọc và dữ liệu về đúng kỳ tháng mới nhất
   const handleResetToLatestMonth = () => {
     setSelectedMaPhong('');
     setSearch('');
     initLatestMonthData();
   };
 
-  // Nút "Xem hết": Hiển thị tất cả các kỳ
   const handleViewAllHistory = () => {
     setSelectedMaPhong('');
     setSearch('');
@@ -204,10 +229,13 @@ export default function NguoiThueDienNuocPage() {
                   </span>
                   <p className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
                     {formatVND(giaHienTai.GiaDien)}{' '}
-                    <span className="text-xs font-semibold text-slate-500">/ kWh</span>
+                    <span className="text-xs font-semibold text-slate-500">
+                      / kWh
+                    </span>
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} ({giaHienTai.TenPhamVi || 'Toàn hệ thống'})
+                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} (
+                    {giaHienTai.TenPhamVi || 'Toàn hệ thống'})
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-amber-100 text-amber-800 text-xs font-bold">
@@ -222,10 +250,13 @@ export default function NguoiThueDienNuocPage() {
                   </span>
                   <p className="text-lg sm:text-xl font-bold text-slate-900 mt-1">
                     {formatVND(giaHienTai.GiaNuoc)}{' '}
-                    <span className="text-xs font-semibold text-slate-500">/ m³</span>
+                    <span className="text-xs font-semibold text-slate-500">
+                      / m³
+                    </span>
                   </p>
                   <p className="text-[11px] text-slate-500 mt-0.5">
-                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} ({giaHienTai.TenPhamVi || 'Toàn hệ thống'})
+                    Áp dụng từ {formatDateVN(giaHienTai.NgayApDung)} (
+                    {giaHienTai.TenPhamVi || 'Toàn hệ thống'})
                   </p>
                 </div>
                 <span className="px-3 py-1 rounded-full bg-sky-100 text-sky-800 text-xs font-bold">
@@ -245,7 +276,8 @@ export default function NguoiThueDienNuocPage() {
                   </p>
                   {kyGanNhat && (
                     <p className="text-[11px] text-slate-600 mt-0.5">
-                      Điện: +{kyGanNhat.SoDienTieuThu} kWh • Nước: +{kyGanNhat.SoNuocTieuThu} m³
+                      Điện: +{kyGanNhat.SoDienTieuThu} kWh • Nước: +
+                      {kyGanNhat.SoNuocTieuThu} m³
                     </p>
                   )}
                 </div>
@@ -266,7 +298,7 @@ export default function NguoiThueDienNuocPage() {
                   }}
                   className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                     selectedMaPhong === ''
-                      ? 'bg-[#00FFCC] text-slate-900 border border-teal-400 shadow-2xs'
+                      ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                       : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                   }`}
                 >
@@ -283,7 +315,7 @@ export default function NguoiThueDienNuocPage() {
                     }}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                       selectedMaPhong === String(p.MaPhong)
-                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-400 shadow-2xs'
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                         : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
                     }`}
                   >
@@ -357,7 +389,7 @@ export default function NguoiThueDienNuocPage() {
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Tìm theo tên phòng, khu trọ, mã CS..."
+                    placeholder="Tìm theo tên phòng, cơ sở hoặc ghi chú..."
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                   />
                 </div>
@@ -401,7 +433,7 @@ export default function NguoiThueDienNuocPage() {
                   <button
                     type="button"
                     onClick={handleResetToLatestMonth}
-                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] text-slate-900 text-xs font-bold hover:bg-[#00e6b8] transition cursor-pointer"
+                    className="px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold transition cursor-pointer"
                   >
                     Xem kỳ mới nhất
                   </button>
@@ -421,8 +453,12 @@ export default function NguoiThueDienNuocPage() {
                   <table className="w-full text-left border-collapse">
                     <thead>
                       <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase tracking-wider">
-                        <th className="py-3.5 px-4 font-bold whitespace-nowrap">Phòng / Cơ Sở</th>
-                        <th className="py-3.5 px-4 font-bold whitespace-nowrap">Ngày Ghi</th>
+                        <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                          Phòng / Cơ Sở
+                        </th>
+                        <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                          Ngày Ghi & Phân Loại
+                        </th>
                         <th className="py-3.5 px-4 font-bold whitespace-nowrap">
                           Chỉ Số Điện (kWh)
                         </th>
@@ -438,100 +474,156 @@ export default function NguoiThueDienNuocPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
-                      {danhSach.map((item) => (
-                        <tr key={item.MaCS} className="hover:bg-slate-50/80 transition">
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <p className="font-bold text-slate-900">{item.TenPhong}</p>
-                            <p className="text-xs text-slate-500">{item.TenKhu}</p>
-                          </td>
-                          <td className="py-4 px-4 font-semibold text-slate-700 whitespace-nowrap">
-                            {formatDateVN(item.NgayGhi)}
-                          </td>
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-slate-500">{item.SoDienCu}</span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-bold text-slate-900">{item.SoDienMoi}</span>
-                              <span className="ml-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-bold">
-                                +{item.SoDienTieuThu} kWh
+                      {danhSach.map((item) => {
+                        const loaiMeta = getLoaiChiSoMeta(item.LoaiChiSo);
+                        return (
+                          <tr
+                            key={item.MaCS}
+                            className="hover:bg-slate-50/80 transition"
+                          >
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <p className="font-bold text-slate-900">
+                                {item.TenPhong}
+                              </p>
+                              <p className="text-xs text-slate-500">
+                                {item.TenKhu}
+                              </p>
+                              {item.GhiChu && (
+                                <p className="text-[11px] text-slate-500 italic mt-0.5 max-w-[200px] truncate">
+                                  Ghi chú: {item.GhiChu}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <p className="font-semibold text-slate-700">
+                                {formatDateVN(item.NgayGhi)}
+                              </p>
+                              <span
+                                className={`inline-block mt-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${loaiMeta.cls}`}
+                              >
+                                {loaiMeta.label}
                               </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              Tiền điện: {formatVND(item.TienDienTamTinh)}
-                            </p>
-                          </td>
-                          <td className="py-4 px-4 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-slate-500">{item.SoNuocCu}</span>
-                              <span className="text-slate-400">→</span>
-                              <span className="font-bold text-slate-900">{item.SoNuocMoi}</span>
-                              <span className="ml-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-xs font-bold">
-                                +{item.SoNuocTieuThu} m³
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-slate-500">
+                                  {item.SoDienCu}
+                                </span>
+                                <span className="text-slate-400">→</span>
+                                <span className="font-bold text-slate-900">
+                                  {item.SoDienMoi}
+                                </span>
+                                <span className="ml-1 px-2 py-0.5 rounded-md bg-amber-100 text-amber-800 text-xs font-bold">
+                                  +{item.SoDienTieuThu} kWh
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Tiền điện: {formatVND(item.TienDienTamTinh)}
+                              </p>
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-slate-500">
+                                  {item.SoNuocCu}
+                                </span>
+                                <span className="text-slate-400">→</span>
+                                <span className="font-bold text-slate-900">
+                                  {item.SoNuocMoi}
+                                </span>
+                                <span className="ml-1 px-2 py-0.5 rounded-md bg-sky-100 text-sky-800 text-xs font-bold">
+                                  +{item.SoNuocTieuThu} m³
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-slate-500 mt-0.5">
+                                Tiền nước: {formatVND(item.TienNuocTamTinh)}
+                              </p>
+                            </td>
+                            <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-600">
+                              <p>Điện: {formatVND(item.DonGiaDienApDung)}/kWh</p>
+                              <p className="mt-0.5">
+                                Nước: {formatVND(item.DonGiaNuocApDung)}/m³
+                              </p>
+                            </td>
+                            <td className="py-4 px-4 text-right whitespace-nowrap">
+                              <span className="font-bold text-teal-700 text-sm">
+                                {formatVND(item.TongTienDienNuoc)}
                               </span>
-                            </div>
-                            <p className="text-[11px] text-slate-500 mt-0.5">
-                              Tiền nước: {formatVND(item.TienNuocTamTinh)}
-                            </p>
-                          </td>
-                          <td className="py-4 px-4 whitespace-nowrap text-xs text-slate-600">
-                            <p>Điện: {formatVND(item.DonGiaDienApDung)}/kWh</p>
-                            <p className="mt-0.5">Nước: {formatVND(item.DonGiaNuocApDung)}/m³</p>
-                          </td>
-                          <td className="py-4 px-4 text-right whitespace-nowrap">
-                            <span className="font-bold text-teal-700 text-sm">
-                              {formatVND(item.TongTienDienNuoc)}
-                            </span>
-                          </td>
-                        </tr>
-                      ))}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
 
-                {/* Thẻ Card trên Điện thoại */}
+                {/* Thẻ Card trên Điện thoại (ẩn hoàn toàn MaCS) */}
                 <div className="grid grid-cols-1 gap-4 mt-6 md:hidden">
-                  {danhSach.map((item) => (
-                    <div
-                      key={item.MaCS}
-                      className="p-4 rounded-2xl border border-slate-200 bg-white shadow-xs space-y-3"
-                    >
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <span className="text-xs font-bold text-slate-400">
-                            Mã CS #{item.MaCS} • {formatDateVN(item.NgayGhi)}
+                  {danhSach.map((item) => {
+                    const loaiMeta = getLoaiChiSoMeta(item.LoaiChiSo);
+                    return (
+                      <div
+                        key={item.MaCS}
+                        className="p-4 rounded-2xl border border-slate-200 bg-white shadow-xs space-y-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-slate-500">
+                                {formatDateVN(item.NgayGhi)}
+                              </span>
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${loaiMeta.cls}`}
+                              >
+                                {loaiMeta.label}
+                              </span>
+                            </div>
+                            <h3 className="text-base font-bold text-slate-900 mt-1">
+                              {item.TenPhong}
+                            </h3>
+                            <p className="text-xs text-slate-500">
+                              {item.TenKhu}
+                            </p>
+                          </div>
+                          <span className="text-sm font-bold text-teal-700 shrink-0">
+                            {formatVND(item.TongTienDienNuoc)}
                           </span>
-                          <h3 className="text-base font-bold text-slate-900 mt-0.5">
-                            {item.TenPhong}
-                          </h3>
-                          <p className="text-xs text-slate-500">{item.TenKhu}</p>
                         </div>
-                        <span className="text-sm font-bold text-teal-700">
-                          {formatVND(item.TongTienDienNuoc)}
-                        </span>
-                      </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
-                        <div className="p-2.5 rounded-xl bg-amber-50/70">
-                          <span className="text-slate-500 block">Điện (kWh)</span>
-                          <span className="font-bold text-slate-900">
-                            {item.SoDienCu} → {item.SoDienMoi} (+{item.SoDienTieuThu})
-                          </span>
-                          <span className="text-[11px] text-slate-500 block mt-0.5">
-                            {formatVND(item.TienDienTamTinh)}
-                          </span>
+                        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-100 text-xs">
+                          <div className="p-2.5 rounded-xl bg-amber-50/70">
+                            <span className="text-slate-500 block">
+                              Điện (kWh)
+                            </span>
+                            <span className="font-bold text-slate-900">
+                              {item.SoDienCu} → {item.SoDienMoi} (+
+                              {item.SoDienTieuThu})
+                            </span>
+                            <span className="text-[11px] text-slate-500 block mt-0.5">
+                              {formatVND(item.TienDienTamTinh)}
+                            </span>
+                          </div>
+                          <div className="p-2.5 rounded-xl bg-sky-50/70">
+                            <span className="text-slate-500 block">
+                              Nước (m³)
+                            </span>
+                            <span className="font-bold text-slate-900">
+                              {item.SoNuocCu} → {item.SoNuocMoi} (+
+                              {item.SoNuocTieuThu})
+                            </span>
+                            <span className="text-[11px] text-slate-500 block mt-0.5">
+                              {formatVND(item.TienNuocTamTinh)}
+                            </span>
+                          </div>
                         </div>
-                        <div className="p-2.5 rounded-xl bg-sky-50/70">
-                          <span className="text-slate-500 block">Nước (m³)</span>
-                          <span className="font-bold text-slate-900">
-                            {item.SoNuocCu} → {item.SoNuocMoi} (+{item.SoNuocTieuThu})
-                          </span>
-                          <span className="text-[11px] text-slate-500 block mt-0.5">
-                            {formatVND(item.TienNuocTamTinh)}
-                          </span>
-                        </div>
+
+                        {item.GhiChu && (
+                          <p className="text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-xl border border-slate-100">
+                            Ghi chú: {item.GhiChu}
+                          </p>
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </>
             )}

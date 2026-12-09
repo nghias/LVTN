@@ -18,8 +18,6 @@ import {
   inputErrorClass,
 } from '@/utils/formValidation';
 
-type ViewTab = 'active' | 'archived';
-
 const cleanDecimal = (val: unknown): string => {
   if (val === null || val === undefined || val === '') return '';
   const num = Math.round(Number(val));
@@ -46,19 +44,6 @@ const formatDateVN = (dateStr: string) => {
   return dateStr;
 };
 
-const formatArchivedDate = (value: string | null | undefined): string => {
-  if (!value) return '';
-  const d = new Date(value);
-  if (Number.isNaN(d.getTime())) return value;
-  return d.toLocaleString('vi-VN', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-};
-
 interface GiaDienNuocFormValues {
   giaDien: string;
   giaNuoc: string;
@@ -70,7 +55,6 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
   const { showSuccess, showError, showConfirm } = useAlertModal();
   const isChuTro = userRole === 'ChuTro';
 
-  const [viewTab, setViewTab] = useState<ViewTab>('active');
   const [filterMaKhu, setFilterMaKhu] = useState<string>('ALL');
   const [khuTroList, setKhuTroList] = useState<DienNuocKhuOption[]>([]);
   const [giaHienTai, setGiaHienTai] = useState<GiaDienNuocItem | null>(null);
@@ -85,7 +69,12 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
-  const [restoringId, setRestoringId] = useState<number | null>(null);
+
+  const [conflictModal, setConflictModal] = useState<{
+    item: GiaDienNuocItem;
+    message: string;
+    isLastGlobal: boolean;
+  } | null>(null);
 
   const validationRules = useMemo(
     () => ({
@@ -122,7 +111,6 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
     try {
       setLoading(true);
       const res = await dienNuocService.getGiaList({
-        status: viewTab,
         maKhu: filterMaKhu,
       });
 
@@ -148,7 +136,7 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
     } finally {
       setLoading(false);
     }
-  }, [viewTab, filterMaKhu, isChuTro, editingId, showError]);
+  }, [filterMaKhu, isChuTro, editingId, showError]);
 
   useEffect(() => {
     fetchGia();
@@ -160,11 +148,9 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
     const map = new Map<string, number>();
 
     for (const item of lichSuGia) {
-      if (item.DeletedAt) continue;
       if (item.NgayApDung > today) continue;
       const scopeKey = item.MaKhu === null ? 'GLOBAL' : String(item.MaKhu);
       if (!map.has(scopeKey)) {
-        // lichSuGia đã được Backend sắp xếp NgayApDung DESC, MaGia DESC
         map.set(scopeKey, item.MaGia);
       }
     }
@@ -176,7 +162,9 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
     setErrors({});
     setNgayApDung(getTodayYmd());
     setGhiChu('');
-    setFormScope(isChuTro ? 'GLOBAL' : khuTroList[0] ? String(khuTroList[0].MaKhu) : '');
+    setFormScope(
+      isChuTro ? 'GLOBAL' : khuTroList[0] ? String(khuTroList[0].MaKhu) : ''
+    );
     if (giaHienTai) {
       setGiaDien(cleanDecimal(giaHienTai.GiaDien));
       setGiaNuoc(cleanDecimal(giaHienTai.GiaNuoc));
@@ -188,7 +176,9 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
     if (!validateAll({ giaDien, giaNuoc, ngayApDung, ghiChu })) return;
 
     if (!isChuTro && !formScope) {
-      showError('Bạn chưa được phân công cơ sở nào đang hoạt động để thiết lập đơn giá!');
+      showError(
+        'Bạn chưa được phân công cơ sở nào để thiết lập đơn giá!'
+      );
       return;
     }
 
@@ -212,7 +202,6 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
       if (res.success) {
         showSuccess(res.message || 'Cập nhật đơn giá điện nước thành công!');
         resetForm();
-        setViewTab('active');
         fetchGia();
       } else {
         showError(res.message || 'Không thể lưu đơn giá điện nước');
@@ -237,21 +226,27 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
 
   const handleDeleteItem = (item: GiaDienNuocItem) => {
     showConfirm(
-      `Bạn có chắc chắn muốn xóa mốc giá ngày ${formatDateVN(item.NgayApDung)} (${item.TenPhamVi}) không? Nếu mốc giá đã gắn với Hóa đơn hoặc Hợp đồng, hệ thống sẽ chuyển vào mục Lưu trữ để bảo toàn lịch sử; nếu chưa gắn dữ liệu nào sẽ xóa vĩnh viễn.`,
-      'Xác nhận xóa / lưu trữ mốc giá',
+      `Bạn có chắc chắn muốn xóa vĩnh viễn mốc giá ngày ${formatDateVN(item.NgayApDung)} (${item.TenPhamVi}) không? Hệ thống chỉ cho phép xóa khi mốc giá chưa gắn với hóa đơn hoặc hợp đồng nào và không phải mốc giá chung duy nhất.`,
+      'Xác nhận xóa mốc giá điện nước',
       async () => {
         try {
           const res = await dienNuocService.deleteGia(item.MaGia);
           if (res.success) {
-            const isSoft = res.data?.mode === 'soft';
-            showSuccess(
-              res.message ||
-                (isSoft
-                  ? 'Đã chuyển mốc đơn giá sang mục Lưu trữ!'
-                  : 'Đã xóa vĩnh viễn mốc đơn giá thành công!')
-            );
+            showSuccess(res.message || 'Đã xóa mốc đơn giá thành công!');
             if (editingId === item.MaGia) resetForm();
             fetchGia();
+          } else if (
+            res.status === 409 ||
+            res.code === 'REFERENTIAL_CONFLICT' ||
+            res.code === 'LAST_GLOBAL_PRICE'
+          ) {
+            setConflictModal({
+              item,
+              message:
+                res.message ||
+                'Không thể xóa mốc đơn giá này vì đang gắn với dữ liệu nghiệp vụ hoặc là mốc giá chung duy nhất.',
+              isLastGlobal: res.code === 'LAST_GLOBAL_PRICE',
+            });
           } else {
             showError(res.message || 'Không thể xóa mốc giá này');
           }
@@ -259,45 +254,26 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
           showError('Lỗi kết nối máy chủ');
         }
       },
-      'Xác nhận',
+      'Xác nhận xóa',
       'Hủy'
     );
   };
 
-  const handleRestoreItem = (item: GiaDienNuocItem) => {
-    showConfirm(
-      `Bạn muốn khôi phục mốc giá ngày ${formatDateVN(item.NgayApDung)} (${item.TenPhamVi}) về danh sách đang hoạt động?`,
-      'Xác nhận khôi phục mốc giá',
-      async () => {
-        try {
-          setRestoringId(item.MaGia);
-          const res = await dienNuocService.restoreGia(item.MaGia);
-          if (res.success) {
-            showSuccess(res.message || 'Đã khôi phục mốc giá điện nước thành công!');
-            fetchGia();
-          } else {
-            showError(res.message || 'Không thể khôi phục mốc giá này');
-          }
-        } catch {
-          showError('Lỗi kết nối máy chủ');
-        } finally {
-          setRestoringId(null);
-        }
-      },
-      'Khôi phục',
-      'Hủy'
-    );
+  const handlePrepareNewPriceFromConflict = () => {
+    if (!conflictModal) return;
+    const item = conflictModal.item;
+    setEditingId(null);
+    setFormScope(item.MaKhu === null ? 'GLOBAL' : String(item.MaKhu));
+    setGiaDien(cleanDecimal(item.GiaDien));
+    setGiaNuoc(cleanDecimal(item.GiaNuoc));
+    setNgayApDung(getTodayYmd());
+    setGhiChu('');
+    setErrors({});
+    setConflictModal(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const renderPriceStatusBadge = (item: GiaDienNuocItem) => {
-    if (item.DeletedAt) {
-      return (
-        <span className="inline-block px-3 py-1 rounded-full bg-slate-200 text-slate-700 text-xs font-bold whitespace-nowrap">
-          Đã lưu trữ
-        </span>
-      );
-    }
-
     const today = getTodayYmd();
     if (item.NgayApDung > today) {
       return (
@@ -351,7 +327,9 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
               {formatDateVN(giaHienTai.NgayApDung)}
             </p>
             {giaHienTai.GhiChu && (
-              <p className="text-[11px] text-slate-600 mt-0.5">{giaHienTai.GhiChu}</p>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                {giaHienTai.GhiChu}
+              </p>
             )}
           </div>
           <div className="flex items-center gap-4 text-sm font-extrabold">
@@ -365,7 +343,7 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
         </div>
       )}
 
-      {/* Biểu mẫu Cập nhật / Thêm mốc giá mới */}
+      {/* Biểu mẫu Cập nhật / Thêm mốc giá mới (ẩn MaGia nội bộ) */}
       <form
         onSubmit={handleSubmit}
         noValidate
@@ -374,7 +352,7 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm sm:text-base font-bold text-slate-900">
             {editingId
-              ? `Chỉnh sửa mốc giá #${editingId} (ngày ${formatDateVN(ngayApDung)})`
+              ? `Chỉnh sửa mốc giá áp dụng từ ngày ${formatDateVN(ngayApDung)}`
               : 'Thiết lập mốc đơn giá Điện Nước mới'}
           </h2>
           {editingId && (
@@ -511,38 +489,12 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
         </div>
       </form>
 
-      {/* Bộ lọc tab & phạm vi cho Lịch sử đơn giá */}
+      {/* Bộ lọc phạm vi & Bảng Lịch sử đơn giá */}
       <div className="mt-8 space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-3">
-            <h3 className="text-sm sm:text-base font-bold text-slate-900">
-              Lịch Sử Biến Động Đơn Giá ({lichSuGia.length})
-            </h3>
-            <div className="inline-flex items-center gap-1.5 bg-slate-100 p-1 rounded-full">
-              <button
-                type="button"
-                onClick={() => setViewTab('active')}
-                className={`px-3.5 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
-                  viewTab === 'active'
-                    ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Đang hoạt động
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewTab('archived')}
-                className={`px-3.5 py-1 rounded-full text-xs font-bold transition cursor-pointer ${
-                  viewTab === 'archived'
-                    ? 'bg-slate-800 text-white shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                Lưu trữ
-              </button>
-            </div>
-          </div>
+          <h3 className="text-sm sm:text-base font-bold text-slate-900">
+            Lịch Sử Biến Động Đơn Giá ({lichSuGia.length})
+          </h3>
 
           <select
             value={filterMaKhu}
@@ -565,113 +517,139 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
           </div>
         ) : lichSuGia.length === 0 ? (
           <div className="p-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300 text-xs text-slate-600">
-            {viewTab === 'archived'
-              ? 'Chưa có mốc đơn giá nào trong mục Lưu trữ.'
-              : 'Chưa có mốc đơn giá nào phù hợp với bộ lọc hiện tại.'}
+            Chưa có mốc đơn giá nào phù hợp với bộ lọc hiện tại.
           </div>
         ) : (
           <div className="overflow-x-auto rounded-2xl border border-slate-200 shadow-xs">
             <table className="w-full text-left border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase tracking-wider">
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">Phạm Vi</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">Đơn Giá Điện</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">Đơn Giá Nước</th>
-                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">Ngày Áp Dụng & Ghi Chú</th>
-                  <th className="py-3.5 px-4 font-bold text-center whitespace-nowrap">Trạng Thái</th>
-                  <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">Thao Tác</th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                    Phạm Vi
+                  </th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                    Đơn Giá Điện
+                  </th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                    Đơn Giá Nước
+                  </th>
+                  <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                    Ngày Áp Dụng & Ghi Chú
+                  </th>
+                  <th className="py-3.5 px-4 font-bold text-center whitespace-nowrap">
+                    Trạng Thái
+                  </th>
+                  <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">
+                    Thao Tác
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-200 text-xs">
-                {lichSuGia.map((item) => {
-                  const isArchived = Boolean(item.DeletedAt);
-                  return (
-                    <tr
-                      key={item.MaGia}
-                      className={`transition ${
-                        isArchived
-                          ? 'bg-slate-50/70 hover:bg-slate-100/70'
-                          : 'hover:bg-slate-50/80'
-                      }`}
-                    >
-                      <td className="py-4 px-4 whitespace-nowrap">
-                        {item.MaKhu === null ? (
-                          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">
-                            Toàn hệ thống
-                          </span>
-                        ) : (
-                          <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#00FFCC]/30 text-slate-900 border border-teal-300">
-                            {item.TenKhu || item.TenPhamVi}
-                          </span>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 font-bold text-amber-700 whitespace-nowrap">
-                        {formatVND(item.GiaDien)} / kWh
-                      </td>
-                      <td className="py-4 px-4 font-bold text-sky-700 whitespace-nowrap">
-                        {formatVND(item.GiaNuoc)} / m³
-                      </td>
-                      <td className="py-4 px-4">
-                        <div className="font-semibold text-slate-800">
-                          {formatDateVN(item.NgayApDung)}
+                {lichSuGia.map((item) => (
+                  <tr
+                    key={item.MaGia}
+                    className="hover:bg-slate-50/80 transition"
+                  >
+                    <td className="py-4 px-4 whitespace-nowrap">
+                      {item.MaKhu === null ? (
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">
+                          Toàn hệ thống
+                        </span>
+                      ) : (
+                        <span className="inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-[#00FFCC]/30 text-slate-900 border border-teal-300">
+                          {item.TenKhu || item.TenPhamVi}
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-4 px-4 font-bold text-amber-700 whitespace-nowrap">
+                      {formatVND(item.GiaDien)} / kWh
+                    </td>
+                    <td className="py-4 px-4 font-bold text-sky-700 whitespace-nowrap">
+                      {formatVND(item.GiaNuoc)} / m³
+                    </td>
+                    <td className="py-4 px-4">
+                      <div className="font-semibold text-slate-800">
+                        {formatDateVN(item.NgayApDung)}
+                      </div>
+                      {item.GhiChu && (
+                        <div className="text-[11px] text-slate-500 mt-0.5">
+                          {item.GhiChu}
                         </div>
-                        {item.GhiChu && (
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            {item.GhiChu}
-                          </div>
-                        )}
-                        {isArchived && item.DeletedAt && (
-                          <div className="text-[11px] text-slate-500 mt-0.5">
-                            Lưu trữ: {formatArchivedDate(item.DeletedAt)}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-4 px-4 text-center whitespace-nowrap">
-                        {renderPriceStatusBadge(item)}
-                      </td>
-                      <td className="py-4 px-4 text-right whitespace-nowrap">
-                        {!item.CoTheChinhSua ? (
-                          <span className="text-[11px] font-semibold text-slate-400 italic">
-                            Chỉ Chủ trọ sửa
-                          </span>
-                        ) : isArchived ? (
+                      )}
+                    </td>
+                    <td className="py-4 px-4 text-center whitespace-nowrap">
+                      {renderPriceStatusBadge(item)}
+                    </td>
+                    <td className="py-4 px-4 text-right whitespace-nowrap">
+                      {!item.CoTheChinhSua ? (
+                        <span className="text-[11px] font-semibold text-slate-400 italic">
+                          Chỉ Chủ trọ sửa
+                        </span>
+                      ) : (
+                        <div className="inline-flex items-center gap-2">
                           <button
                             type="button"
-                            disabled={restoringId === item.MaGia}
-                            onClick={() => handleRestoreItem(item)}
-                            className="px-4 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer disabled:opacity-60"
+                            onClick={() => handleEditItem(item)}
+                            className="px-3.5 py-1.5 rounded-xl bg-white hover:bg-[#00FFCC]/20 text-slate-800 border border-slate-300 text-xs font-bold cursor-pointer"
                           >
-                            {restoringId === item.MaGia
-                              ? 'Đang khôi phục...'
-                              : 'Khôi phục'}
+                            Sửa
                           </button>
-                        ) : (
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => handleEditItem(item)}
-                              className="px-3.5 py-1.5 rounded-xl bg-amber-100 text-amber-800 text-xs font-bold hover:bg-amber-200 cursor-pointer"
-                            >
-                              Sửa
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteItem(item)}
-                              className="px-3.5 py-1.5 rounded-xl bg-red-100 text-red-700 text-xs font-bold hover:bg-red-200 cursor-pointer"
-                            >
-                              Xóa
-                            </button>
-                          </div>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteItem(item)}
+                            className="px-3.5 py-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold cursor-pointer"
+                          >
+                            Xóa
+                          </button>
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                ))}
               </tbody>
             </table>
           </div>
         )}
       </div>
+
+      {/* Hộp thoại xử lý 409 Conflict — giải thích ràng buộc & gợi ý tạo mốc giá mới */}
+      {conflictModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-500/40 backdrop-blur-[2px] p-4">
+          <div className="bg-white border border-amber-200 rounded-3xl max-w-md w-full p-6 shadow-xl space-y-4">
+            <div className="space-y-1.5">
+              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">
+                {conflictModal.isLastGlobal
+                  ? 'Mốc giá mặc định duy nhất'
+                  : 'Đang có dữ liệu liên kết'}
+              </span>
+              <h3 className="text-base font-bold text-slate-900">
+                Không thể xóa mốc giá ngày{' '}
+                {formatDateVN(conflictModal.item.NgayApDung)}
+              </h3>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                {conflictModal.message}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 pt-3 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setConflictModal(null)}
+                className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                Đóng
+              </button>
+              <button
+                type="button"
+                onClick={handlePrepareNewPriceFromConflict}
+                className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer"
+              >
+                Tạo mốc giá mới
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </main>
   );
 }

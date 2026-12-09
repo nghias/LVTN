@@ -9,18 +9,33 @@ import {
   ThongBaoReplyItem,
 } from "@/types/thongBao.type";
 
-// Quản lý 1 kết nối Socket duy nhất (Singleton) để tránh lỗi ngắt kết nối sớm khi re-render/StrictMode
+// Quản lý 1 kết nối Socket duy nhất (Singleton) để tránh ngắt kết nối sớm khi re-render/StrictMode
 let sharedSocket: Socket | null = null;
 let currentJoinedRoom: number | null = null;
+let latestRequestedMaND: number | undefined = undefined;
 
 export const resolveCurrentMaND = (userId?: number): number | undefined => {
-  if (userId) return userId;
+  if (userId && Number(userId) > 0) return Number(userId);
   if (typeof window !== "undefined") {
     try {
-      const token = localStorage.getItem("token");
-      if (token) {
-        const payload = JSON.parse(atob(token.split(".")[1]));
-        return Number(payload.maND ?? payload.MaND);
+      const token =
+        localStorage.getItem("accessToken") ||
+        localStorage.getItem("token") ||
+        sessionStorage.getItem("accessToken") ||
+        sessionStorage.getItem("token");
+
+      if (token && token !== "undefined" && token !== "null") {
+        const parts = token.split(".");
+        if (parts.length === 3) {
+          const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+          const padded = base64.padEnd(
+            base64.length + ((4 - (base64.length % 4)) % 4),
+            "="
+          );
+          const payload = JSON.parse(atob(padded));
+          const parsedId = Number(payload.maND ?? payload.MaND);
+          if (Number.isInteger(parsedId) && parsedId > 0) return parsedId;
+        }
       }
     } catch {
       // Bỏ qua lỗi giải mã token
@@ -31,27 +46,37 @@ export const resolveCurrentMaND = (userId?: number): number | undefined => {
 
 export const getSharedSocket = (userId?: number): Socket => {
   const activeMaND = resolveCurrentMaND(userId);
-  const rawUrl = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000";
-  const socketUrl = rawUrl.replace(/\/api\/?$/, "");
+  if (activeMaND) {
+    latestRequestedMaND = activeMaND;
+  }
+
+  const rawUrl =
+    process.env.NEXT_PUBLIC_SOCKET_URL ||
+    process.env.NEXT_PUBLIC_API_URL ||
+    "http://localhost:5000";
+  const socketUrl = rawUrl.replace(/\/api(\/v\d+)?\/?$/, "").replace(/\/+$/, "");
 
   if (!sharedSocket) {
     sharedSocket = io(socketUrl, {
       withCredentials: true,
-      // Ưu tiên polling trước rồi nâng cấp lên websocket giúp tránh cảnh báo đóng kết nối sớm
       transports: ["polling", "websocket"],
+      auth: activeMaND ? { maND: activeMaND } : undefined,
       query: activeMaND ? { maND: String(activeMaND) } : undefined,
     });
 
     sharedSocket.on("connect", () => {
-      const maND = resolveCurrentMaND(userId);
+      const maND = resolveCurrentMaND(latestRequestedMaND);
       if (maND) {
         sharedSocket?.emit("join_user_room", maND);
         currentJoinedRoom = maND;
       }
     });
-  } else if (activeMaND && sharedSocket.connected && currentJoinedRoom !== activeMaND) {
-    sharedSocket.emit("join_user_room", activeMaND);
-    currentJoinedRoom = activeMaND;
+  } else if (activeMaND) {
+    sharedSocket.auth = { maND: activeMaND };
+    if (sharedSocket.connected && currentJoinedRoom !== activeMaND) {
+      sharedSocket.emit("join_user_room", activeMaND);
+      currentJoinedRoom = activeMaND;
+    }
   }
 
   return sharedSocket;
@@ -60,31 +85,33 @@ export const getSharedSocket = (userId?: number): Socket => {
 export const formatTimeAgo = (dateStr: string) => {
   if (!dateStr) return "";
 
-  const rawDate = new Date(dateStr);
+  const trimmed = String(dateStr).trim();
+
+  // Chuỗi DATETIME thuần từ TiDB (đã ép session +07:00) không kèm Z/offset -> hiển thị trực tiếp tránh lệch +7h
+  const naiveMatch = trimmed.match(
+    /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/
+  );
+  if (naiveMatch && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(trimmed)) {
+    const [, yyyy, mm, dd, hh, min] = naiveMatch;
+    return `${hh}:${min} ${dd}/${mm}/${yyyy}`;
+  }
+
+  const rawDate = new Date(trimmed);
   if (isNaN(rawDate.getTime())) return dateStr;
 
-  // Cộng bù 7 tiếng (7 * 60 * 60 * 1000 ms) do TiDB lưu giờ UTC
-  const SEVEN_HOURS_MS = 7 * 60 * 60 * 1000;
-  const adjustedTime = rawDate.getTime() + SEVEN_HOURS_MS;
-
-  const finalDate =
-    adjustedTime <= Date.now() + 60 * 1000
-      ? new Date(adjustedTime)
-      : rawDate;
-
-  return finalDate.toLocaleDateString("vi-VN", {
+  return rawDate.toLocaleString("vi-VN", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
+    timeZone: "Asia/Ho_Chi_Minh",
   });
 };
 
 export const getRoleBadge = (quyen?: string) => {
   switch (quyen) {
     case "ChuTro":
-    case "Admin":
       return "Chủ trọ";
     case "QuanLy":
       return "Quản lý cơ sở";
@@ -159,23 +186,25 @@ export default function ThongBaoDetailModal({
       const rootId = Number(payload.rootMaTB);
       if (rootId !== maTB) return;
 
+      let nextCount: number | null = null;
       setSelectedNoti((prev) => {
         if (!prev || prev.MaTB !== rootId) return prev;
         const exists = prev.dsPhanHoi.some(
-          (r) => r.MaTB === payload.phanHoi.MaTB,
+          (r) => r.MaTB === payload.phanHoi.MaTB
         );
         if (exists) return prev;
 
         const updatedReplies = [...prev.dsPhanHoi, payload.phanHoi];
-        if (onReplyCountChange) {
-          onReplyCountChange(rootId, updatedReplies.length);
-        }
-
+        nextCount = updatedReplies.length;
         return {
           ...prev,
           dsPhanHoi: updatedReplies,
         };
       });
+
+      if (nextCount !== null && onReplyCountChange) {
+        onReplyCountChange(rootId, nextCount);
+      }
     };
 
     const handleDeleteNoti = ({ MaTB }: { MaTB: number }) => {
@@ -203,8 +232,11 @@ export default function ThongBaoDetailModal({
       setReplyError("");
       const newReply = await thongBaoService.traLoiThongBao(
         selectedNoti.MaTB,
-        replyText.trim(),
+        replyText.trim()
       );
+
+      let nextCount: number | null = null;
+      const rootId = selectedNoti.MaTB;
 
       setSelectedNoti((prev) => {
         if (!prev) return null;
@@ -212,16 +244,17 @@ export default function ThongBaoDetailModal({
         const updatedReplies = exists
           ? prev.dsPhanHoi
           : [...prev.dsPhanHoi, newReply];
-
-        if (onReplyCountChange) {
-          onReplyCountChange(prev.MaTB, updatedReplies.length);
-        }
+        nextCount = updatedReplies.length;
 
         return {
           ...prev,
           dsPhanHoi: updatedReplies,
         };
       });
+
+      if (nextCount !== null && onReplyCountChange) {
+        onReplyCountChange(rootId, nextCount);
+      }
 
       setReplyText("");
     } catch (err: unknown) {
@@ -236,13 +269,13 @@ export default function ThongBaoDetailModal({
   if (!maTB && !detailLoading && !selectedNoti) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
       <div className="bg-white w-full max-w-lg rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]">
         {/* Header Modal */}
         <div className="px-5 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900">
+              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
                 {selectedNoti?.TenLTB || "Chi tiết thông báo"}
               </span>
               {selectedNoti?.SoNguoiNhan !== undefined && (
@@ -258,7 +291,8 @@ export default function ThongBaoDetailModal({
           <button
             type="button"
             onClick={onClose}
-            className="w-8 h-8 rounded-full bg-slate-200/70 hover:bg-slate-300 flex items-center justify-center text-slate-700 text-xs font-bold cursor-pointer shrink-0"
+            aria-label="Đóng cửa sổ"
+            className="w-8 h-8 rounded-full bg-slate-200/70 hover:bg-slate-300 flex items-center justify-center text-slate-700 text-xs font-bold cursor-pointer shrink-0 transition"
           >
             ✕
           </button>
@@ -354,7 +388,7 @@ export default function ThongBaoDetailModal({
               <button
                 type="submit"
                 disabled={sendingReply || !replyText.trim()}
-                className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-teal-300 disabled:opacity-50 text-slate-900 text-xs font-bold shrink-0 cursor-pointer transition"
+                className="px-4 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shrink-0 cursor-pointer transition"
               >
                 {sendingReply ? "Đang gửi..." : "Gửi"}
               </button>

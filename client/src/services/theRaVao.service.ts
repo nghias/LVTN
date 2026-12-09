@@ -1,8 +1,26 @@
 // client/src/services/theRaVao.service.ts
-const RAW_API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "https://lvtn-mvac.onrender.com/api";
-const API_ROOT = RAW_API_URL.replace(/\/auth\/?$/, "").replace(/\/+$/, "");
+const RAW_API_URL = (
+  process.env.NEXT_PUBLIC_API_URL || "https://lvtn-mvac.onrender.com/api"
+)
+  .replace(/\/auth\/?$/, "")
+  .replace(/\/+$/, "");
+
+const API_ROOT = RAW_API_URL.endsWith("/api")
+  ? RAW_API_URL
+  : `${RAW_API_URL}/api`;
+
 const BASE_URL = `${API_ROOT}/the-ra-vao`;
+
+export type TrangThaiTheRaVao =
+  | "HoatDong"
+  | "ChoCapLai"
+  | "BiKhoa"
+  | "ThuHoi";
+
+export interface TheRaVaoServiceError extends Error {
+  httpStatus?: number;
+  code?: string;
+}
 
 export interface KhuTroSimple {
   MaKhu: number;
@@ -12,13 +30,14 @@ export interface KhuTroSimple {
 export interface TheRaVaoItem {
   MaThe: number;
   MaND: number;
-  MaUID: string | null;
   NgayTao: string;
-  TrangThai: "HoatDong" | "ChoCapLai" | "BiKhoa" | "ThuHoi" | string;
+  TrangThai: TrangThaiTheRaVao | string;
   GhiChu: string | null;
+  DaMaHoa?: boolean;
+  SoLuotQuet?: number;
+  CoTheXoa?: boolean;
   HoTen: string;
   SDT?: string | null;
-  CCCD?: string | null;
   MaPhong?: number | null;
   TenPhong?: string | null;
   MaKhu?: number | null;
@@ -30,7 +49,6 @@ export interface NguoiChuaCoTheItem {
   MaND: number;
   HoTen: string;
   SDT: string | null;
-  CCCD: string | null;
   MaPhong: number | null;
   TenPhong: string | null;
   MaKhu: number | null;
@@ -41,7 +59,7 @@ export interface NguoiChuaCoTheItem {
 export interface LichSuTheItem {
   MaLS: number;
   MaThe: number;
-  MaUID?: string | null;
+  ThoiGianQuet?: string;
   NgayQuetThe: string;
   GioQuetThe: string;
   MaND?: number;
@@ -74,14 +92,29 @@ export interface PhienGhiStatus {
   result: {
     maThe: number;
     maND: number;
-    uid: string;
     trangThai: string;
+    daMaHoa?: boolean;
   } | null;
+}
+
+function buildServiceError(
+  message: string,
+  httpStatus?: number,
+  code?: string
+): TheRaVaoServiceError {
+  const err = new Error(message) as TheRaVaoServiceError;
+  err.httpStatus = httpStatus;
+  if (code) err.code = code;
+  return err;
 }
 
 async function request(path: string, options?: RequestInit) {
   const token =
-    typeof window !== "undefined" ? localStorage.getItem("accessToken") : null;
+    typeof window !== "undefined"
+      ? localStorage.getItem("accessToken") ||
+        localStorage.getItem("token") ||
+        sessionStorage.getItem("token")
+      : null;
 
   const res = await fetch(`${BASE_URL}${path}`, {
     ...options,
@@ -95,14 +128,20 @@ async function request(path: string, options?: RequestInit) {
   });
 
   const json = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(json?.message || `Lỗi máy chủ (${res.status})`);
+  if (!res.ok || json?.success === false) {
+    throw buildServiceError(
+      json?.message || `Lỗi máy chủ (${res.status})`,
+      res.status,
+      json?.code
+    );
   }
   return json;
 }
 
 export const theRaVaoService = {
-  // Người thuê
+  // =========================================================
+  // NGƯỜI THUÊ & MỞ CỔNG NFC
+  // =========================================================
   getTheCuaToi: (
     params?: { tuNgay?: string; denNgay?: string },
     options?: { silent?: boolean }
@@ -122,7 +161,15 @@ export const theRaVaoService = {
       body: JSON.stringify(payload),
     }),
 
-  // Chủ trọ & Quản lý
+  moCuaBangNFC: (maMoCua: string) =>
+    request("/nfc/mo-cua", {
+      method: "POST",
+      body: JSON.stringify({ maMoCua }),
+    }),
+
+  // =========================================================
+  // CHỦ TRỌ & QUẢN LÝ
+  // =========================================================
   getLichSuRaVao: (
     params?: {
       maKhu?: string;
@@ -158,12 +205,6 @@ export const theRaVaoService = {
   anCanhBaoAnNinh: (alertId: number) =>
     request(`/canh-bao/${alertId}`, {
       method: "DELETE",
-    }),
-
-  moCuaBangNFC: (maMoCua: string) =>
-    request("/nfc/mo-cua", {
-      method: "POST",
-      body: JSON.stringify({ maMoCua }),
     }),
 
   getDanhSachThe: (params?: {
@@ -212,6 +253,29 @@ export const theRaVaoService = {
       body: JSON.stringify({ lyDo }),
     }),
 
+  thuHoiThe: (maThe: number, lyDo?: string) =>
+    request(`/${maThe}/thu-hoi`, {
+      method: "PATCH",
+      body: JSON.stringify({ lyDo }),
+    }),
+
+  moKhoaThe: (maThe: number, lyDo?: string) =>
+    request(`/${maThe}/mo-khoa`, {
+      method: "PATCH",
+      body: JSON.stringify({ lyDo }),
+    }),
+
+  capNhatTrangThaiThe: (
+    maThe: number,
+    trangThai: "HoatDong" | "BiKhoa" | "ThuHoi",
+    lyDo?: string
+  ) =>
+    request(`/${maThe}/trang-thai`, {
+      method: "PATCH",
+      body: JSON.stringify({ trangThai, lyDo }),
+    }),
+
+  // Safe Delete -> trả 409 Conflict nếu thẻ đang HoatDong/ChoCapLai hoặc đã có LichSuThe
   xoaThe: (maThe: number) =>
     request(`/${maThe}`, {
       method: "DELETE",

@@ -5,16 +5,8 @@ const AnhPhongModel = require('./anhPhong.model');
 const VALID_ROOM_STATUSES = ['Trong', 'DaDatCoc', 'DangThue', 'BaoTri'];
 
 const PHONG_COLUMNS = `
-  MaPhong, MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa,
-  TrangThai, CreatedAt, UpdatedAt, DeletedAt
+  MaPhong, MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa, TrangThai
 `;
-
-function buildStatusCondition(status = 'active', alias = '') {
-  const prefix = alias ? `${alias}.` : '';
-  if (status === 'archived') return `${prefix}DeletedAt IS NOT NULL`;
-  if (status === 'all') return '1 = 1';
-  return `${prefix}DeletedAt IS NULL`;
-}
 
 function parseSoNguoiToiDa(value, { required = false, defaultValue = 2 } = {}) {
   if (value === undefined || value === null || String(value).trim() === '') {
@@ -29,62 +21,52 @@ function parseSoNguoiToiDa(value, { required = false, defaultValue = 2 } = {}) {
 
 const PhongTroModel = {
   // 1. Lấy danh sách phòng theo danh sách MaKhu (dùng cho quản lý)
-  getListByFilters: async ({
-    maKhuIds = [],
-    trangThai,
-    keyword,
-    status = 'active',
-  } = {}) => {
+  getListByFilters: async ({ maKhuIds = [], trangThai, keyword } = {}) => {
     if (!maKhuIds || maKhuIds.length === 0) return [];
     const placeholders = maKhuIds.map(() => '?').join(',');
     let sql = `
       SELECT ${PHONG_COLUMNS}
       FROM Phong
       WHERE MaKhu IN (${placeholders})
-        AND ${buildStatusCondition(status)}
     `;
     const params = maKhuIds.map(Number);
 
     if (trangThai && VALID_ROOM_STATUSES.includes(trangThai)) {
-      sql += ` AND TrangThai = ? `;
+      sql += ` AND TrangThai = ?`;
       params.push(trangThai);
     }
     if (keyword && String(keyword).trim() !== '') {
-      sql += ` AND TenPhong LIKE ? `;
+      sql += ` AND TenPhong LIKE ?`;
       params.push(`%${String(keyword).trim()}%`);
     }
 
-    sql += ` ORDER BY MaKhu ASC, TenPhong ASC `;
+    sql += ` ORDER BY MaKhu ASC, TenPhong ASC`;
     const [rows] = await db.execute(sql, params);
     return rows;
   },
 
   // 2. Lấy tất cả phòng thuộc 1 danh sách MaKhu
-  getByMaKhuIds: async (maKhuIds = [], { status = 'active' } = {}) => {
+  getByMaKhuIds: async (maKhuIds = []) => {
     if (!maKhuIds || maKhuIds.length === 0) return [];
     const placeholders = maKhuIds.map(() => '?').join(',');
     const sql = `
       SELECT ${PHONG_COLUMNS}
       FROM Phong
       WHERE MaKhu IN (${placeholders})
-        AND ${buildStatusCondition(status)}
       ORDER BY MaKhu ASC, TenPhong ASC
     `;
     const [rows] = await db.execute(sql, maKhuIds.map(Number));
     return rows;
   },
 
-  // 3. PUBLIC: Lấy phòng CÒN TRỐNG và ĐANG ĐƯỢC CỌC thuộc các khu đang hoạt động
+  // 3. PUBLIC: Lấy phòng CÒN TRỐNG và ĐANG ĐƯỢC CỌC thuộc các cơ sở đang hoạt động
   getPublicListByFilters: async () => {
     const sql = `
       SELECT
-        p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.SoNguoiToiDa,
-        p.TrangThai, p.CreatedAt, p.UpdatedAt, p.DeletedAt
+        p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.SoNguoiToiDa, p.TrangThai
       FROM Phong p
       INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
-      WHERE p.DeletedAt IS NULL
-        AND k.DeletedAt IS NULL
-        AND k.TrangThai = 'HoatDong'
+      WHERE k.TrangThai = 'HoatDong'
         AND p.TrangThai IN ('Trong', 'DaDatCoc')
       ORDER BY (p.TrangThai = 'Trong') DESC, p.MaKhu ASC, p.MaPhong DESC
     `;
@@ -95,7 +77,7 @@ const PhongTroModel = {
   // 4. Lấy toàn bộ phòng đang mở cho trang Home
   getAllPublicRooms: async () => PhongTroModel.getPublicListByFilters(),
 
-  // 5. Lấy bảng giá điện nước đang hiệu lực (ưu tiên theo MaKhu nếu truyền vào, chỉ lấy NgayApDung <= CURDATE(), có fallback an toàn)
+  // 5. Lấy bảng giá điện nước đang hiệu lực (ưu tiên theo MaKhu, chỉ lấy NgayApDung <= CURDATE(), có fallback)
   getLatestGiaDienNuoc: async (maKhu = null) => {
     const targetMaKhu =
       maKhu !== null && maKhu !== undefined && maKhu !== '' && maKhu !== 'ALL'
@@ -111,8 +93,7 @@ const PhongTroModel = {
         `SELECT MaGia, MaKhu, GiaDien, GiaNuoc,
                 DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung, GhiChu
          FROM GiaDienNuoc
-         WHERE DeletedAt IS NULL
-           AND NgayApDung <= CURDATE()
+         WHERE NgayApDung <= CURDATE()
            AND (MaKhu = ? OR MaKhu IS NULL)
          ORDER BY (MaKhu IS NOT NULL) DESC, NgayApDung DESC, MaGia DESC
          LIMIT 1`,
@@ -124,8 +105,7 @@ const PhongTroModel = {
         `SELECT MaGia, MaKhu, GiaDien, GiaNuoc,
                 DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung, GhiChu
          FROM GiaDienNuoc
-         WHERE DeletedAt IS NULL
-           AND (MaKhu = ? OR MaKhu IS NULL)
+         WHERE (MaKhu = ? OR MaKhu IS NULL)
          ORDER BY (MaKhu IS NOT NULL) DESC, NgayApDung ASC, MaGia ASC
          LIMIT 1`,
         [validKhu]
@@ -137,8 +117,7 @@ const PhongTroModel = {
       `SELECT MaGia, MaKhu, GiaDien, GiaNuoc,
               DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung, GhiChu
        FROM GiaDienNuoc
-       WHERE DeletedAt IS NULL
-         AND NgayApDung <= CURDATE()
+       WHERE NgayApDung <= CURDATE()
        ORDER BY (MaKhu IS NULL) DESC, NgayApDung DESC, MaGia DESC
        LIMIT 1`
     );
@@ -148,7 +127,6 @@ const PhongTroModel = {
       `SELECT MaGia, MaKhu, GiaDien, GiaNuoc,
               DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung, GhiChu
        FROM GiaDienNuoc
-       WHERE DeletedAt IS NULL
        ORDER BY (MaKhu IS NULL) DESC, NgayApDung ASC, MaGia ASC
        LIMIT 1`
     );
@@ -156,49 +134,40 @@ const PhongTroModel = {
   },
 
   // 6. Lấy chi tiết 1 phòng theo MaPhong
-  getById: async (maPhong, { includeDeleted = true } = {}) => {
-    const deletedCond = includeDeleted ? '' : 'AND DeletedAt IS NULL';
+  getById: async (maPhong, conn = db) => {
     const sql = `
       SELECT ${PHONG_COLUMNS}
       FROM Phong
-      WHERE MaPhong = ? ${deletedCond}
+      WHERE MaPhong = ?
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [Number(maPhong)]);
+    const [rows] = await conn.execute(sql, [Number(maPhong)]);
     return rows[0] || null;
   },
 
-  // 7. Đếm tổng số phòng trong 1 Khu trọ (mặc định chỉ đếm phòng đang hoạt động)
-  countByMaKhu: async (maKhu, { status = 'active' } = {}) => {
+  // 7. Đếm tổng số phòng trong 1 Khu trọ
+  countByMaKhu: async (maKhu, conn = db) => {
     const sql = `
       SELECT COUNT(*) AS total
       FROM Phong
       WHERE MaKhu = ?
-        AND ${buildStatusCondition(status)}
     `;
-    const [rows] = await db.execute(sql, [Number(maKhu)]);
+    const [rows] = await conn.execute(sql, [Number(maKhu)]);
     return Number(rows[0]?.total || 0);
   },
 
-  // 8. Kiểm tra trùng tên phòng trong cùng 1 Khu trọ (khớp UK(MaKhu, TenPhong, ActiveKey))
-  checkDuplicateTenPhong: async (
-    maKhu,
-    tenPhong,
-    excludeMaPhong = null,
-    { includeDeleted = false } = {}
-  ) => {
+  // 8. Kiểm tra trùng tên phòng trong cùng 1 Khu trọ (khớp UK(MaKhu, TenPhong))
+  checkDuplicateTenPhong: async (maKhu, tenPhong, excludeMaPhong = null) => {
     let sql = `
       SELECT MaPhong
       FROM Phong
-      WHERE MaKhu = ? AND LOWER(TRIM(TenPhong)) = LOWER(TRIM(?))
+      WHERE MaKhu = ?
+        AND LOWER(TRIM(TenPhong)) = LOWER(TRIM(?))
     `;
     const params = [Number(maKhu), String(tenPhong || '').trim()];
 
-    if (!includeDeleted) {
-      sql += ` AND DeletedAt IS NULL `;
-    }
     if (excludeMaPhong !== null && excludeMaPhong !== undefined) {
-      sql += ` AND MaPhong != ? `;
+      sql += ` AND MaPhong != ?`;
       params.push(Number(excludeMaPhong));
     }
 
@@ -210,7 +179,7 @@ const PhongTroModel = {
   // 9. Lấy danh sách phòng của người thuê (đồng bộ điều kiện NgayDi IS NULL OR NgayDi > CURDATE())
   getPhongCuaNguoiThue: async (maND) => {
     const sqlActive = `
-      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, p.DeletedAt, k.TenKhu
+      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, k.TenKhu
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       INNER JOIN Phong p ON hdt.MaPhong = p.MaPhong
@@ -226,7 +195,7 @@ const PhongTroModel = {
     }
 
     const sqlAll = `
-      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, p.DeletedAt, k.TenKhu
+      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, k.TenKhu
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       INNER JOIN Phong p ON hdt.MaPhong = p.MaPhong
@@ -274,7 +243,7 @@ const PhongTroModel = {
     return result.insertId;
   },
 
-  // 11. Cập nhật thông tin phòng (chỉ áp dụng phòng chưa lưu trữ)
+  // 11. Cập nhật thông tin phòng
   update: async (
     maPhong,
     { MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa, TrangThai },
@@ -302,7 +271,6 @@ const PhongTroModel = {
           SoNguoiToiDa = COALESCE(?, SoNguoiToiDa),
           TrangThai = COALESCE(?, TrangThai)
       WHERE MaPhong = ?
-        AND DeletedAt IS NULL
     `;
     const [result] = await conn.execute(sql, [
       Number(MaKhu),
@@ -313,6 +281,20 @@ const PhongTroModel = {
       validStatus,
       Number(maPhong),
     ]);
+    return result.affectedRows > 0;
+  },
+
+  // 12. Đổi nhanh trạng thái phòng (Trong | BaoTri | DaDatCoc | DangThue)
+  updateTrangThai: async (maPhong, trangThai, conn = db) => {
+    if (!VALID_ROOM_STATUSES.includes(trangThai)) {
+      throw new Error('Trạng thái phòng không hợp lệ!');
+    }
+    const sql = `
+      UPDATE Phong
+      SET TrangThai = ?
+      WHERE MaPhong = ?
+    `;
+    const [result] = await conn.execute(sql, [trangThai, Number(maPhong)]);
     return result.affectedRows > 0;
   },
 
@@ -366,147 +348,50 @@ const PhongTroModel = {
     };
   },
 
-  // 12a. Xóa mềm phòng (giữ nguyên AnhPhong & ChiTietTienIch để Khôi phục nguyên vẹn)
-  softDelete: async (maPhong) => {
+  // 13. Safe Referential-Check Delete: Transaction + SELECT ... FOR UPDATE
+  // Chỉ xóa ChiTietTienIch + AnhPhong + Phong khi sạch 100% ràng buộc; trả roomImages để dọn Cloudinary sau commit
+  safeDelete: async (maPhong) => {
     const idPhong = Number(maPhong);
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
       const [rooms] = await conn.execute(
-        `SELECT MaPhong, TrangThai, DeletedAt FROM Phong WHERE MaPhong = ? FOR UPDATE`,
-        [idPhong]
-      );
-      const room = rooms[0];
-      if (!room || room.DeletedAt !== null) {
-        await conn.rollback();
-        return { softDeleted: false, reason: !room ? 'NOT_FOUND' : 'ALREADY_ARCHIVED' };
-      }
-
-      const activeState = await PhongTroModel.hasActiveContractOrBooking(idPhong, conn);
-      if (
-        room.TrangThai === 'DangThue' ||
-        room.TrangThai === 'DaDatCoc' ||
-        activeState.hasActive
-      ) {
-        await conn.rollback();
-        return { softDeleted: false, reason: 'ROOM_BUSY', ...activeState };
-      }
-
-      const [result] = await conn.execute(
-        `UPDATE Phong SET DeletedAt = NOW() WHERE MaPhong = ? AND DeletedAt IS NULL`,
-        [idPhong]
-      );
-
-      await conn.commit();
-      return { softDeleted: result.affectedRows > 0 };
-    } catch (error) {
-      await conn.rollback();
-      throw error;
-    } finally {
-      conn.release();
-    }
-  },
-
-  // 12b. Khôi phục phòng từ Lưu trữ
-  restore: async (maPhong) => {
-    const idPhong = Number(maPhong);
-    const conn = await db.getConnection();
-    try {
-      await conn.beginTransaction();
-
-      const [rooms] = await conn.execute(
-        `SELECT MaPhong, MaKhu, TenPhong, DeletedAt FROM Phong WHERE MaPhong = ? FOR UPDATE`,
+        `SELECT MaPhong, TenPhong, TrangThai FROM Phong WHERE MaPhong = ? FOR UPDATE`,
         [idPhong]
       );
       const room = rooms[0];
       if (!room) {
         await conn.rollback();
-        return { restored: false, reason: 'NOT_FOUND' };
-      }
-      if (room.DeletedAt === null) {
-        await conn.rollback();
-        return { restored: false, reason: 'NOT_ARCHIVED' };
+        return { deleted: false, reason: 'NOT_FOUND', hasLinked: false, roomImages: [] };
       }
 
-      const [khuRows] = await conn.execute(
-        `SELECT MaKhu, DeletedAt FROM KhuTro WHERE MaKhu = ? LIMIT 1`,
-        [Number(room.MaKhu)]
-      );
-      if (!khuRows[0] || khuRows[0].DeletedAt !== null) {
-        await conn.rollback();
-        return { restored: false, reason: 'PARENT_KHU_ARCHIVED' };
-      }
+      const [activeState, linkedState] = await Promise.all([
+        PhongTroModel.hasActiveContractOrBooking(idPhong, conn),
+        PhongTroModel.hasAnyLinkedData(idPhong, conn),
+      ]);
 
-      const [dupRows] = await conn.execute(
-        `SELECT MaPhong
-         FROM Phong
-         WHERE MaKhu = ?
-           AND LOWER(TRIM(TenPhong)) = LOWER(TRIM(?))
-           AND DeletedAt IS NULL
-           AND MaPhong != ?
-         LIMIT 1`,
-        [Number(room.MaKhu), room.TenPhong, idPhong]
-      );
-      if (dupRows.length > 0) {
-        await conn.rollback();
-        return { restored: false, reason: 'DUPLICATE_NAME', TenPhong: room.TenPhong };
-      }
-
-      const [result] = await conn.execute(
-        `UPDATE Phong SET DeletedAt = NULL WHERE MaPhong = ? AND DeletedAt IS NOT NULL`,
-        [idPhong]
-      );
-
-      await conn.commit();
-      return { restored: result.affectedRows > 0 };
-    } catch (error) {
-      await conn.rollback();
-      throw error;
-    } finally {
-      conn.release();
-    }
-  },
-
-  // 12c. Xóa cứng phòng an toàn trong Transaction + FOR UPDATE (kiểm tra lịch sử TRƯỚC khi xóa ảnh & tiện ích)
-  hardDelete: async (maPhong) => {
-    const idPhong = Number(maPhong);
-    const conn = await db.getConnection();
-    try {
-      await conn.beginTransaction();
-
-      const [rooms] = await conn.execute(
-        `SELECT MaPhong, TrangThai FROM Phong WHERE MaPhong = ? FOR UPDATE`,
-        [idPhong]
-      );
-      const room = rooms[0];
-      if (!room) {
-        await conn.rollback();
-        return { deleted: false, hasLinked: false, roomImages: [] };
-      }
-
-      const activeState = await PhongTroModel.hasActiveContractOrBooking(idPhong, conn);
-      if (
+      const isBusy =
         room.TrangThai === 'DangThue' ||
         room.TrangThai === 'DaDatCoc' ||
-        activeState.hasActive
-      ) {
-        await conn.rollback();
-        return {
-          deleted: false,
-          reason: 'ROOM_BUSY',
-          hasLinked: true,
-          roomImages: [],
-        };
-      }
+        activeState.hasActive;
 
-      const { hasLinked, counts } = await PhongTroModel.hasAnyLinkedData(idPhong, conn);
-      if (hasLinked) {
+      if (isBusy || linkedState.hasLinked) {
         await conn.rollback();
         return {
           deleted: false,
+          reason: isBusy ? 'ROOM_BUSY' : 'HAS_LINKED_DATA',
           hasLinked: true,
-          linkedCounts: counts,
+          isBusy,
+          roomTrangThai: room.TrangThai,
+          activeContracts: activeState.activeContracts,
+          activeBookings: activeState.activeBookings,
+          linkedCounts: linkedState.counts,
+          suggestedTrangThai: 'BaoTri',
+          phong: {
+            TenPhong: room.TenPhong,
+            TrangThai: room.TrangThai,
+          },
           roomImages: [],
         };
       }
@@ -535,8 +420,8 @@ const PhongTroModel = {
     }
   },
 
-  // Giữ tương thích tên hàm cũ
-  delete: async (maPhong) => PhongTroModel.hardDelete(maPhong),
+  // Bí danh tương thích
+  delete: async (maPhong) => PhongTroModel.safeDelete(maPhong),
 
   // Ủy quyền sang AnhPhongModel
   getAnhByMaPhongList: (maPhongIds = []) => AnhPhongModel.getByMaPhongList(maPhongIds),

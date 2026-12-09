@@ -7,10 +7,7 @@ const PhongTroModel = require('../models/phongTro.model');
 const GENERIC_SERVER_ERROR_MESSAGE =
   'Hệ thống tạm thời chưa thể xử lý yêu cầu, vui lòng thử lại sau!';
 
-function normalizeStatusQuery(raw) {
-  if (raw === 'archived' || raw === 'all') return raw;
-  return 'active';
-}
+const VALID_TIEN_ICH_STATUSES = ['DangSuDung', 'NgungSuDung'];
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -48,16 +45,16 @@ function logServerWarn(context, req, reason, extra = {}) {
 }
 
 const TienIchController = {
-  // Lấy danh sách Khu trọ và Phòng trọ đang hoạt động theo quyền (Fail-closed)
+  // Lấy danh sách Khu trọ và Phòng trọ theo quyền (Fail-closed)
   getAccessibleKhusAndRooms: async (user) => {
     const quyen = user?.quyen || user?.Quyen || '';
     const maND = Number(user?.maND || user?.MaND || 0);
 
     let allowedKhus = [];
     if (quyen === 'ChuTro') {
-      allowedKhus = await KhuTroModel.getAll({ status: 'active' });
+      allowedKhus = await KhuTroModel.getAll();
     } else if (quyen === 'QuanLy' && maND > 0) {
-      allowedKhus = await KhuTroModel.getByMaND(maND, { status: 'active' });
+      allowedKhus = await KhuTroModel.getByMaND(maND);
     } else {
       return { allowedKhus: [], allowedRooms: [], allowedRoomIds: [] };
     }
@@ -67,9 +64,7 @@ const TienIchController = {
     }
 
     const maKhuIds = allowedKhus.map((k) => Number(k.MaKhu));
-    const allowedRooms = await PhongTroModel.getByMaKhuIds(maKhuIds, {
-      status: 'active',
-    });
+    const allowedRooms = await PhongTroModel.getByMaKhuIds(maKhuIds);
     const allowedRoomIds = allowedRooms.map((r) => Number(r.MaPhong));
 
     return { allowedKhus, allowedRooms, allowedRoomIds };
@@ -113,26 +108,25 @@ const TienIchController = {
     }
   },
 
-  // 2. [GET] /api/tien-ich (?search=&status=active|archived|all) & /api/tien-ich/public
+  // 2. [GET] /api/tien-ich (?search=&trangThai=DangSuDung|NgungSuDung) & /api/tien-ich/public
   getDanhSachTienIch: async (req, res) => {
     try {
       const { search = '' } = req.query || {};
       const isPublic = !req.user;
-      const status = isPublic
-        ? 'active'
-        : normalizeStatusQuery(req.query?.status);
+      const rawTrangThai = req.query?.trangThai;
+      const trangThai = isPublic
+        ? 'DangSuDung'
+        : VALID_TIEN_ICH_STATUSES.includes(rawTrangThai)
+          ? rawTrangThai
+          : null;
 
-      const [dsTienIchRaw, dsChiTiet, accessInfo] = await Promise.all([
-        TienIchModel.getAll({ keyword: search, status }),
+      const [dsTienIch, dsChiTiet, accessInfo] = await Promise.all([
+        TienIchModel.getAll({ keyword: search, trangThai }),
         ChiTietTienIchModel.getAll(),
         req.user
           ? TienIchController.getAccessibleKhusAndRooms(req.user)
           : Promise.resolve({ allowedRoomIds: [] }),
       ]);
-
-      const dsTienIch = isPublic
-        ? dsTienIchRaw.filter((ti) => ti.TrangThai !== 'NgungSuDung')
-        : dsTienIchRaw;
 
       const { allowedRoomIds } = accessInfo;
 
@@ -176,7 +170,7 @@ const TienIchController = {
         });
       }
 
-      const tienIch = await TienIchModel.getById(maTI, { includeDeleted: true });
+      const tienIch = await TienIchModel.getById(maTI);
       if (!tienIch) {
         return res.status(404).json({
           success: false,
@@ -229,7 +223,7 @@ const TienIchController = {
       if (existed) {
         return res.status(400).json({
           success: false,
-          message: `Tiện ích "${cleanTenTI}" đã tồn tại trong danh sách đang sử dụng.`,
+          message: `Tiện ích "${cleanTenTI}" đã tồn tại trong hệ thống.`,
         });
       }
 
@@ -308,21 +302,11 @@ const TienIchController = {
         });
       }
 
-      const currentTI = await TienIchModel.getById(maTI, {
-        includeDeleted: true,
-      });
+      const currentTI = await TienIchModel.getById(maTI);
       if (!currentTI) {
         return res.status(404).json({
           success: false,
           message: 'Không tìm thấy tiện ích cần sửa.',
-        });
-      }
-
-      if (currentTI.DeletedAt !== null) {
-        return res.status(400).json({
-          success: false,
-          message:
-            'Tiện ích này đang nằm trong mục Lưu trữ. Vui lòng khôi phục trước khi chỉnh sửa!',
         });
       }
 
@@ -363,10 +347,9 @@ const TienIchController = {
       await TienIchModel.update(maTI, {
         TenTI: cleanTenTI,
         MoTa,
-        TrangThai:
-          TrangThai === 'DangSuDung' || TrangThai === 'NgungSuDung'
-            ? TrangThai
-            : null,
+        TrangThai: VALID_TIEN_ICH_STATUSES.includes(TrangThai)
+          ? TrangThai
+          : null,
       });
 
       const quyen = req.user?.quyen || req.user?.Quyen;
@@ -402,7 +385,56 @@ const TienIchController = {
     }
   },
 
-  // 6. [DELETE] /api/tien-ich/:maTI (Phân nhánh Xóa mềm vs Xóa cứng theo chuẩn qltro_v2)
+  // 6. [PATCH] /api/tien-ich/:maTI/trang-thai (Đổi nhanh DangSuDung <-> NgungSuDung)
+  capNhatTrangThaiTienIch: async (req, res) => {
+    try {
+      const maTI = Number(req.params.maTI);
+      if (!Number.isInteger(maTI) || maTI <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tiện ích không hợp lệ.',
+        });
+      }
+
+      const nextTrangThai = String(
+        req.body?.TrangThai ?? req.body?.trangThai ?? ''
+      ).trim();
+      if (!VALID_TIEN_ICH_STATUSES.includes(nextTrangThai)) {
+        return res.status(400).json({
+          success: false,
+          message:
+            'Trạng thái tiện ích phải là DangSuDung hoặc NgungSuDung.',
+        });
+      }
+
+      const currentTI = await TienIchModel.getById(maTI);
+      if (!currentTI) {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy tiện ích này.',
+        });
+      }
+
+      await TienIchModel.updateTrangThai(maTI, nextTrangThai);
+      const updated = await TienIchModel.getById(maTI);
+      return res.status(200).json({
+        success: true,
+        message:
+          nextTrangThai === 'NgungSuDung'
+            ? `Đã chuyển tiện ích "${currentTI.TenTI}" sang trạng thái Ngừng sử dụng!`
+            : `Đã kích hoạt lại tiện ích "${currentTI.TenTI}"!`,
+        data: updated,
+      });
+    } catch (error) {
+      logServerError('TienIchController.capNhatTrangThaiTienIch', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
+
+  // 7. [DELETE] /api/tien-ich/:maTI (Safe Referential-Check Delete -> 409 Conflict nếu đang gắn phòng)
   xoaTienIch: async (req, res) => {
     try {
       const maTI = Number(req.params.maTI);
@@ -413,110 +445,44 @@ const TienIchController = {
         });
       }
 
-      const currentTI = await TienIchModel.getById(maTI, {
-        includeDeleted: true,
-      });
-      if (!currentTI) {
+      const delRes = await TienIchModel.safeDelete(maTI);
+
+      if (delRes.reason === 'NOT_FOUND') {
         return res.status(404).json({
           success: false,
           message: 'Không tìm thấy tiện ích cần xóa.',
         });
       }
 
-      if (currentTI.DeletedAt !== null) {
-        return res.status(400).json({
+      if (delRes.hasLinked) {
+        const count = delRes.linkedCounts?.chiTietTienIch || 0;
+        return res.status(409).json({
           success: false,
-          message: 'Tiện ích này đã nằm trong mục Lưu trữ.',
+          code: 'REFERENTIAL_CONFLICT',
+          message: `Không thể xóa tiện ích "${delRes.tienIch?.TenTI || 'này'}" vì đang được gắn cho ${count} phòng trọ. Bạn có thể chuyển tiện ích sang trạng thái "Ngừng sử dụng" thay vì xóa.`,
+          suggestedTrangThai: 'NgungSuDung',
+          linkedCounts: delRes.linkedCounts,
         });
-      }
-
-      const { hasLinked, counts } = await TienIchModel.hasAnyLinkedData(maTI);
-
-      if (hasLinked) {
-        await TienIchModel.softDelete(maTI);
-        return res.status(200).json({
-          success: true,
-          message: `Tiện ích "${currentTI.TenTI}" đang được gắn cho ${counts.chiTietTienIch} phòng nên đã được chuyển sang mục Lưu trữ để bảo toàn dữ liệu!`,
-          data: { mode: 'soft', MaTI: maTI },
-        });
-      }
-
-      try {
-        await TienIchModel.hardDelete(maTI);
-      } catch (dbErr) {
-        if (
-          dbErr &&
-          (dbErr.code === 'ER_ROW_IS_REFERENCED_2' || dbErr.errno === 1451)
-        ) {
-          await TienIchModel.softDelete(maTI);
-          return res.status(200).json({
-            success: true,
-            message: `Tiện ích "${currentTI.TenTI}" đang có phòng sử dụng nên đã được chuyển sang mục Lưu trữ!`,
-            data: { mode: 'soft', MaTI: maTI },
-          });
-        }
-        throw dbErr;
       }
 
       return res.status(200).json({
         success: true,
-        message: 'Đã xóa vĩnh viễn tiện ích thành công!',
-        data: { mode: 'hard', MaTI: maTI },
+        message: 'Đã xóa tiện ích thành công!',
       });
     } catch (error) {
       logServerError('TienIchController.xoaTienIch', req, error);
-      return res.status(500).json({
-        success: false,
-        message: GENERIC_SERVER_ERROR_MESSAGE,
-      });
-    }
-  },
-
-  // 7. [PATCH] /api/tien-ich/:maTI/restore
-  khoiPhucTienIch: async (req, res) => {
-    try {
-      const maTI = Number(req.params.maTI);
-      if (!Number.isInteger(maTI) || maTI <= 0) {
-        return res.status(400).json({
+      if (
+        error &&
+        (error.code === 'ER_ROW_IS_REFERENCED_2' || error.errno === 1451)
+      ) {
+        return res.status(409).json({
           success: false,
-          message: 'Thông tin tiện ích không hợp lệ.',
+          code: 'REFERENTIAL_CONFLICT',
+          message:
+            'Không thể xóa tiện ích này vì đang có phòng sử dụng. Bạn có thể chuyển sang trạng thái "Ngừng sử dụng" thay vì xóa.',
+          suggestedTrangThai: 'NgungSuDung',
         });
       }
-
-      const restoreRes = await TienIchModel.restore(maTI);
-      if (!restoreRes.restored) {
-        if (restoreRes.reason === 'NOT_FOUND') {
-          return res.status(404).json({
-            success: false,
-            message: 'Không tìm thấy tiện ích cần khôi phục.',
-          });
-        }
-        if (restoreRes.reason === 'NOT_ARCHIVED') {
-          return res.status(400).json({
-            success: false,
-            message: 'Tiện ích này hiện đang hoạt động.',
-          });
-        }
-        if (restoreRes.reason === 'DUPLICATE_NAME') {
-          return res.status(409).json({
-            success: false,
-            message: `Không thể khôi phục vì đã có tiện ích đang hoạt động trùng tên "${restoreRes.TenTI}"!`,
-          });
-        }
-        return res.status(400).json({
-          success: false,
-          message: 'Không thể khôi phục tiện ích này.',
-        });
-      }
-
-      const restored = await TienIchModel.getById(maTI);
-      return res.status(200).json({
-        success: true,
-        message: 'Đã khôi phục tiện ích thành công!',
-        data: restored,
-      });
-    } catch (error) {
-      logServerError('TienIchController.khoiPhucTienIch', req, error);
       return res.status(500).json({
         success: false,
         message: GENERIC_SERVER_ERROR_MESSAGE,

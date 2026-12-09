@@ -1,3 +1,4 @@
+// server/src/routers/auth.router.js
 const express = require('express');
 const router = express.Router();
 const AuthController = require('../app/controllers/auth.controller');
@@ -15,6 +16,7 @@ router.post('/forgot-password/reset', AuthController.resetPasswordWithOtp);
 
 // Protected routes (Phải đăng nhập mới gọi được)
 router.get('/me', verifyToken, AuthController.getMe);
+router.post('/logout-all', verifyToken, AuthController.logoutAll);
 router.put('/change-password', verifyToken, AuthController.changePassword);
 router.get('/profile', verifyToken, AuthController.getProfile.bind(AuthController));
 router.put('/profile', verifyToken, AuthController.updateProfile.bind(AuthController));

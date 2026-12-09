@@ -57,7 +57,6 @@ const getHoSoDotBadge = (status: string) => {
         cls: 'bg-sky-100 text-sky-800 border-sky-200',
       };
     case 'DaHuyTamTru':
-    case 'DaHuy':
       return {
         text: 'Đã xóa tạm trú',
         cls: 'bg-slate-200 text-slate-700 border-slate-300',
@@ -84,7 +83,6 @@ export default function NguoiThueTamTruPage() {
   const [expandedRenewId, setExpandedRenewId] = useState<number | null>(null);
   const [showLichSu, setShowLichSu] = useState(false);
 
-  // Cache lịch sử các đợt HoSoTamTru theo MaCTHDT
   const [openHistoryId, setOpenHistoryId] = useState<number | null>(null);
   const [loadingHistoryId, setLoadingHistoryId] = useState<number | null>(null);
   const [historyMap, setHistoryMap] = useState<
@@ -216,53 +214,51 @@ export default function NguoiThueTamTruPage() {
     switch (item.TrangThaiHienThi) {
       case 'DaChuyenTiep':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-sky-50 text-sky-700 border border-sky-200">
+          <span className="rounded-full border border-sky-200 bg-sky-50 px-3 py-1 text-xs font-bold text-sky-700">
             {item.MaHDTKeTiep
               ? `Đã chuyển tiếp sang HĐ #${item.MaHDTKeTiep}`
               : 'Đã chuyển tiếp'}
           </span>
         );
       case 'DaHuyTamTru':
-      case 'DaHuy':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600 border border-slate-200">
+          <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-bold text-slate-600">
             Đã xóa tạm trú
           </span>
         );
       case 'DaKetThuc':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-500 border border-slate-200">
+          <span className="rounded-full border border-slate-200 bg-slate-100 px-3 py-1 text-xs font-bold text-slate-500">
             Đã kết thúc
           </span>
         );
       case 'CanXoaTamTru':
-      case 'CanHuy':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-600 text-white">
+          <span className="rounded-full bg-rose-600 px-3 py-1 text-xs font-bold text-white">
             Cần xóa tạm trú
           </span>
         );
       case 'HetHan':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
+          <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">
             Hết hạn tạm trú
           </span>
         );
       case 'SapHetHan':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-300">
+          <span className="rounded-full border border-amber-300 bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
             Sắp hết hạn (Còn {item.SoNgayConLai} ngày)
           </span>
         );
       case 'CanCapNhat':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-orange-100 text-orange-800 border border-orange-300">
+          <span className="rounded-full border border-orange-300 bg-orange-100 px-3 py-1 text-xs font-bold text-orange-800">
             Cần cập nhật chủ hộ (CT01)
           </span>
         );
       case 'DangCho':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
+          <span className="rounded-full border border-amber-200 bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
             Chờ duyệt (
             {item.HinhThucTamTru === 'TuLam'
               ? 'Tự làm VNeID'
@@ -272,19 +268,19 @@ export default function NguoiThueTamTruPage() {
         );
       case 'DaGiaHan':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-teal-100 text-teal-800 border border-teal-200">
+          <span className="rounded-full border border-teal-200 bg-teal-100 px-3 py-1 text-xs font-bold text-teal-800">
             Đã gia hạn tạm trú
           </span>
         );
       case 'DaDangKy':
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200">
+          <span className="rounded-full border border-emerald-200 bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">
             Đang tạm trú
           </span>
         );
       default:
         return (
-          <span className="px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700 border border-rose-200">
+          <span className="rounded-full border border-rose-200 bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">
             Chưa đăng ký
           </span>
         );
@@ -300,12 +296,12 @@ export default function NguoiThueTamTruPage() {
             ? 'Vui lòng chọn 1 trong 2 cách để làm thủ tục gia hạn tạm trú:'
             : 'Bạn chưa đăng ký tạm trú cho phòng này. Vui lòng chọn 1 trong 2 cách:'}
       </p>
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <button
           type="button"
           disabled={submittingId === item.MaCTHDT}
           onClick={() => handleChonHinhThuc(item, 'ChuTroLamGiup')}
-          className="p-4 rounded-2xl border-2 border-[#00FFCC] bg-[#00FFCC]/15 hover:bg-[#00FFCC]/30 text-left transition cursor-pointer disabled:opacity-60"
+          className="cursor-pointer rounded-2xl border-2 border-teal-300 bg-[#00FFCC]/20 p-4 text-left transition hover:bg-[#00FFCC]/35 disabled:opacity-60"
         >
           <p className="text-sm font-bold text-slate-900">
             1. Yêu cầu Chủ trọ{' '}
@@ -315,7 +311,7 @@ export default function NguoiThueTamTruPage() {
                 ? 'gia hạn giúp'
                 : 'làm giúp'}
           </p>
-          <p className="text-xs text-slate-600 mt-1">
+          <p className="mt-1 text-xs text-slate-600">
             Gửi yêu cầu để Chủ trọ / Quản lý dùng thông tin CCCD của bạn khai
             báo hộ trên VNeID.
           </p>
@@ -325,7 +321,7 @@ export default function NguoiThueTamTruPage() {
           type="button"
           disabled={submittingId === item.MaCTHDT}
           onClick={() => handleChonHinhThuc(item, 'TuLam')}
-          className="p-4 rounded-2xl border border-slate-300 bg-slate-50 hover:bg-slate-100 text-left transition cursor-pointer disabled:opacity-60"
+          className="cursor-pointer rounded-2xl border border-slate-300 bg-slate-50 p-4 text-left transition hover:bg-slate-100 disabled:opacity-60"
         >
           <p className="text-sm font-bold text-slate-900">
             2. Tôi tự{' '}
@@ -336,7 +332,7 @@ export default function NguoiThueTamTruPage() {
                 : 'làm'}{' '}
             trên VNeID
           </p>
-          <p className="text-xs text-slate-600 mt-1">
+          <p className="mt-1 text-xs text-slate-600">
             Hiển thị thông tin địa chỉ & CCCD Chủ trọ để bạn tự gửi hồ sơ trên
             ứng dụng VNeID.
           </p>
@@ -372,7 +368,7 @@ export default function NguoiThueTamTruPage() {
     return (
       <div
         key={item.MaCTHDT}
-        className={`bg-white border rounded-3xl p-6 shadow-xs space-y-5 ${
+        className={`space-y-5 rounded-3xl border bg-white p-6 shadow-xs ${
           isHistory ? 'border-slate-200/80 opacity-90' : 'border-slate-200'
         }`}
       >
@@ -382,23 +378,23 @@ export default function NguoiThueTamTruPage() {
               <h2 className="text-lg font-bold text-slate-900">
                 Phòng {item.TenPhong} — {item.TenKhu}
               </h2>
-              <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-slate-100 text-slate-600">
+              <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
                 HĐ #{item.MaHDT}
               </span>
               {item.MaHDTCu && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-teal-50 text-teal-700 border border-teal-200">
+                <span className="rounded-md border border-teal-200 bg-teal-50 px-2 py-0.5 text-[11px] font-semibold text-teal-700">
                   {getLoaiLienKetLabel(item.LoaiLienKet)} từ HĐ #{item.MaHDTCu}
                 </span>
               )}
             </div>
-            <p className="text-xs text-slate-500 mt-1">{item.DiaChiKhu}</p>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="mt-1 text-xs text-slate-500">{item.DiaChiKhu}</p>
+            <p className="mt-0.5 text-xs text-slate-500">
               Thời hạn hợp đồng: <b>{formatDateVN(item.NgayBDHopDong)}</b> đến{' '}
               <b>{formatDateVN(item.NgayKTHopDong)}</b> • Vai trò:{' '}
               <b>{item.VaiTro === 'DaiDien' ? 'Người đại diện' : 'Ở ghép'}</b>
             </p>
             {item.NgayDi && (
-              <p className="text-xs text-amber-700 font-semibold mt-0.5">
+              <p className="mt-0.5 text-xs font-semibold text-amber-700">
                 Ngày rời đi ghi nhận: {formatDateVN(item.NgayDi)}
               </p>
             )}
@@ -413,7 +409,7 @@ export default function NguoiThueTamTruPage() {
           item.NgayBDTamTru &&
           item.NgayKTTamTru && (
             <div
-              className={`p-4 rounded-2xl border flex flex-wrap items-center justify-between gap-3 ${boxStyle}`}
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-4 ${boxStyle}`}
             >
               <div className="space-y-0.5">
                 <p className="text-sm font-bold">
@@ -438,7 +434,7 @@ export default function NguoiThueTamTruPage() {
               </div>
 
               {item.CanHuyTamTru && (
-                <span className="px-3 py-1 rounded-xl bg-rose-100 text-rose-700 text-xs font-bold border border-rose-200">
+                <span className="rounded-xl border border-rose-200 bg-rose-100 px-3 py-1 text-xs font-bold text-rose-700">
                   Chờ Chủ trọ xác nhận đã xóa tạm trú
                 </span>
               )}
@@ -451,7 +447,7 @@ export default function NguoiThueTamTruPage() {
                       expandedRenewId === item.MaCTHDT ? null : item.MaCTHDT
                     )
                   }
-                  className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold cursor-pointer transition"
+                  className="cursor-pointer rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-white transition hover:bg-amber-600"
                 >
                   {expandedRenewId === item.MaCTHDT
                     ? 'Ẩn tùy chọn gia hạn'
@@ -470,7 +466,7 @@ export default function NguoiThueTamTruPage() {
         {item.TamTru === 'ChuaDangKy' &&
           !item.HopDongDangHieuLuc &&
           !item.DaChuyenTiep && (
-            <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-600">
+            <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600">
               Hợp đồng này đã kết thúc hoặc bạn đã rời đi nên không còn yêu cầu
               khai báo tạm trú.
             </div>
@@ -479,7 +475,7 @@ export default function NguoiThueTamTruPage() {
         {item.TamTru === 'DangCho' && !item.DaChuyenTiep && (
           <div className="space-y-4">
             {item.HinhThucTamTru === 'ChuTroLamGiup' ? (
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm text-amber-900">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 sm:text-sm">
                 <p>
                   Bạn đã gửi yêu cầu <b>nhờ Chủ trọ / Quản lý làm giúp</b>. Sau
                   khi thủ tục trên VNeID hoàn tất, Chủ trọ sẽ cập nhật thời hạn
@@ -490,14 +486,14 @@ export default function NguoiThueTamTruPage() {
                     type="button"
                     disabled={submittingId === item.MaCTHDT}
                     onClick={() => handleChonHinhThuc(item, 'TuLam')}
-                    className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold hover:bg-amber-100 cursor-pointer shrink-0"
+                    className="shrink-0 cursor-pointer rounded-xl border border-amber-300 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100"
                   >
                     Đổi sang tự làm VNeID
                   </button>
                 )}
               </div>
             ) : (
-              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+              <div className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50 p-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="text-sm font-bold text-slate-900">
                     Thông tin hỗ trợ tự khai báo trên ứng dụng VNeID (Mức 2)
@@ -507,17 +503,17 @@ export default function NguoiThueTamTruPage() {
                       type="button"
                       disabled={submittingId === item.MaCTHDT}
                       onClick={() => handleChonHinhThuc(item, 'ChuTroLamGiup')}
-                      className="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
+                      className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                     >
                       Đổi sang nhờ Chủ trọ làm giúp
                     </button>
                   )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                <div className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
                     <div>
-                      <span className="text-slate-400 block">
+                      <span className="block text-slate-400">
                         Chủ sở hữu chỗ ở hợp pháp
                       </span>
                       <span className="font-bold text-slate-900">
@@ -530,16 +526,16 @@ export default function NguoiThueTamTruPage() {
                         onClick={() =>
                           handleCopy('Họ tên chủ trọ', chuTro.HoTen)
                         }
-                        className="px-2.5 py-1 rounded-lg bg-[#00FFCC]/30 text-slate-900 font-bold cursor-pointer"
+                        className="cursor-pointer rounded-lg border border-teal-300 bg-[#00FFCC] px-2.5 py-1 font-bold text-slate-900 hover:bg-[#00e6b8]"
                       >
                         Copy
                       </button>
                     )}
                   </div>
 
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3">
                     <div>
-                      <span className="text-slate-400 block">
+                      <span className="block text-slate-400">
                         Số CCCD Chủ trọ
                       </span>
                       <span className="font-bold text-slate-900">
@@ -550,16 +546,16 @@ export default function NguoiThueTamTruPage() {
                       <button
                         type="button"
                         onClick={() => handleCopy('CCCD chủ trọ', chuTro.CCCD)}
-                        className="px-2.5 py-1 rounded-lg bg-[#00FFCC]/30 text-slate-900 font-bold cursor-pointer"
+                        className="cursor-pointer rounded-lg border border-teal-300 bg-[#00FFCC] px-2.5 py-1 font-bold text-slate-900 hover:bg-[#00e6b8]"
                       >
                         Copy
                       </button>
                     )}
                   </div>
 
-                  <div className="sm:col-span-2 p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between gap-2">
+                  <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 sm:col-span-2">
                     <div>
-                      <span className="text-slate-400 block">
+                      <span className="block text-slate-400">
                         Địa chỉ tạm trú
                       </span>
                       <span className="font-bold text-slate-900">
@@ -574,14 +570,14 @@ export default function NguoiThueTamTruPage() {
                           `Phòng ${item.TenPhong}, ${item.DiaChiKhu}`
                         )
                       }
-                      className="px-2.5 py-1 rounded-lg bg-[#00FFCC]/30 text-slate-900 font-bold cursor-pointer shrink-0"
+                      className="shrink-0 cursor-pointer rounded-lg border border-teal-300 bg-[#00FFCC] px-2.5 py-1 font-bold text-slate-900 hover:bg-[#00e6b8]"
                     >
                       Copy
                     </button>
                   </div>
                 </div>
 
-                <ol className="list-decimal list-inside text-xs text-slate-600 space-y-1 pt-1">
+                <ol className="list-inside list-decimal space-y-1 pt-1 text-xs text-slate-600">
                   <li>
                     Mở <b>VNeID</b> → <b>Thủ tục hành chính</b> →{' '}
                     <b>{laGiaHan ? 'Gia hạn tạm trú' : 'Đăng ký tạm trú'}</b> →{' '}
@@ -602,12 +598,12 @@ export default function NguoiThueTamTruPage() {
           </div>
         )}
 
-        {/* Xem lịch sử các đợt HoSoTamTru của lượt cư trú này */}
-        <div className="pt-2 border-t border-slate-100">
+        {/* Xem lịch sử các đợt tạm trú của lượt cư trú này */}
+        <div className="border-t border-slate-100 pt-2">
           <button
             type="button"
             onClick={() => toggleLichSuDot(item.MaCTHDT)}
-            className="text-xs font-bold text-teal-700 hover:text-teal-900 cursor-pointer"
+            className="cursor-pointer text-xs font-bold text-teal-700 hover:text-teal-900"
           >
             {openHistoryId === item.MaCTHDT
               ? 'Ẩn lịch sử các đợt tạm trú ▲'
@@ -630,7 +626,7 @@ export default function NguoiThueTamTruPage() {
                   return (
                     <div
                       key={dot.MaHSTT}
-                      className="rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs flex flex-wrap items-center justify-between gap-2"
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3 text-xs"
                     >
                       <div className="space-y-0.5">
                         <p className="font-bold text-slate-800">
@@ -642,13 +638,13 @@ export default function NguoiThueTamTruPage() {
                             : 'Chưa có thời hạn'}
                         </p>
                         {dot.GhiChu && (
-                          <p className="text-[11px] text-slate-600 italic">
+                          <p className="text-[11px] italic text-slate-600">
                             {dot.GhiChu}
                           </p>
                         )}
                       </div>
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${b.cls}`}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${b.cls}`}
                       >
                         {b.text}
                       </span>
@@ -666,18 +662,18 @@ export default function NguoiThueTamTruPage() {
   return (
     <ProtectedRoute allowedRoles={['KhachThue']}>
       {(user) => (
-        <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+        <div className="min-h-screen bg-slate-50 text-slate-900">
           <NguoiThueHeader user={user} />
 
-          <main className="max-w-4xl mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
-            <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs">
-              <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900 mb-2">
+          <main className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
+            <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-xs">
+              <span className="mb-2 inline-block rounded-full border border-teal-300 bg-[#00FFCC] px-3 py-1 text-[11px] font-bold text-slate-900">
                 Khai báo cư trú • VNeID
               </span>
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
+              <h1 className="text-xl font-bold text-slate-900 sm:text-2xl">
                 Thông Tin Tạm Trú Của Tôi
               </h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+              <p className="mt-1 text-xs text-slate-500 sm:text-sm">
                 Chọn hình thức nhờ Chủ trọ khai báo hộ hoặc tự thực hiện trên
                 ứng dụng VNeID và theo dõi đầy đủ lịch sử các đợt tạm trú của
                 bạn.
@@ -685,18 +681,18 @@ export default function NguoiThueTamTruPage() {
             </div>
 
             {loading ? (
-              <div className="bg-white border border-slate-200 rounded-3xl p-10 text-center text-sm font-semibold text-slate-500">
+              <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm font-semibold text-slate-500">
                 Đang tải dữ liệu tạm trú...
               </div>
             ) : danhSach.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-3xl p-10 text-center text-sm text-slate-500">
+              <div className="rounded-3xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
                 Bạn hiện chưa có hợp đồng thuê phòng nào trong hệ thống.
               </div>
             ) : (
               <div className="space-y-6">
                 {dsHienTai.length > 0 && (
                   <section className="space-y-4">
-                    <h2 className="text-sm font-bold uppercase tracking-wide text-slate-500 px-1">
+                    <h2 className="px-1 text-sm font-bold tracking-wide text-slate-500 uppercase">
                       Đang hiệu lực & Cần xử lý ({dsHienTai.length})
                     </h2>
                     <div className="space-y-4">
@@ -710,7 +706,7 @@ export default function NguoiThueTamTruPage() {
                     <button
                       type="button"
                       onClick={() => setShowLichSu((prev) => !prev)}
-                      className="w-full flex items-center justify-between px-4 py-3 rounded-2xl bg-white border border-slate-200 hover:bg-slate-50 text-xs sm:text-sm font-bold text-slate-700 cursor-pointer transition"
+                      className="flex w-full cursor-pointer items-center justify-between rounded-2xl border border-slate-200 bg-white px-4 py-3 text-xs font-bold text-slate-700 transition hover:bg-slate-50 sm:text-sm"
                     >
                       <span>
                         Lịch sử cư trú các kỳ trước ({dsLichSu.length})

@@ -1,3 +1,4 @@
+// client/src/app/chuTro/dienNuoc/sua/[maCS]/page.tsx
 'use client';
 
 import React, { useEffect, useState, useMemo, FormEvent } from 'react';
@@ -5,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import { dienNuocService } from '@/services/dienNuoc.service';
+import { dienNuocService, LoaiChiSo } from '@/services/dienNuoc.service';
 import {
   Validators,
   useFormValidation,
@@ -27,6 +28,8 @@ export default function SuaChiSoDienNuocPage() {
   const [tenPhong, setTenPhong] = useState<string>('');
   const [tenKhu, setTenKhu] = useState<string>('');
   const [ngayGhi, setNgayGhi] = useState<string>('');
+  const [loaiChiSo, setLoaiChiSo] = useState<LoaiChiSo>('DinhKy');
+  const [ghiChu, setGhiChu] = useState<string>('');
   const [soDienCu, setSoDienCu] = useState<number>(0);
   const [soDienMoi, setSoDienMoi] = useState<string>('0');
   const [soNuocCu, setSoNuocCu] = useState<number>(0);
@@ -35,7 +38,6 @@ export default function SuaChiSoDienNuocPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Khai báo bộ luật validation phụ thuộc vào soDienCu và soNuocCu
   const validationRules = useMemo(
     () => ({
       ngayGhi: [Validators.required('ngày ghi sổ')],
@@ -72,9 +74,11 @@ export default function SuaChiSoDienNuocPage() {
 
         if (detailRes.success && detailRes.data) {
           const d = detailRes.data;
-          setTenPhong(d.TenPhong || ``);
+          setTenPhong(d.TenPhong || 'Phòng trọ');
           setTenKhu(d.TenKhu || '');
           setNgayGhi(d.NgayGhi || '');
+          setLoaiChiSo((d.LoaiChiSo as LoaiChiSo) || 'DinhKy');
+          setGhiChu(d.GhiChu || '');
           setSoDienCu(Number(d.SoDienCu) || 0);
           setSoDienMoi(String(d.SoDienMoi ?? 0));
           setSoNuocCu(Number(d.SoNuocCu) || 0);
@@ -106,7 +110,6 @@ export default function SuaChiSoDienNuocPage() {
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
 
-    // Kiểm tra toàn bộ các ô input và hiển thị thẻ <small> dưới từng ô nếu có lỗi
     if (!validateAll({ ngayGhi, soDienMoi, soNuocMoi })) {
       return;
     }
@@ -117,6 +120,8 @@ export default function SuaChiSoDienNuocPage() {
         SoDienMoi: Number(soDienMoi),
         SoNuocMoi: Number(soNuocMoi),
         NgayGhi: ngayGhi,
+        LoaiChiSo: loaiChiSo,
+        GhiChu: ghiChu.trim() || null,
       });
 
       if (res.success) {
@@ -144,7 +149,7 @@ export default function SuaChiSoDienNuocPage() {
       backHref="/chuTro/dienNuoc"
       backLabel="Quay lại danh sách Chỉ số điện nước"
       title="Sửa Chỉ Số Điện Nước"
-      subtitle={`Đang chỉnh sửa bản ghi chỉ số của ${tenPhong} (${tenKhu})`}
+      subtitle={`Đang chỉnh sửa bản ghi chỉ số của ${tenPhong}${tenKhu ? ` (${tenKhu})` : ''}`}
       maxWidth="max-w-3xl"
       loading={loading}
       loadingText="Đang tải thông tin chỉ số điện nước..."
@@ -155,11 +160,11 @@ export default function SuaChiSoDienNuocPage() {
           noValidate
           className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
         >
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
             <FormField label="Phòng trọ">
               <input
                 type="text"
-                value={`${tenPhong} (${tenKhu})`}
+                value={`${tenPhong}${tenKhu ? ` (${tenKhu})` : ''}`}
                 disabled
                 readOnly
                 className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-slate-100 text-slate-600 font-bold cursor-not-allowed select-none"
@@ -179,6 +184,19 @@ export default function SuaChiSoDienNuocPage() {
                   errors.ngayGhi
                 )}`}
               />
+            </FormField>
+
+            <FormField label="Loại chỉ số">
+              <select
+                value={loaiChiSo}
+                onChange={(e) => setLoaiChiSo(e.target.value as LoaiChiSo)}
+                className="w-full px-4 py-3 border border-slate-300 bg-white rounded-xl text-sm font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+              >
+                <option value="DinhKy">Định kỳ hàng tháng</option>
+                <option value="BanGiao">Bàn giao đầu kỳ</option>
+                <option value="ThayDongHo">Thay đồng hồ</option>
+                <option value="ChotTraPhong">Chốt trả phòng</option>
+              </select>
             </FormField>
           </div>
 
@@ -275,6 +293,18 @@ export default function SuaChiSoDienNuocPage() {
               </FormField>
             </div>
           </div>
+
+          {/* Ghi chú */}
+          <FormField label="Ghi chú (Tùy chọn)">
+            <textarea
+              rows={2}
+              maxLength={255}
+              value={ghiChu}
+              onChange={(e) => setGhiChu(e.target.value)}
+              placeholder="Ví dụ: Thay đồng hồ nước mới, chốt chỉ số bàn giao..."
+              className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+            />
+          </FormField>
 
           <FormActions
             cancelHref="/chuTro/dienNuoc"

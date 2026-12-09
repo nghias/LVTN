@@ -57,7 +57,7 @@ const extractAuthUser = (req) => ({
   quyen: req.user?.quyen ?? req.user?.Quyen ?? '',
 });
 
-const sanitizeNote = (val, maxLen = 500) => {
+const sanitizeNote = (val, maxLen = 255) => {
   if (val === undefined || val === null) return null;
   const clean = String(val).replace(/[<>]/g, '').trim().slice(0, maxLen);
   return clean || null;
@@ -79,7 +79,7 @@ const getPriorityRank = (item) => {
   return 5;
 };
 
-// Helper giải quyết bản ghi tạm trú theo MaCTHDT (chuẩn V2) hoặc fallback (MaHDT, MaND)
+// Helper giải quyết bản ghi tạm trú theo MaCTHDT hoặc fallback (MaHDT, MaND)
 async function resolveRecord({ maCTHDT = null, maHDT = null, maND = null }) {
   const idCT = Number(maCTHDT);
   if (Number.isInteger(idCT) && idCT > 0) {
@@ -174,7 +174,7 @@ const TamTruController = {
       if (!Number.isInteger(maCTHDT) || maCTHDT <= 0) {
         return res.status(400).json({
           success: false,
-          message: 'Mã chi tiết cư trú (MaCTHDT) không hợp lệ.',
+          message: 'Thông tin hồ sơ cư trú không hợp lệ.',
         });
       }
 
@@ -270,7 +270,8 @@ const TamTruController = {
       if (!['TuLam', 'ChuTroLamGiup'].includes(hinhThuc)) {
         return res.status(400).json({
           success: false,
-          message: 'Vui lòng chọn hình thức khai báo hợp lệ (TuLam hoặc ChuTroLamGiup).',
+          message:
+            'Vui lòng chọn hình thức khai báo hợp lệ (Tự khai báo hoặc Nhờ chủ trọ làm giúp).',
         });
       }
 
@@ -345,7 +346,6 @@ const TamTruController = {
         ghiChu: sanitizeNote(ghiChu),
       });
 
-      // Gửi thông báo realtime cho Quản lý khu & Chủ trọ
       try {
         const chuTro = await TamTruModel.getThongTinChuTro();
         const dsNguoiNhan = [record.MaQuanLyKhu, chuTro?.MaND].filter(Boolean);
@@ -500,8 +500,6 @@ const TamTruController = {
         const kw = String(keyword).trim().toLowerCase();
         danhSach = danhSach.filter(
           (item) =>
-            String(item.MaHDT).includes(kw) ||
-            String(item.MaCTHDT || '').includes(kw) ||
             (item.HoTen || '').toLowerCase().includes(kw) ||
             (item.TenPhong || '').toLowerCase().includes(kw) ||
             (item.CCCD || '').toLowerCase().includes(kw) ||
@@ -738,7 +736,7 @@ const TamTruController = {
       if (!hasValidKey) {
         return res.status(400).json({
           success: false,
-          message: 'Thiếu thông tin cư trú (MaCTHDT hoặc MaHDT & MaND).',
+          message: 'Thiếu thông tin hồ sơ cư trú cần xác nhận xóa tạm trú.',
         });
       }
 
@@ -773,7 +771,10 @@ const TamTruController = {
         });
       }
 
-      if (record.TamTru === 'DaChuyenTiep' || (record.MaHDTKeTiep && record.TamTru !== 'CanXoaTamTru')) {
+      if (
+        record.TamTru === 'DaChuyenTiep' ||
+        (record.MaHDTKeTiep && record.TamTru !== 'CanXoaTamTru')
+      ) {
         return res.status(400).json({
           success: false,
           message: `Khách thuê đã nối tiếp sang HĐ #${record.MaHDTKeTiep} tại cùng phòng, không cần xóa tạm trú ở hợp đồng cũ.`,

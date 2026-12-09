@@ -32,6 +32,14 @@ const CLOSED_STATUSES: TrangThaiHopDong[] = [
   "DaHuy",
 ];
 
+const VALID_ACTIONS: TabNghiepVuHopDong[] = [
+  "THANH_VIEN",
+  "GIA_HAN",
+  "DOI_DAI_DIEN",
+  "CHUYEN_PHONG",
+  "THANH_LY",
+];
+
 const nfc = (val?: string | number | null, fallback = ""): string => {
   if (val === null || val === undefined || val === "") return fallback;
   return String(val).normalize("NFC").trim();
@@ -99,6 +107,8 @@ function NoiDungChiTietHopDong() {
   const parsedId = rawId ? Number(rawId) : NaN;
   const maHDT = Number.isInteger(parsedId) && parsedId > 0 ? parsedId : null;
 
+  const actionParam = searchParams.get("action") as TabNghiepVuHopDong | null;
+
   const pdfExportRef = useRef<HTMLDivElement>(null);
   const paperContentRef = useRef<HTMLDivElement>(null);
   const previewContainerRef = useRef<HTMLDivElement>(null);
@@ -158,6 +168,17 @@ function NoiDungChiTietHopDong() {
   useEffect(() => {
     taiChiTietHopDong();
   }, [taiChiTietHopDong]);
+
+  useEffect(() => {
+    if (
+      hopDong &&
+      actionParam &&
+      VALID_ACTIONS.includes(actionParam) &&
+      !CLOSED_STATUSES.includes(hopDong.TrangThai)
+    ) {
+      setNghiepVuTab(actionParam);
+    }
+  }, [hopDong, actionParam]);
 
   useEffect(() => {
     const capNhatKichThuocManHinh = () => {
@@ -331,18 +352,18 @@ function NoiDungChiTietHopDong() {
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
-        <div className="min-h-screen bg-[#F1F5F9] text-slate-900">
+        <div className="min-h-screen bg-slate-50 text-slate-900">
           <QuanLyHeader user={user} />
 
-          <main className="mx-auto max-w-360 px-2.5 py-4 sm:px-5 sm:py-6 space-y-4">
+          <main className="mx-auto max-w-360 space-y-4 px-2.5 py-4 sm:px-5 sm:py-6">
             {/* Thanh điều khiển chính */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:p-4 space-y-3">
+            <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                   <button
                     type="button"
                     onClick={() => router.push("/chuTro/hopDong")}
-                    className="inline-flex w-fit cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100 whitespace-nowrap"
+                    className="inline-flex w-fit cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
                   >
                     ← Danh sách HĐ
                   </button>
@@ -352,7 +373,7 @@ function NoiDungChiTietHopDong() {
                       <h1 className="text-base font-bold text-slate-900 sm:text-xl">
                         Hợp Đồng #{String(hopDong.MaHDT).padStart(3, "0")}
                       </h1>
-                      <span className="rounded-full border border-[#00FFCC] bg-[#00FFCC]/30 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
+                      <span className="rounded-full border border-teal-300 bg-[#00FFCC]/30 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
                         {nfc(hopDong.TenPhong)} • {nfc(hopDong.TenKhu)}
                       </span>
                       {statusBadge && (
@@ -384,8 +405,8 @@ function NoiDungChiTietHopDong() {
                         onClick={() => setTabHienThi("HOP_DONG")}
                         className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-bold transition sm:flex-initial ${
                           tabHienThi === "HOP_DONG"
-                            ? "bg-[#00F5C4] text-[#0F172A] shadow-2xs"
-                            : "text-slate-600 hover:text-[#0F172A]"
+                            ? "border border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         Hợp đồng & Phụ lục
@@ -395,8 +416,8 @@ function NoiDungChiTietHopDong() {
                         onClick={() => setTabHienThi("HOA_DON")}
                         className={`flex-1 cursor-pointer rounded-lg px-3 py-1.5 font-bold transition sm:flex-initial ${
                           tabHienThi === "HOA_DON"
-                            ? "bg-[#00F5C4] text-[#0F172A] shadow-2xs"
-                            : "text-slate-600 hover:text-[#0F172A]"
+                            ? "border border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
                         }`}
                       >
                         Hóa đơn kèm theo
@@ -441,7 +462,7 @@ function NoiDungChiTietHopDong() {
                       type="button"
                       onClick={xuLyTaiFilePdf}
                       disabled={dangTaiVe}
-                      className="flex-1 cursor-pointer rounded-xl bg-[#00F5C4] px-4 py-2 text-center text-xs font-bold text-[#0F172A] shadow-2xs transition hover:bg-[#00E0B0] disabled:opacity-60 sm:flex-initial"
+                      className="flex-1 cursor-pointer rounded-xl border border-teal-300 bg-[#00FFCC] px-4 py-2 text-center text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8] disabled:opacity-60 sm:flex-initial"
                     >
                       {dangTaiVe ? "Đang tạo PDF..." : "Tải PDF A4"}
                     </button>
@@ -456,7 +477,7 @@ function NoiDungChiTietHopDong() {
                     {hopDong.MaHDTCu && (
                       <Link
                         href={`/chuTro/hopDong/chiTiet?id=${hopDong.MaHDTCu}`}
-                        className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 font-semibold text-teal-800 hover:bg-teal-100 no-underline"
+                        className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 font-semibold text-teal-800 no-underline hover:bg-teal-100"
                       >
                         ← {getLoaiLienKetText(hopDong.LoaiLienKet)} từ HĐ #
                         {hopDong.MaHDTCu}
@@ -465,7 +486,7 @@ function NoiDungChiTietHopDong() {
                     {hopDong.HopDongKeTiep && (
                       <Link
                         href={`/chuTro/hopDong/chiTiet?id=${hopDong.HopDongKeTiep.MaHDT}`}
-                        className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 hover:bg-indigo-100 no-underline"
+                        className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 no-underline hover:bg-indigo-100"
                       >
                         Đã nối tiếp sang HĐ #{hopDong.HopDongKeTiep.MaHDT} (
                         {getLoaiLienKetText(hopDong.HopDongKeTiep.LoaiLienKet)}) →
@@ -487,7 +508,7 @@ function NoiDungChiTietHopDong() {
                       <button
                         type="button"
                         onClick={() => setNghiepVuTab("GIA_HAN")}
-                        className="cursor-pointer rounded-full bg-[#00FFCC] px-3 py-1.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8]"
+                        className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-3 py-1.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8]"
                       >
                         Gia hạn HĐ
                       </button>
@@ -524,7 +545,7 @@ function NoiDungChiTietHopDong() {
                     {!daDong && (
                       <Link
                         href={`/chuTro/hopDong/sua/${hopDong.MaHDT}`}
-                        className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-200 no-underline"
+                        className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-800 no-underline hover:bg-amber-200"
                       >
                         Sửa HĐ
                       </Link>
@@ -535,7 +556,7 @@ function NoiDungChiTietHopDong() {
 
               {/* Tóm tắt quyết toán (nếu HĐ đã thanh lý / chuyển phòng) */}
               {hopDong && coQuyetToan && (
-                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 flex flex-wrap gap-x-6 gap-y-1.5">
+                <div className="flex flex-wrap gap-x-6 gap-y-1.5 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700">
                   <span>
                     Ngày kết thúc thực tế:{" "}
                     <strong className="text-slate-900">
@@ -568,7 +589,7 @@ function NoiDungChiTietHopDong() {
 
             {dangTaiDuLieu ? (
               <div className="flex h-80 flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-10 text-slate-600 shadow-2xs">
-                <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00F5C4] border-t-[#0F172A]" />
+                <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00FFCC] border-t-teal-700" />
                 <p className="text-sm font-semibold">
                   Đang tải chi tiết hợp đồng #{maHDT}...
                 </p>
@@ -581,8 +602,8 @@ function NoiDungChiTietHopDong() {
                 {cheDoXem === "PDF_EMBED" && !laManHinhNho ? (
                   <div className="h-[82vh] w-full overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
                     {dangTaoPdf ? (
-                      <div className="flex h-full flex-col items-center justify-center gap-3 bg-[#F8FAFC] text-slate-700">
-                        <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00F5C4] border-t-[#0F172A]" />
+                      <div className="flex h-full flex-col items-center justify-center gap-3 bg-slate-50 text-slate-700">
+                        <div className="h-9 w-9 animate-spin rounded-full border-4 border-[#00FFCC] border-t-teal-700" />
                         <p className="text-sm font-semibold">
                           Đang kết xuất bản xem trước PDF chuẩn khổ giấy A4...
                         </p>

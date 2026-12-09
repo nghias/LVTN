@@ -4,6 +4,19 @@ const TamTruModel = require('./tamTru.model');
 const { getTodayVN } = require('../../utils/tamTru.util');
 const { decryptAES } = require('../../utils/crypto.util');
 
+const TAM_TRU_STATUS_LABELS = {
+  ChuaDangKy: 'Chưa đăng ký',
+  DangCho: 'Đang chờ xác nhận',
+  DaDangKy: 'Đã đăng ký',
+  DaGiaHan: 'Đã gia hạn',
+  CanCapNhat: 'Cần cập nhật',
+  HetHan: 'Hết hạn',
+  CanXoaTamTru: 'Cần xóa tạm trú',
+  DaChuyenTiep: 'Đã chuyển tiếp',
+  DaHuyTamTru: 'Đã hủy tạm trú',
+  DaKetThuc: 'Đã kết thúc',
+};
+
 function createBusinessError(message, statusCode = 400) {
   const err = new Error(message);
   err.statusCode = statusCode;
@@ -32,7 +45,7 @@ const decryptMemberRow = (row) => {
   return out;
 };
 
-// Subquery chuẩn V2 lấy HoSoTamTru mới nhất (ưu tiên hồ sơ đang mở) cho từng MaCTHDT
+// Subquery chuẩn V2-Clean lấy HoSoTamTru mới nhất (ưu tiên hồ sơ đang mở; không có UpdatedAt)
 const LATEST_HSTT_JOIN = `
   LEFT JOIN (
     SELECT
@@ -43,11 +56,17 @@ const LATEST_HSTT_JOIN = `
       NgayBD,
       NgayKT,
       GhiChu,
-      UpdatedAt,
       SoDotTamTru
     FROM (
       SELECT
-        h.*,
+        h.MaHSTT,
+        h.MaCTHDT,
+        h.TrangThai,
+        h.HinhThuc,
+        h.NgayBD,
+        h.NgayKT,
+        h.GhiChu,
+        h.HoSoMoKey,
         COUNT(*) OVER (PARTITION BY h.MaCTHDT) AS SoDotTamTru,
         ROW_NUMBER() OVER (
           PARTITION BY h.MaCTHDT
@@ -164,7 +183,8 @@ const ChiTietHopDongModel = {
          hstt.HinhThuc AS HinhThucTamTru,
          DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
          DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
-         hstt.GhiChu AS GhiChuTamTru
+         hstt.GhiChu AS GhiChuTamTru,
+         COALESCE(hstt.SoDotTamTru, 0) AS SoDotTamTru
        FROM ChiTietHopDongThue ct
        ${LATEST_HSTT_JOIN}
        WHERE ct.MaHDT = ?
@@ -232,7 +252,7 @@ const ChiTietHopDongModel = {
     return rows;
   },
 
-  // 4. Lấy danh sách thành viên chi tiết của 1 hợp đồng (Kèm hồ sơ cá nhân, HoSoTamTru & số thẻ RFID V2)
+  // 4. Lấy danh sách thành viên chi tiết của 1 hợp đồng (Kèm hồ sơ cá nhân, HoSoTamTru & số thẻ đang hoạt động)
   getThanhVienByMaHDT: async (maHDT) => {
     const sqlThanhVien = `
       SELECT
@@ -261,8 +281,7 @@ const ChiTietHopDongModel = {
         ttcn.Email,
         ttcn.DiaChi,
         ttcn.NgheNghiep,
-        COALESCE(theCount.SoLuongThe, 0) AS SoLuongThe,
-        theCount.DanhSachMaThe
+        COALESCE(theCount.SoLuongThe, 0) AS SoLuongThe
       FROM ChiTietHopDongThue ct
       INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
       LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
@@ -270,10 +289,9 @@ const ChiTietHopDongModel = {
       LEFT JOIN (
         SELECT
           MaND,
-          COUNT(*) AS SoLuongThe,
-          GROUP_CONCAT(CONCAT('#', MaThe) ORDER BY MaThe ASC SEPARATOR ', ') AS DanhSachMaThe
+          COUNT(*) AS SoLuongThe
         FROM TheRaVao
-        WHERE TrangThai = 'HoatDong' AND DeletedAt IS NULL
+        WHERE TrangThai = 'HoatDong'
         GROUP BY MaND
       ) theCount ON theCount.MaND = ct.MaND
       WHERE ct.MaHDT = ?
@@ -329,7 +347,7 @@ const ChiTietHopDongModel = {
     return rows.map(decryptMemberRow);
   },
 
-  // 6. Chuẩn hóa & lọc trùng danh sách thành viên (theo MaCTHDT nếu sửa hoặc theo MaND khi đang ở)
+  // 6. Chuẩn hóa & lọc trùng danh sách thành viên (theo MaND đang cư trú)
   filterUniqueMembers: (danhSachThanhVien = []) => {
     const danhSachTVDuyNhat = [];
     const activeMaNDSet = new Set();
@@ -433,7 +451,7 @@ const ChiTietHopDongModel = {
 
   // 9. Đồng bộ thành viên an toàn (Diff/Upsert theo MaCTHDT hoặc MaND đang ở) khi Sửa hợp đồng:
   // - Bảo toàn 100% lịch sử HoSoTamTru của người cũ
-  // - Chặn xóa cứng nếu người bị gỡ đã phát sinh tạm trú (yêu cầu dùng luồng Rời phòng / điền NgayDi)
+  // - Chặn xóa cứng nếu người bị gỡ đã phát sinh tạm trú (khác ChuaDangKy)
   // - Tự bật CanXoaTamTru trên HoSoTamTru nếu người cũ mới được điền NgayDi
   replaceByMaHDT: async (
     maHDT,
@@ -491,7 +509,7 @@ const ChiTietHopDongModel = {
         existingAnyByND.has(maND) &&
         !matchedCTIds.has(Number(existingAnyByND.get(maND).MaCTHDT))
       ) {
-        // Nếu người này đã rời phòng trước đó và payload gửi lại với NgayDi mới = null -> INSERT lượt cư trú mới (tính năng V2 của PK MaCTHDT!)
+        // Người cũ đã rời đi nay quay lại ở ghép (NgayDi = null) -> tạo lượt cư trú MaCTHDT mới
         const prevRow = existingAnyByND.get(maND);
         if (prevRow.NgayDi && !tv.NgayDi) {
           matched = null;
@@ -524,14 +542,15 @@ const ChiTietHopDongModel = {
     for (const oldRow of existingRows) {
       if (matchedCTIds.has(Number(oldRow.MaCTHDT))) continue;
 
-      const daPhatSinhTamTru =
-        ['DaDangKy', 'DaGiaHan', 'CanXoaTamTru', 'DaHuyTamTru'].includes(
-          oldRow.TamTru
-        );
+      const daPhatSinhTamTru = Boolean(
+        oldRow.TamTru && oldRow.TamTru !== 'ChuaDangKy'
+      );
 
       if (daPhatSinhTamTru) {
+        const nhanTamTru =
+          TAM_TRU_STATUS_LABELS[oldRow.TamTru] || 'đã phát sinh hồ sơ';
         throw createBusinessError(
-          `Không thể xóa cứng thành viên "${oldRow.HoTen}" vì đã phát sinh hồ sơ tạm trú (${oldRow.TamTru}). Vui lòng dùng thao tác "Rời phòng" hoặc nhập "Ngày chuyển đi" để giữ lịch sử pháp lý!`,
+          `Không thể xóa cứng thành viên "${oldRow.HoTen}" vì đã phát sinh hồ sơ tạm trú (${nhanTamTru}). Vui lòng dùng thao tác "Rời phòng" hoặc nhập "Ngày chuyển đi" để giữ lịch sử pháp lý!`,
           400
         );
       }
@@ -544,7 +563,7 @@ const ChiTietHopDongModel = {
       ]);
     }
 
-    // Nếu có đổi đại diện trên bản ghi ChoHieuLuc/sửa nhầm, hạ tạm VaiTro cũ về ThanhVien trước để không đụng UK(MaHDT, DaiDienKey)
+    // Hạ tạm VaiTro cũ về ThanhVien trước khi nâng đại diện mới để không đụng UK(MaHDT, DaiDienKey)
     if (daiDienDaThayDoi && oldDaiDien) {
       await conn.execute(
         `UPDATE ChiTietHopDongThue SET VaiTro = 'ThanhVien' WHERE MaCTHDT = ?`,
@@ -637,7 +656,7 @@ const ChiTietHopDongModel = {
     return result.affectedRows > 0;
   },
 
-  // 11. Xóa toàn bộ chi tiết hợp đồng & HoSoTamTru nháp theo MaHDT (chỉ dùng trong deleteHopDong)
+  // 11. Xóa toàn bộ chi tiết hợp đồng & HoSoTamTru nháp theo MaHDT (chỉ dùng trong Safe Delete)
   deleteByMaHDT: async (maHDT, conn = db) => {
     const [ctRows] = await conn.execute(
       `SELECT MaCTHDT FROM ChiTietHopDongThue WHERE MaHDT = ?`,

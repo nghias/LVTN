@@ -28,6 +28,9 @@ export interface TinDangItem {
   Gia: number;
   SoNguoiToiDa?: number;
   TrangThaiPhong: string;
+  DangDuocDatCoc?: boolean | number;
+  DangCoDonCoc?: boolean | number;
+  CoTheDatCoc?: boolean;
   MaKhu: number;
   TenKhu: string;
   DiaChiKhu?: string | null;
@@ -80,6 +83,7 @@ export interface OwnerContactInfo {
 
 export const GOI_Y_CAU_HOI_AI = [
   "Hiện có những phòng nào đang trống?",
+  "Quy định đặt cọc giữ phòng và hoàn cọc thế nào?",
   "Đơn giá điện nước tính như thế nào?",
   "Cách liên hệ Zalo quản lý khu trọ?",
 ];

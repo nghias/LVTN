@@ -26,6 +26,17 @@ const server = http.createServer(app);
 const io = initSocket(server);
 app.set("io", io);
 
+// Chuẩn hóa danh sách origin cho CORS (hỗ trợ nhiều domain ngăn cách bằng dấu phẩy & bỏ dấu '/' cuối)
+const parseAllowedOrigins = () => {
+  const raw = String(env.clientUrl || "").trim();
+  if (!raw) return "http://localhost:3000";
+  const origins = raw
+    .split(",")
+    .map((item) => item.trim().replace(/\/+$/, ""))
+    .filter(Boolean);
+  return origins.length === 1 ? origins[0] : origins;
+};
+
 // 1. Bảo mật HTTP Headers
 app.use(
   helmet({
@@ -36,7 +47,7 @@ app.use(
 // 2. Cấu hình CORS cho phép Next.js gọi API
 app.use(
   cors({
-    origin: env.clientUrl || "http://localhost:3000",
+    origin: parseAllowedOrigins(),
     credentials: true,
   }),
 );
@@ -73,11 +84,12 @@ app.use("/uploads", express.static(path.join(__dirname, "public/uploads")));
 // 6. Route trực tiếp cho Trang chủ (hỗ trợ gọi /api/trang-chu)
 app.get("/api/trang-chu", PhongTroController.getHomeData);
 
-// 7. Gắn toàn bộ API Routes (tinDangRouter đã nằm trong routers/index.js)
+// 7. Gắn toàn bộ API Routes
 app.use("/api", apiRouters);
 app.use("/api/thong-bao", thongBaoRouter);
 app.use("/api/hop-dong", hopDongRouter);
 app.use("/api/dat-phong", datPhongRouter);
+
 app.use((req, res) => {
   return res.status(404).json({
     success: false,

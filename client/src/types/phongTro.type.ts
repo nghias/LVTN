@@ -1,20 +1,33 @@
 // client/src/types/phongTro.type.ts
-export type ArchiveStatusFilter = 'active' | 'archived' | 'all';
-
 export type KhuTroStatus = 'HoatDong' | 'NgungHoatDong';
 export type RoomStatus = 'Trong' | 'DaDatCoc' | 'DangThue' | 'BaoTri';
+export type ManualRoomStatus = 'Trong' | 'BaoTri';
 export type TienIchStatus = 'DangSuDung' | 'NgungSuDung';
 export type CachTinhDichVu = 'TheoPhong' | 'TheoNguoi' | 'TheoSoLuong';
 export type TrangThaiDichVu = 'DangApDung' | 'NgungApDung';
 export type PhamViApDung = 'ToanHeThong' | 'RiengCoSo';
 
-export interface DeleteModeResult {
-  mode: 'soft' | 'hard';
-  MaKhu?: number;
-  MaPhong?: number;
-  MaTI?: number;
-  MaDV?: number;
-  MaGia?: number;
+export interface SafeDeleteConflictDetails {
+  code?: 'REFERENTIAL_CONFLICT' | 'LAST_GLOBAL_PRICE' | string;
+  suggestedTrangThai?: string;
+  linkedCounts?: Record<string, number>;
+}
+
+// Lỗi chuyên biệt cho HTTP 409 Conflict khi Safe Delete phát hiện dữ liệu liên quan
+export class SafeDeleteConflictError extends Error {
+  status: number;
+  code: string;
+  suggestedTrangThai?: string;
+  linkedCounts: Record<string, number>;
+
+  constructor(message: string, details?: SafeDeleteConflictDetails) {
+    super(message);
+    this.name = 'SafeDeleteConflictError';
+    this.status = 409;
+    this.code = details?.code || 'REFERENTIAL_CONFLICT';
+    this.suggestedTrangThai = details?.suggestedTrangThai;
+    this.linkedCounts = details?.linkedCounts || {};
+  }
 }
 
 export interface KhuTroItem {
@@ -24,9 +37,6 @@ export interface KhuTroItem {
   MoTa: string;
   DiaChi: string;
   TrangThai: KhuTroStatus;
-  CreatedAt: string;
-  UpdatedAt: string;
-  DeletedAt: string | null;
   DaCoMatKhau: boolean;
   DaGanTheNFC: boolean;
   TenQuanLy: string;
@@ -59,7 +69,6 @@ export interface TienIchOptionItem {
   TenTI: string;
   MoTa: string;
   TrangThai: TienIchStatus;
-  DeletedAt: string | null;
 }
 
 export interface AnhPhongItem {
@@ -77,13 +86,10 @@ export interface PhongItem {
   Gia: number;
   SoNguoiToiDa: number;
   TrangThai: RoomStatus;
-  CreatedAt: string;
-  UpdatedAt: string;
-  DeletedAt: string | null;
   TenKhu: string;
   DiaChi: string;
+  TrangThaiKhu?: KhuTroStatus;
   MaQuanLyKhu: number;
-  KhuDaLuuTru: boolean;
   AnhDaiDien: string | null;
   DanhSachAnh: AnhPhongItem[];
   TienIch: TienIchOptionItem[];
@@ -93,7 +99,6 @@ export interface PhongListParams {
   maKhu?: number;
   trangThai?: RoomStatus | '';
   keyword?: string;
-  status?: ArchiveStatusFilter;
 }
 
 export interface QuanLyUserItem {

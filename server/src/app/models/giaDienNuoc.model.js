@@ -3,13 +3,6 @@ const db = require('../../database/db');
 
 const DATE_YMD_REGEX = /^\d{4}-\d{2}-\d{2}$/;
 
-function buildStatusCondition(status = 'active', alias = 'g') {
-  const prefix = alias ? `${alias}.` : '';
-  if (status === 'archived') return `${prefix}DeletedAt IS NOT NULL`;
-  if (status === 'all') return '1 = 1';
-  return `${prefix}DeletedAt IS NULL`;
-}
-
 function normalizeMaKhu(value) {
   if (
     value === undefined ||
@@ -39,13 +32,9 @@ function normalizeDateYmd(value) {
 }
 
 const GiaDienNuocModel = {
-  // 1. Lấy danh sách đơn giá điện nước (hỗ trợ lọc status, maKhu, phạm vi quyền Quản lý)
+  // 1. Lấy danh sách đơn giá điện nước (hỗ trợ lọc maKhu và phạm vi quyền Quản lý)
   getAll: async (options = {}) => {
-    const {
-      status = 'active',
-      maKhu = undefined,
-      allowedMaKhuIds = null,
-    } = typeof options === 'string' ? { status: options } : options || {};
+    const { maKhu = undefined, allowedMaKhuIds = null } = options || {};
 
     let sql = `
       SELECT
@@ -55,22 +44,20 @@ const GiaDienNuocModel = {
         g.GiaNuoc,
         DATE_FORMAT(g.NgayApDung, '%Y-%m-%d') AS NgayApDung,
         g.GhiChu,
-        g.CreatedAt,
-        g.DeletedAt,
         k.TenKhu
       FROM GiaDienNuoc g
       LEFT JOIN KhuTro k ON g.MaKhu = k.MaKhu
-      WHERE ${buildStatusCondition(status, 'g')}
+      WHERE 1 = 1
     `;
     const params = [];
 
     if (maKhu !== undefined && maKhu !== '' && maKhu !== 'ALL') {
       if (maKhu === null || maKhu === 'GLOBAL' || Number(maKhu) === 0) {
-        sql += ` AND g.MaKhu IS NULL `;
+        sql += ` AND g.MaKhu IS NULL`;
       } else {
         const parsedKhu = Number(maKhu);
         if (Number.isInteger(parsedKhu) && parsedKhu > 0) {
-          sql += ` AND g.MaKhu = ? `;
+          sql += ` AND g.MaKhu = ?`;
           params.push(parsedKhu);
         }
       }
@@ -78,15 +65,15 @@ const GiaDienNuocModel = {
 
     if (Array.isArray(allowedMaKhuIds)) {
       if (allowedMaKhuIds.length === 0) {
-        sql += ` AND g.MaKhu IS NULL `;
+        sql += ` AND g.MaKhu IS NULL`;
       } else {
         const placeholders = allowedMaKhuIds.map(() => '?').join(',');
-        sql += ` AND (g.MaKhu IS NULL OR g.MaKhu IN (${placeholders})) `;
+        sql += ` AND (g.MaKhu IS NULL OR g.MaKhu IN (${placeholders}))`;
         params.push(...allowedMaKhuIds.map(Number));
       }
     }
 
-    sql += ` ORDER BY g.NgayApDung DESC, (g.MaKhu IS NOT NULL) DESC, g.MaGia DESC `;
+    sql += ` ORDER BY g.NgayApDung DESC, (g.MaKhu IS NOT NULL) DESC, g.MaGia DESC`;
     const [rows] = await db.execute(sql, params);
     return rows;
   },
@@ -112,11 +99,10 @@ const GiaDienNuocModel = {
         SELECT
           g.MaGia, g.MaKhu, g.GiaDien, g.GiaNuoc,
           DATE_FORMAT(g.NgayApDung, '%Y-%m-%d') AS NgayApDung,
-          g.GhiChu, g.CreatedAt, g.DeletedAt, k.TenKhu
+          g.GhiChu, k.TenKhu
         FROM GiaDienNuoc g
         LEFT JOIN KhuTro k ON g.MaKhu = k.MaKhu
-        WHERE g.DeletedAt IS NULL
-          AND ${dateCond}
+        WHERE ${dateCond}
           AND (g.MaKhu = ? OR g.MaKhu IS NULL)
         ORDER BY (g.MaKhu IS NOT NULL) DESC, g.NgayApDung DESC, g.MaGia DESC
         LIMIT 1
@@ -127,11 +113,10 @@ const GiaDienNuocModel = {
         SELECT
           g.MaGia, g.MaKhu, g.GiaDien, g.GiaNuoc,
           DATE_FORMAT(g.NgayApDung, '%Y-%m-%d') AS NgayApDung,
-          g.GhiChu, g.CreatedAt, g.DeletedAt, k.TenKhu
+          g.GhiChu, k.TenKhu
         FROM GiaDienNuoc g
         LEFT JOIN KhuTro k ON g.MaKhu = k.MaKhu
-        WHERE g.DeletedAt IS NULL
-          AND ${dateCond}
+        WHERE ${dateCond}
         ORDER BY (g.MaKhu IS NULL) DESC, g.NgayApDung DESC, g.MaGia DESC
         LIMIT 1
       `;
@@ -140,7 +125,7 @@ const GiaDienNuocModel = {
     const [rows] = await db.execute(sql, params);
     if (rows[0]) return rows[0];
 
-    // Fallback nếu toàn bộ mốc giá hiện có đều đặt NgayApDung ở tương lai (giữ đúng chiều ưu tiên theo targetMaKhu)
+    // Fallback nếu toàn bộ mốc giá hiện có đều đặt NgayApDung ở tương lai
     const fallbackOrder =
       targetMaKhu !== null
         ? '(g.MaKhu IS NOT NULL) DESC'
@@ -150,10 +135,10 @@ const GiaDienNuocModel = {
       `SELECT
          g.MaGia, g.MaKhu, g.GiaDien, g.GiaNuoc,
          DATE_FORMAT(g.NgayApDung, '%Y-%m-%d') AS NgayApDung,
-         g.GhiChu, g.CreatedAt, g.DeletedAt, k.TenKhu
+         g.GhiChu, k.TenKhu
        FROM GiaDienNuoc g
        LEFT JOIN KhuTro k ON g.MaKhu = k.MaKhu
-       WHERE g.DeletedAt IS NULL
+       WHERE 1 = 1
          ${targetMaKhu !== null ? 'AND (g.MaKhu = ? OR g.MaKhu IS NULL)' : ''}
        ORDER BY ${fallbackOrder}, g.NgayApDung ASC, g.MaGia ASC
        LIMIT 1`,
@@ -178,8 +163,7 @@ const GiaDienNuocModel = {
     GiaDienNuocModel.getCurrentPrice({ maKhu, asOfDate: ngayApDungDen }),
 
   // 3. Lấy chi tiết 1 mốc giá theo MaGia
-  getById: async (maGia, { includeDeleted = true } = {}) => {
-    const deletedCond = includeDeleted ? '' : 'AND g.DeletedAt IS NULL';
+  getById: async (maGia, conn = db) => {
     const sql = `
       SELECT
         g.MaGia,
@@ -188,24 +172,18 @@ const GiaDienNuocModel = {
         g.GiaNuoc,
         DATE_FORMAT(g.NgayApDung, '%Y-%m-%d') AS NgayApDung,
         g.GhiChu,
-        g.CreatedAt,
-        g.DeletedAt,
         k.TenKhu
       FROM GiaDienNuoc g
       LEFT JOIN KhuTro k ON g.MaKhu = k.MaKhu
-      WHERE g.MaGia = ? ${deletedCond}
+      WHERE g.MaGia = ?
       LIMIT 1
     `;
-    const [rows] = await db.execute(sql, [Number(maGia)]);
+    const [rows] = await conn.execute(sql, [Number(maGia)]);
     return rows[0] || null;
   },
 
-  // Kiểm tra trùng mốc giá theo cùng phạm vi cơ sở & ngày áp dụng (UK(MaKhuKey, NgayApDung, ActiveKey))
-  checkDuplicate: async (
-    { MaKhu = null, NgayApDung },
-    excludeMaGia = null,
-    { includeDeleted = false } = {}
-  ) => {
+  // Kiểm tra trùng mốc giá theo cùng phạm vi cơ sở & ngày áp dụng (UK(MaKhuKey, NgayApDung))
+  checkDuplicate: async ({ MaKhu = null, NgayApDung }, excludeMaGia = null) => {
     const normalizedKhu = normalizeMaKhu(MaKhu);
     const ngayStr = normalizeDateYmd(NgayApDung);
 
@@ -217,11 +195,8 @@ const GiaDienNuocModel = {
     `;
     const params = [normalizedKhu, ngayStr];
 
-    if (!includeDeleted) {
-      sql += ` AND DeletedAt IS NULL `;
-    }
     if (excludeMaGia !== null && excludeMaGia !== undefined) {
-      sql += ` AND MaGia != ? `;
+      sql += ` AND MaGia != ?`;
       params.push(Number(excludeMaGia));
     }
 
@@ -230,9 +205,9 @@ const GiaDienNuocModel = {
     return rows[0] || null;
   },
 
-  // Đếm số mốc giá đang hoạt động
-  countActive: async ({ maKhu = undefined } = {}) => {
-    let sql = `SELECT COUNT(*) AS total FROM GiaDienNuoc WHERE DeletedAt IS NULL`;
+  // Đếm số mốc giá (theo toàn hệ thống hoặc theo phạm vi cơ sở)
+  count: async ({ maKhu = undefined } = {}, conn = db) => {
+    let sql = `SELECT COUNT(*) AS total FROM GiaDienNuoc WHERE 1 = 1`;
     const params = [];
     if (maKhu !== undefined && maKhu !== '' && maKhu !== 'ALL') {
       const normalized = normalizeMaKhu(maKhu);
@@ -243,9 +218,13 @@ const GiaDienNuocModel = {
         params.push(normalized);
       }
     }
-    const [rows] = await db.execute(sql, params);
+    const [rows] = await conn.execute(sql, params);
     return Number(rows[0]?.total || 0);
   },
+
+  // Giữ tương thích tạm với tên hàm cũ
+  countActive: async (options = {}, conn = db) =>
+    GiaDienNuocModel.count(options, conn),
 
   // 4. Thêm mốc giá điện nước mới
   create: async ({ MaKhu = null, GiaDien, GiaNuoc, NgayApDung, GhiChu = null }) => {
@@ -281,7 +260,7 @@ const GiaDienNuocModel = {
     return result.insertId;
   },
 
-  // 5. Cập nhật một bản ghi giá điện nước (chỉ áp dụng bản ghi chưa lưu trữ)
+  // 5. Cập nhật một bản ghi giá điện nước
   update: async (maGia, { MaKhu, GiaDien, GiaNuoc, NgayApDung, GhiChu }) => {
     const giaDienNum = Number(GiaDien);
     const giaNuocNum = Number(GiaNuoc);
@@ -317,7 +296,6 @@ const GiaDienNuocModel = {
       UPDATE GiaDienNuoc
       SET ${setClauses.join(', ')}
       WHERE MaGia = ?
-        AND DeletedAt IS NULL
     `;
     const [result] = await db.execute(sql, params);
     return result.affectedRows > 0;
@@ -328,7 +306,10 @@ const GiaDienNuocModel = {
     const id = Number(maGia);
     const [[hdRows], [hdtRows]] = await Promise.all([
       conn.execute(`SELECT COUNT(*) AS cnt FROM HoaDon WHERE MaGia = ?`, [id]),
-      conn.execute(`SELECT COUNT(*) AS cnt FROM HopDongThue WHERE MaGiaLucKy = ?`, [id]),
+      conn.execute(
+        `SELECT COUNT(*) AS cnt FROM HopDongThue WHERE MaGiaLucKy = ?`,
+        [id]
+      ),
     ]);
 
     const counts = {
@@ -341,26 +322,16 @@ const GiaDienNuocModel = {
     };
   },
 
-  // 6a. Xóa mềm mốc giá điện nước
-  softDelete: async (maGia) => {
-    const sql = `
-      UPDATE GiaDienNuoc
-      SET DeletedAt = NOW()
-      WHERE MaGia = ? AND DeletedAt IS NULL
-    `;
-    const [result] = await db.execute(sql, [Number(maGia)]);
-    return result.affectedRows > 0;
-  },
-
-  // 6b. Khôi phục mốc giá điện nước từ Lưu trữ
-  restore: async (maGia) => {
+  // 6. Safe Referential-Check Delete: Transaction + SELECT ... FOR UPDATE
+  // Chặn xóa nếu là mốc giá chung (MaKhu IS NULL) duy nhất còn lại hoặc đã dính HoaDon / HopDongThue
+  safeDelete: async (maGia) => {
     const id = Number(maGia);
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
       const [rows] = await conn.execute(
-        `SELECT MaGia, MaKhu, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung, DeletedAt
+        `SELECT MaGia, MaKhu, DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung
          FROM GiaDienNuoc
          WHERE MaGia = ?
          FOR UPDATE`,
@@ -369,50 +340,56 @@ const GiaDienNuocModel = {
       const item = rows[0];
       if (!item) {
         await conn.rollback();
-        return { restored: false, reason: 'NOT_FOUND' };
-      }
-      if (item.DeletedAt === null) {
-        await conn.rollback();
-        return { restored: false, reason: 'NOT_ARCHIVED' };
+        return { deleted: false, reason: 'NOT_FOUND', hasLinked: false };
       }
 
-      if (item.MaKhu !== null) {
-        const [khuRows] = await conn.execute(
-          `SELECT MaKhu, DeletedAt FROM KhuTro WHERE MaKhu = ? LIMIT 1`,
-          [Number(item.MaKhu)]
+      if (item.MaKhu === null) {
+        const [globalRows] = await conn.execute(
+          `SELECT MaGia FROM GiaDienNuoc WHERE MaKhu IS NULL FOR UPDATE`
         );
-        if (!khuRows[0] || khuRows[0].DeletedAt !== null) {
+        if (globalRows.length <= 1) {
           await conn.rollback();
-          return { restored: false, reason: 'PARENT_KHU_ARCHIVED' };
+          return {
+            deleted: false,
+            reason: 'LAST_GLOBAL_PRICE',
+            hasLinked: true,
+            isLastGlobal: true,
+            giaDienNuoc: {
+              MaKhu: null,
+              NgayApDung: item.NgayApDung,
+            },
+          };
         }
       }
 
-      const [dupRows] = await conn.execute(
-        `SELECT MaGia
-         FROM GiaDienNuoc
-         WHERE IFNULL(MaKhu, 0) = IFNULL(?, 0)
-           AND DATE(NgayApDung) = DATE(?)
-           AND DeletedAt IS NULL
-           AND MaGia != ?
-         LIMIT 1`,
-        [item.MaKhu, item.NgayApDung, id]
+      const { hasLinked, counts } = await GiaDienNuocModel.hasAnyLinkedData(
+        id,
+        conn
       );
-      if (dupRows.length > 0) {
+      if (hasLinked) {
         await conn.rollback();
         return {
-          restored: false,
-          reason: 'DUPLICATE_DATE',
-          NgayApDung: item.NgayApDung,
+          deleted: false,
+          reason: 'HAS_LINKED_DATA',
+          hasLinked: true,
+          linkedCounts: counts,
+          giaDienNuoc: {
+            MaKhu: item.MaKhu,
+            NgayApDung: item.NgayApDung,
+          },
         };
       }
 
       const [result] = await conn.execute(
-        `UPDATE GiaDienNuoc SET DeletedAt = NULL WHERE MaGia = ? AND DeletedAt IS NOT NULL`,
+        `DELETE FROM GiaDienNuoc WHERE MaGia = ?`,
         [id]
       );
 
       await conn.commit();
-      return { restored: result.affectedRows > 0 };
+      return {
+        deleted: result.affectedRows > 0,
+        hasLinked: false,
+      };
     } catch (error) {
       await conn.rollback();
       throw error;
@@ -421,15 +398,8 @@ const GiaDienNuocModel = {
     }
   },
 
-  // 6c. Xóa cứng mốc giá điện nước (chỉ gọi khi hasAnyLinkedData = false)
-  hardDelete: async (maGia) => {
-    const sql = `DELETE FROM GiaDienNuoc WHERE MaGia = ?`;
-    const [result] = await db.execute(sql, [Number(maGia)]);
-    return result.affectedRows > 0;
-  },
-
-  // Giữ tương thích tên hàm cũ
-  delete: async (maGia) => GiaDienNuocModel.hardDelete(maGia),
+  // Bí danh tương thích
+  delete: async (maGia) => GiaDienNuocModel.safeDelete(maGia),
 };
 
 module.exports = GiaDienNuocModel;

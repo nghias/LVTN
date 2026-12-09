@@ -25,7 +25,6 @@ export default function QuanLyHoaDonPage() {
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<number>(0);
   const [selectedMaPhong, setSelectedMaPhong] = useState<number>(0);
-  // Khởi tạo chuẩn YYYY-MM để không bao giờ bị lỗi hiển thị "---------- ----"
   const [thangNam, setThangNam] = useState<string>(() => getCurrentMonth());
   const [trangThaiTT, setTrangThaiTT] = useState<string>('');
   const [search, setSearch] = useState<string>('');
@@ -43,9 +42,9 @@ export default function QuanLyHoaDonPage() {
     return dateStr;
   };
 
-  // Rút gọn "Xóm Trọ Cơ sở 1 - Tạ Quang Bửu" -> "Cơ sở 1" để không bị nhảy dòng
-  const formatShortKhu = (tenKhu?: string, maKhu?: number) => {
-    if (!tenKhu) return maKhu ? `Cơ sở ${maKhu}` : '';
+  // Rút gọn tên cơ sở để hiển thị gọn trên 1 dòng (không lộ mã nội bộ)
+  const formatShortKhu = (tenKhu?: string) => {
+    if (!tenKhu) return 'Cơ sở';
     const match = tenKhu.match(/cơ\s*sở\s*\d+/i);
     if (match) {
       return match[0].replace(/^c/i, 'C');
@@ -85,7 +84,7 @@ export default function QuanLyHoaDonPage() {
             setSelectedMaKhu(khus[0].MaKhu);
           }
         } else {
-          showError('Không thể tải danh sách hóa đơn.');
+          showError(res.message || 'Không thể tải danh sách hóa đơn.');
         }
       } catch {
         showError('Không thể kết nối máy chủ để tải danh sách hóa đơn.');
@@ -136,7 +135,7 @@ export default function QuanLyHoaDonPage() {
             setHoaDonList([]);
           }
         } else {
-          showError('Không thể tải danh sách hóa đơn.');
+          showError(res.message || 'Không thể tải danh sách hóa đơn.');
         }
       } catch {
         showError('Không thể kết nối máy chủ để tải danh sách hóa đơn.');
@@ -152,7 +151,7 @@ export default function QuanLyHoaDonPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Nút "Kỳ mới nhất": Đưa bộ lọc và dữ liệu về đúng kỳ hóa đơn mới nhất
+  // Nút "Kỳ mới nhất"
   const handleResetToLatestMonth = () => {
     const defaultKhu = khuTroList.length === 1 ? khuTroList[0].MaKhu : 0;
     setSelectedMaKhu(defaultKhu);
@@ -162,10 +161,11 @@ export default function QuanLyHoaDonPage() {
     initLatestMonthData(defaultKhu);
   };
 
-  // Nút "Xem hết": Hiển thị toàn bộ lịch sử hóa đơn các tháng
+  // Nút "Xem hết"
   const handleViewAllHistory = () => {
     const safeMonth = latestMonthFromDB || thangNam || getCurrentMonth();
-    const defaultKhu = khuTroList.length === 1 ? khuTroList[0].MaKhu : selectedMaKhu;
+    const defaultKhu =
+      khuTroList.length === 1 ? khuTroList[0].MaKhu : selectedMaKhu;
     setThangNam(safeMonth);
     setSelectedMaPhong(0);
     setTrangThaiTT('');
@@ -180,15 +180,8 @@ export default function QuanLyHoaDonPage() {
   };
 
   const handleDelete = (item: HoaDonItem) => {
-    if (Number(item.TienDaTra) > 0) {
-      showError(
-        `Hóa đơn của ${item.TenPhong} đã có thanh toán nên không thể xóa!`
-      );
-      return;
-    }
-
     showConfirm(
-      `Bạn có chắc chắn muốn xóa hóa đơn (${item.TenPhong} - kỳ ${formatDateVN(
+      `Bạn có chắc chắn muốn xóa vĩnh viễn hóa đơn của "${item.TenPhong}" (kỳ ${formatDateVN(
         item.NgayTinh
       )}) không?`,
       'Xác nhận xóa hóa đơn',
@@ -196,10 +189,16 @@ export default function QuanLyHoaDonPage() {
         try {
           const res = await hoaDonService.delete(item.MaHD);
           if (res.success) {
-            showSuccess('Đã xóa hóa đơn thành công!');
+            showSuccess(res.message || 'Đã xóa hóa đơn thành công!');
             fetchDanhSach();
+          } else if (res.status === 409) {
+            showError(
+              res.message ||
+                'Không thể xóa hóa đơn này vì đã phát sinh hoặc đang có giao dịch thanh toán liên kết.',
+              'Không thể xóa do ràng buộc dữ liệu'
+            );
           } else {
-            showError('Không thể xóa hóa đơn này.');
+            showError(res.message || 'Không thể xóa hóa đơn này.');
           }
         } catch {
           showError('Không thể thực hiện xóa hóa đơn vào lúc này.');
@@ -268,7 +267,7 @@ export default function QuanLyHoaDonPage() {
                     }}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                       selectedMaKhu === 0
-                        ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -287,7 +286,7 @@ export default function QuanLyHoaDonPage() {
                     }}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                       selectedMaKhu === khu.MaKhu
-                        ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -300,13 +299,17 @@ export default function QuanLyHoaDonPage() {
             {/* Thẻ thống kê nhanh */}
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
               <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <p className="text-xs font-bold text-slate-500">Tổng số hóa đơn</p>
+                <p className="text-xs font-bold text-slate-500">
+                  Tổng số hóa đơn
+                </p>
                 <p className="text-xl font-bold text-slate-900 mt-1">
                   {hoaDonList.length} hóa đơn
                 </p>
               </div>
               <div className="p-4 rounded-2xl border border-slate-200 bg-slate-50/70">
-                <p className="text-xs font-bold text-slate-500">Tổng tiền phải thu</p>
+                <p className="text-xs font-bold text-slate-500">
+                  Tổng tiền phải thu
+                </p>
                 <p className="text-xl font-bold text-slate-900 mt-1">
                   {formatVND(tongPhaiThu)}
                 </p>
@@ -318,7 +321,9 @@ export default function QuanLyHoaDonPage() {
                 </p>
               </div>
               <div className="p-4 rounded-2xl border border-rose-200 bg-rose-50/60">
-                <p className="text-xs font-bold text-rose-700">Còn nợ chưa thu</p>
+                <p className="text-xs font-bold text-rose-700">
+                  Còn nợ chưa thu
+                </p>
                 <p className="text-xl font-bold text-rose-800 mt-1">
                   {formatVND(tongConNo)}
                 </p>
@@ -396,13 +401,13 @@ export default function QuanLyHoaDonPage() {
 
                 <div className="w-full">
                   <label className="block text-xs font-bold text-slate-700 mb-1.5 whitespace-nowrap">
-                    Tìm nhanh mã HĐ / tên phòng
+                    Tìm nhanh tên phòng / cơ sở
                   </label>
                   <input
                     type="text"
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Nhập tên phòng, mã HĐ..."
+                    placeholder="Nhập tên phòng, cơ sở hoặc ghi chú..."
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                   />
                 </div>
@@ -454,7 +459,7 @@ export default function QuanLyHoaDonPage() {
                     href={`/chuTro/hoaDon/tao?thangNam=${
                       thangNam || getCurrentMonth()
                     }`}
-                    className="inline-block px-5 py-2.5 rounded-full bg-[#00FFCC] text-slate-900 text-xs font-bold no-underline"
+                    className="inline-block px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold no-underline"
                   >
                     Tạo hóa đơn cho kỳ này ngay
                   </Link>
@@ -499,6 +504,7 @@ export default function QuanLyHoaDonPage() {
                       const dienNuoc =
                         Math.round(Number(item.TienDien) || 0) +
                         Math.round(Number(item.TienNuoc) || 0);
+                      const soNgayO = Number(item.SoNgayO) || 30;
 
                       return (
                         <tr
@@ -512,8 +518,12 @@ export default function QuanLyHoaDonPage() {
                                 {item.TenPhong}
                               </span>
                               <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold">
-                                {formatShortKhu(item.TenKhu, item.MaKhu)}
+                                {formatShortKhu(item.TenKhu)}
                               </span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 mt-0.5">
+                              Kỳ {formatDateVN(item.NgayTinh)}
+                              {soNgayO < 30 ? ` • ${soNgayO} ngày ở` : ''}
                             </div>
                           </td>
 

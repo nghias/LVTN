@@ -10,6 +10,28 @@ const TRANG_THAI_HOP_DONG_DA_DONG = [
   'DaHuy',
 ];
 
+const TAM_TRU_STATUS_LABELS = {
+  ChuaDangKy: 'Chưa đăng ký',
+  DangCho: 'Đang chờ xác nhận',
+  DaDangKy: 'Đã đăng ký',
+  DaGiaHan: 'Đã gia hạn',
+  CanCapNhat: 'Cần cập nhật CT01',
+  HetHan: 'Hết hạn tạm trú',
+  CanXoaTamTru: 'Cần xóa tạm trú',
+  DaChuyenTiep: 'Đã chuyển tiếp',
+  DaHuyTamTru: 'Đã hủy tạm trú',
+  DaKetThuc: 'Đã kết thúc',
+};
+
+const HOP_DONG_STATUS_LABELS = {
+  ChoHieuLuc: 'Chờ hiệu lực',
+  ConHieuLuc: 'Còn hiệu lực',
+  HetHan: 'Hết hạn',
+  DaThanhLy: 'Đã thanh lý',
+  DaChuyenPhong: 'Đã chuyển phòng',
+  DaHuy: 'Đã hủy',
+};
+
 // Giải mã AES-256 an toàn (nếu dữ liệu cũ chưa mã hóa thì giữ nguyên)
 function safeDecrypt(val) {
   if (val === null || val === undefined || val === '') return '';
@@ -82,7 +104,6 @@ function isTamTruDaHuy(tamTru) {
 function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
   if (!row) return false;
 
-  // Chuẩn V2: nghiệp vụ Thanh lý / Rời phòng / Chuyển khác cơ sở đã bật cờ CanXoaTamTru trong HoSoTamTru
   if (row.TamTru === 'CanXoaTamTru') {
     if (row.NgayKTTamTru && String(row.NgayKTTamTru).slice(0, 10) < todayVN) {
       return false;
@@ -90,7 +111,6 @@ function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
     return true;
   }
 
-  // Fallback tính động cho các HĐ tự động hết hạn theo lịch nhưng vẫn còn hạn tạm trú dài hơn HĐ
   if (!isTamTruConHieuLuc(row.TamTru)) return false;
   if (row.MaHDTKeTiep) return false;
 
@@ -111,7 +131,7 @@ function checkCanHuyTamTru(row, todayVN = getTodayVN()) {
   return true;
 }
 
-// Tính đầy đủ các cờ trạng thái phục vụ cả Backend và Frontend (tương thích V2)
+// Tính đầy đủ các cờ trạng thái phục vụ cả Backend và Frontend
 function computeTamTruDerived(row, todayVN = getTodayVN()) {
   const soNgayConLai = tinhSoNgayConLaiVN(row.NgayKTTamTru, todayVN);
   const daChuyenTiep =
@@ -192,6 +212,8 @@ module.exports = {
   TRANG_THAI_TAM_TRU_CON_HIEU_LUC,
   TRANG_THAI_TAM_TRU_DA_HUY,
   TRANG_THAI_HOP_DONG_DA_DONG,
+  TAM_TRU_STATUS_LABELS,
+  HOP_DONG_STATUS_LABELS,
   safeDecrypt,
   getTodayVN,
   isValidDateStr,

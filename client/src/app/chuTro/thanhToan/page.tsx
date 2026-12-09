@@ -46,7 +46,7 @@ export default function QuanLyThanhToanPage() {
   const isPayOSAuto = (item: GiaoDichThanhToan) => {
     return Boolean(
       item.OrderCode ||
-        (item as any).isPayOSAuto ||
+        item.isPayOSAuto ||
         (item.GhiChu && /\[PAYOS:\d+\]/.test(item.GhiChu))
     );
   };
@@ -56,9 +56,9 @@ export default function QuanLyThanhToanPage() {
     status === 'DaThanhToan' ||
     status === 'DaXacNhan';
 
-  // Rút gọn tên cơ sở trong thẻ/bảng để không bị tràn dòng
-  const formatShortKhu = (tenKhu?: string, maKhu?: number | string | null) => {
-    if (!tenKhu) return maKhu ? `Cơ sở ${maKhu}` : 'Cơ sở';
+  // Rút gọn tên cơ sở trong thẻ/bảng (không lộ mã nội bộ)
+  const formatShortKhu = (tenKhu?: string) => {
+    if (!tenKhu) return 'Cơ sở';
     const match = tenKhu.match(/cơ\s*sở\s*\d+/i);
     if (match) {
       return match[0].replace(/^c/i, 'C');
@@ -140,6 +140,37 @@ export default function QuanLyThanhToanPage() {
     );
   };
 
+  const handleDeleteGiaoDich = (item: GiaoDichThanhToan) => {
+    showConfirm(
+      `Bạn có chắc chắn muốn xóa vĩnh viễn bản ghi giao dịch ${formatVND(item.SoTien)} của phòng ${item.TenPhong || ''} không?`,
+      'Xác nhận xóa giao dịch thanh toán',
+      async () => {
+        try {
+          setProcessingId(item.MaTT);
+          const res = await thanhToanService.deleteGiaoDich(item.MaTT);
+          if (res.success) {
+            showSuccess(res.message || 'Đã xóa bản ghi giao dịch thành công!');
+            fetchData();
+          } else if (res.httpStatus === 409) {
+            showError(
+              res.message ||
+                'Không thể xóa giao dịch này vì đã xác nhận thành công hoặc đang chờ đối soát.',
+              'Không thể xóa do ràng buộc dữ liệu'
+            );
+          } else {
+            showError(res.message || 'Không thể xóa bản ghi giao dịch này!');
+          }
+        } catch {
+          showError('Có lỗi xảy ra khi xóa bản ghi giao dịch!');
+        } finally {
+          setProcessingId(null);
+        }
+      },
+      'Xác nhận xóa',
+      'Hủy'
+    );
+  };
+
   // Đếm số hóa đơn theo từng Khu trọ
   const countByKhu = useMemo(() => {
     const map = new Map<string, number>();
@@ -171,12 +202,12 @@ export default function QuanLyThanhToanPage() {
         !kw ||
         item.TenPhong?.toLowerCase().includes(kw) ||
         item.TenKhachThue?.toLowerCase().includes(kw) ||
-        String(item.MaHD).includes(kw);
+        item.TenKhu?.toLowerCase().includes(kw);
       return matchKhu && matchKw;
     });
   }, [lichSuList, selectedKhu, keyword]);
 
-  // Lọc danh sách Hóa đơn hiển thị
+  // Lọc danh sách Hóa đơn hiển thị (ẩn mã nội bộ khỏi tìm kiếm)
   const filteredHoaDons = useMemo(() => {
     return hoaDonByKhu.filter((hd) => {
       const kw = keyword.trim().toLowerCase();
@@ -184,7 +215,7 @@ export default function QuanLyThanhToanPage() {
         !kw ||
         hd.TenPhong.toLowerCase().includes(kw) ||
         hd.TenKhachThue.toLowerCase().includes(kw) ||
-        String(hd.MaHD).includes(kw);
+        hd.TenKhu.toLowerCase().includes(kw);
 
       if (!matchKw) return false;
 
@@ -201,7 +232,7 @@ export default function QuanLyThanhToanPage() {
     });
   }, [hoaDonByKhu, keyword, filterMode]);
 
-  // Lọc lịch sử giao dịch
+  // Lọc lịch sử giao dịch (ẩn mã nội bộ khỏi tìm kiếm)
   const filteredHistory = useMemo(() => {
     return lichSuList.filter((item) => {
       const matchKhu =
@@ -211,7 +242,8 @@ export default function QuanLyThanhToanPage() {
         !kw ||
         item.TenPhong?.toLowerCase().includes(kw) ||
         item.TenKhachThue?.toLowerCase().includes(kw) ||
-        String(item.MaHD).includes(kw) ||
+        item.TenKhu?.toLowerCase().includes(kw) ||
+        item.TenNguoiXacNhan?.toLowerCase().includes(kw) ||
         item.GhiChu?.toLowerCase().includes(kw);
       return matchKhu && matchKw;
     });
@@ -298,7 +330,7 @@ export default function QuanLyThanhToanPage() {
                     onClick={() => setSelectedKhu('ALL')}
                     className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                       selectedKhu === 'ALL'
-                        ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                        ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                         : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                     }`}
                   >
@@ -325,7 +357,7 @@ export default function QuanLyThanhToanPage() {
                       }
                       className={`px-4 py-2 rounded-full text-xs font-bold transition cursor-pointer whitespace-nowrap ${
                         isSelected
-                          ? 'bg-[#00FFCC] text-slate-900 shadow-2xs'
+                          ? 'bg-[#00FFCC] text-slate-900 border border-teal-300 shadow-2xs'
                           : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
                       }`}
                     >
@@ -415,7 +447,7 @@ export default function QuanLyThanhToanPage() {
                   type="text"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
-                  placeholder="Tìm kiếm theo tên phòng (VD: P.101, P.102), tên khách, mã HĐ..."
+                  placeholder="Tìm kiếm theo tên phòng (VD: P.101, P.102), tên khách hoặc tên cơ sở..."
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
               </div>
@@ -476,7 +508,8 @@ export default function QuanLyThanhToanPage() {
               <div className="p-4 sm:p-5 rounded-3xl bg-slate-50/70 border-2 border-[#00FFCC] space-y-3">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-slate-900">
-                    Yêu cầu thanh toán thủ công đang chờ xác nhận ({pendingTransactions.length})
+                    Yêu cầu thanh toán thủ công đang chờ xác nhận (
+                    {pendingTransactions.length})
                   </h2>
                 </div>
 
@@ -492,7 +525,7 @@ export default function QuanLyThanhToanPage() {
                             {gd.TenPhong}
                           </span>
                           <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-700 text-[11px] font-bold">
-                            {formatShortKhu(gd.TenKhu, gd.MaKhu)}
+                            {formatShortKhu(gd.TenKhu)}
                           </span>
                           <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold whitespace-nowrap bg-[#00FFCC]/30 text-slate-900 border border-teal-200">
                             {gd.PhuongThuc === 'TienMat'
@@ -517,7 +550,7 @@ export default function QuanLyThanhToanPage() {
                           type="button"
                           disabled={processingId === gd.MaTT}
                           onClick={() => handleDuyetNhanh(gd, 'ThanhCong')}
-                          className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition cursor-pointer disabled:opacity-50"
+                          className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold whitespace-nowrap transition cursor-pointer disabled:opacity-50"
                         >
                           Xác nhận trả
                         </button>
@@ -568,73 +601,100 @@ export default function QuanLyThanhToanPage() {
                         <th className="py-3.5 px-4 font-bold whitespace-nowrap">
                           Thời Gian
                         </th>
+                        <th className="py-3.5 px-4 font-bold whitespace-nowrap">
+                          Người Xác Nhận
+                        </th>
                         <th className="py-3.5 px-4 font-bold text-center whitespace-nowrap">
                           Trạng Thái
                         </th>
                         <th className="py-3.5 px-4 font-bold whitespace-nowrap">
                           Ghi Chú
                         </th>
+                        <th className="py-3.5 px-4 font-bold text-right whitespace-nowrap">
+                          Thao Tác
+                        </th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-200 text-xs">
-                      {filteredHistory.map((item) => (
-                        <tr
-                          key={item.MaTT}
-                          className="hover:bg-slate-50/80 transition"
-                        >
-                          <td className="py-3.5 px-4 whitespace-nowrap">
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-bold text-slate-900">
-                                {item.TenPhong}
-                              </span>
-                              <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold">
-                                {formatShortKhu(item.TenKhu, item.MaKhu)}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 font-bold text-slate-800 whitespace-nowrap">
-                            {item.TenKhachThue}
-                          </td>
-                          <td className="py-3.5 px-4 text-right font-bold text-emerald-700 whitespace-nowrap">
-                            {formatVND(item.SoTien)}
-                          </td>
-                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
-                              {item.PhuongThuc === 'TienMat'
-                                ? 'Tiền mặt'
-                                : 'Chuyển khoản QR'}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4 text-xs font-semibold text-slate-500 whitespace-nowrap">
-                            {item.NgayTT}
-                          </td>
-                          <td className="py-3.5 px-4 text-center whitespace-nowrap">
-                            {isSuccessStatus(item.TrangThai) ? (
-                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
-                                Đã xác nhận
-                              </span>
-                            ) : item.TrangThai === 'TuChoi' ? (
-                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">
-                                Đã từ chối
-                              </span>
-                            ) : isPayOSAuto(item) ? (
-                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
-                                Đang chờ quét QR
-                              </span>
-                            ) : (
-                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
-                                Chờ xác nhận
-                              </span>
-                            )}
-                          </td>
-                          <td
-                            className="py-3.5 px-4 text-xs text-slate-500 max-w-xs truncate"
-                            title={item.GhiChu || ''}
+                      {filteredHistory.map((item) => {
+                        const autoPayOS = isPayOSAuto(item);
+                        const canDelete = item.TrangThai === 'TuChoi';
+                        return (
+                          <tr
+                            key={item.MaTT}
+                            className="hover:bg-slate-50/80 transition"
                           >
-                            {item.GhiChu || '—'}
-                          </td>
-                        </tr>
-                      ))}
+                            <td className="py-3.5 px-4 whitespace-nowrap">
+                              <div className="flex items-center gap-1.5">
+                                <span className="font-bold text-slate-900">
+                                  {item.TenPhong}
+                                </span>
+                                <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold">
+                                  {formatShortKhu(item.TenKhu)}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 font-bold text-slate-800 whitespace-nowrap">
+                              {item.TenKhachThue}
+                            </td>
+                            <td className="py-3.5 px-4 text-right font-bold text-emerald-700 whitespace-nowrap">
+                              {formatVND(item.SoTien)}
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-800 border border-teal-200">
+                                {item.PhuongThuc === 'TienMat'
+                                  ? 'Tiền mặt'
+                                  : 'Chuyển khoản QR'}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-xs font-semibold text-slate-500 whitespace-nowrap">
+                              {item.NgayTT}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs font-semibold text-slate-700 whitespace-nowrap">
+                              {item.TenNguoiXacNhan || '—'}
+                            </td>
+                            <td className="py-3.5 px-4 text-center whitespace-nowrap">
+                              {isSuccessStatus(item.TrangThai) ? (
+                                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800">
+                                  Đã xác nhận
+                                </span>
+                              ) : item.TrangThai === 'TuChoi' ? (
+                                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-700">
+                                  Đã từ chối
+                                </span>
+                              ) : autoPayOS ? (
+                                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-600">
+                                  Đang chờ quét QR
+                                </span>
+                              ) : (
+                                <span className="inline-block px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800">
+                                  Chờ xác nhận
+                                </span>
+                              )}
+                            </td>
+                            <td
+                              className="py-3.5 px-4 text-xs text-slate-500 max-w-xs truncate"
+                              title={item.GhiChu || ''}
+                            >
+                              {item.GhiChu || '—'}
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              {canDelete ? (
+                                <button
+                                  type="button"
+                                  disabled={processingId === item.MaTT}
+                                  onClick={() => handleDeleteGiaoDich(item)}
+                                  className="px-3 py-1.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold cursor-pointer disabled:opacity-50"
+                                >
+                                  Xóa
+                                </button>
+                              ) : (
+                                <span className="text-slate-400">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -670,7 +730,7 @@ export default function QuanLyThanhToanPage() {
                                   Phòng {hd.TenPhong}
                                 </h3>
                                 <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold whitespace-nowrap">
-                                  {formatShortKhu(hd.TenKhu, hd.MaKhu)}
+                                  {formatShortKhu(hd.TenKhu)}
                                 </span>
                               </div>
                               <p className="text-xs font-semibold text-slate-500 mt-0.5">
@@ -678,7 +738,10 @@ export default function QuanLyThanhToanPage() {
                               </p>
                             </div>
 
-                            {renderPaymentBadge(hd.TrangThaiThanhToan, tienThua)}
+                            {renderPaymentBadge(
+                              hd.TrangThaiThanhToan,
+                              tienThua
+                            )}
                           </div>
 
                           {/* Tổng tiền kỳ này */}
@@ -743,7 +806,7 @@ export default function QuanLyThanhToanPage() {
                             <>
                               <Link
                                 href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=tienMat`}
-                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition no-underline"
+                                className="flex-1 py-2.5 px-2.5 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold whitespace-nowrap transition no-underline"
                               >
                                 Thu tiền mặt
                               </Link>
@@ -757,7 +820,7 @@ export default function QuanLyThanhToanPage() {
                           ) : (
                             <Link
                               href={`/chuTro/thanhToan/xacNhan/${hd.MaHD}?tab=tienMat`}
-                              className="flex-1 py-2.5 px-3 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 text-xs font-bold whitespace-nowrap transition no-underline"
+                              className="flex-1 py-2.5 px-3 text-center rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold whitespace-nowrap transition no-underline"
                             >
                               Chi tiết thanh toán
                             </Link>

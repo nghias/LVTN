@@ -5,14 +5,30 @@ import React, { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { DatPhongItem, TrangThaiDatPhong } from '@/types/datPhong.type';
 
-export const DELETABLE_BOOKING_STATUSES: TrangThaiDatPhong[] = [
-  'DaHuy',
-  'QuaHanMatCoc',
-];
+// Quy tắc V2-Clean: Chỉ đơn ở trạng thái DaHuy, chưa gắn Hợp đồng và chưa từng có GiaoDichDatCoc 'ThanhCong' mới được phép xóa
+export const DELETABLE_BOOKING_STATUSES: TrangThaiDatPhong[] = ['DaHuy'];
 
-export function canDeleteBooking(trangThai?: TrangThaiDatPhong | string): boolean {
-  if (!trangThai) return false;
-  return DELETABLE_BOOKING_STATUSES.includes(trangThai as TrangThaiDatPhong);
+export function canDeleteBooking(
+  target?: DatPhongItem | TrangThaiDatPhong | string | null
+): boolean {
+  if (!target) return false;
+
+  if (typeof target === 'string') {
+    return DELETABLE_BOOKING_STATUSES.includes(target as TrangThaiDatPhong);
+  }
+
+  if (typeof target.CoTheXoa === 'boolean') {
+    return target.CoTheXoa;
+  }
+
+  if (target.TrangThai !== 'DaHuy') return false;
+  if (target.MaHDT) return false;
+
+  const hasPaidTx = Array.isArray(target.LichSuGiaoDich)
+    ? target.LichSuGiaoDich.some((gd) => gd.TrangThai === 'ThanhCong')
+    : Boolean(target.ThoiGianThanhToan);
+
+  return !hasPaidTx;
 }
 
 const formatVND = (amount?: number | null) =>
@@ -39,18 +55,19 @@ export function DatPhongXoaModal({
 
   if (!target) return null;
 
-  const isExpired = target.TrangThai === 'QuaHanMatCoc';
-  const statusLabel = isExpired ? 'Quá hạn mất cọc' : 'Đã hủy (Hết hạn QR)';
-
   const handleConfirmDelete = async () => {
     try {
       setDeleting(true);
       setDeleteError('');
       await onConfirm(target);
       onClose();
-    } catch (err: unknown) {
+    } catch (err: any) {
+      const isConflict = err?.httpStatus === 409;
       const msg =
-        err instanceof Error ? err.message : 'Xóa hóa đơn đặt cọc thất bại.';
+        err?.message ||
+        (isConflict
+          ? 'Không thể xóa đơn đặt cọc do đã phát sinh dữ liệu ràng buộc.'
+          : 'Xóa đơn đặt cọc thất bại.');
       setDeleteError(msg);
     } finally {
       setDeleting(false);
@@ -61,11 +78,11 @@ export function DatPhongXoaModal({
     <div
       role="dialog"
       aria-modal="true"
-      className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4"
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
       onClick={() => !deleting && onClose()}
     >
       <div
-        className="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-slate-200 overflow-hidden"
+        className="bg-white w-full max-w-md rounded-3xl shadow-xl border border-slate-200 overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -75,7 +92,7 @@ export function DatPhongXoaModal({
               !
             </span>
             <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-              Xác nhận xóa hóa đơn đặt cọc
+              Xác nhận xóa đơn đặt cọc
             </h3>
           </div>
           <button
@@ -91,14 +108,15 @@ export function DatPhongXoaModal({
         {/* Body */}
         <div className="p-6 space-y-4">
           {deleteError && (
-            <div className="p-3 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+            <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold leading-relaxed">
               {deleteError}
             </div>
           )}
 
           <p className="text-xs text-slate-600 leading-relaxed">
-            Bạn có chắc chắn muốn xóa vĩnh viễn hóa đơn đặt cọc này khỏi hệ thống?
-            Hành động này <strong className="text-rose-600">không thể hoàn tác</strong>.
+            Bạn có chắc chắn muốn xóa vĩnh viễn đơn đặt cọc đã hủy này (bao gồm
+            các bản ghi yêu cầu thanh toán chưa thành công) khỏi hệ thống? Hành
+            động này <strong className="text-rose-600">không thể hoàn tác</strong>.
           </p>
 
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs space-y-1.5">
@@ -119,13 +137,15 @@ export function DatPhongXoaModal({
               </strong>
             </div>
             <div className="flex justify-between gap-2">
-              <span className="text-slate-500">Số tiền cọc:</span>
-              <strong className="text-teal-700">{formatVND(target.SoTienCoc)}</strong>
+              <span className="text-slate-500">Số tiền cọc dự kiến:</span>
+              <strong className="text-teal-700">
+                {formatVND(target.SoTienCoc)}
+              </strong>
             </div>
             <div className="flex justify-between gap-2 pt-1 border-t border-slate-200/80">
               <span className="text-slate-500">Trạng thái:</span>
               <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-200 text-slate-700">
-                {statusLabel}
+                Đã hủy (Chưa thu tiền)
               </span>
             </div>
           </div>
@@ -135,7 +155,7 @@ export function DatPhongXoaModal({
               type="button"
               onClick={onClose}
               disabled={deleting}
-              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-100 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-bold text-slate-700 cursor-pointer disabled:opacity-50"
             >
               Hủy
             </button>
@@ -154,7 +174,7 @@ export function DatPhongXoaModal({
   );
 }
 
-// Default export an toàn cho Next.js App Router nếu người dùng truy cập trực tiếp /chuTro/datPhong/xoa
+// Default export an toàn cho Next.js App Router nếu truy cập trực tiếp /chuTro/datPhong/xoa
 export default function XoaDatPhongFallbackPage() {
   const router = useRouter();
 

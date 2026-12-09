@@ -1,6 +1,13 @@
+// client/src/components/common/AlertModalProvider.tsx
 'use client';
 
-import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useState,
+  useCallback,
+  useEffect,
+} from 'react';
 
 export type ModalType = 'success' | 'error' | 'confirm';
 
@@ -11,7 +18,7 @@ interface ModalOptions {
   confirmText?: string;
   cancelText?: string;
   showCancel?: boolean;
-  duration?: number; // Số giây tự tắt cho success/error (Mặc định: 2 giây)
+  duration?: number; // Số giây tự tắt cho success/error
   onConfirm?: () => void;
 }
 
@@ -34,9 +41,15 @@ interface AlertModalContextProps {
   closeModal: () => void;
 }
 
-const AlertModalContext = createContext<AlertModalContextProps | undefined>(undefined);
+const AlertModalContext = createContext<AlertModalContextProps | undefined>(
+  undefined
+);
 
-export function AlertModalProvider({ children }: { children: React.ReactNode }) {
+export function AlertModalProvider({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const [isOpen, setIsOpen] = useState(false);
   const [progress, setProgress] = useState(100);
   const [config, setConfig] = useState<ModalOptions>({
@@ -55,8 +68,10 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
     const finalDuration = isConfirmModal
       ? 0
       : options.duration !== undefined
-      ? options.duration
-      : 2;
+        ? options.duration
+        : options.type === 'error'
+          ? 3.5
+          : 2;
 
     setConfig({
       ...options,
@@ -87,9 +102,9 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
     [showModal]
   );
 
-  // 2. Modal Thất bại: Màu đỏ, mặc định 2 giây tự tắt
+  // 2. Modal Thất bại: Màu đỏ, mặc định 3.5 giây tự tắt để kịp đọc lỗi ràng buộc 409 Conflict
   const showError = useCallback(
-    (message: string, title = 'Đã xảy ra lỗi!', duration = 2) => {
+    (message: string, title = 'Đã xảy ra lỗi!', duration = 3.5) => {
       showModal({
         type: 'error',
         title,
@@ -102,7 +117,7 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
     [showModal]
   );
 
-  // 3. Modal Xác nhận mới: Màu chủ đạo #00FFCC, có 2 nút Hủy & Xác nhận, KHÔNG đếm ngược
+  // 3. Modal Xác nhận: Màu chủ đạo #00FFCC, có 2 nút Hủy & Xác nhận, KHÔNG đếm ngược
   const showConfirm = useCallback(
     (
       message: string,
@@ -118,7 +133,7 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
         confirmText,
         cancelText,
         showCancel: true,
-        duration: 0, // Không đếm ngược
+        duration: 0,
         onConfirm,
       });
     },
@@ -171,7 +186,8 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
     },
     confirm: {
       iconBg: 'bg-[#00FFCC]/25 text-teal-900 border border-[#00FFCC]',
-      btnBg: 'bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900',
+      btnBg:
+        'bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300',
       barColor: 'bg-[#00FFCC]',
       topBorder: 'border-t-4 border-[#00FFCC]',
     },
@@ -192,7 +208,7 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
       {children}
 
       {isOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
           <div
             className={`w-full max-w-md bg-white text-slate-900 rounded-3xl shadow-2xl border ${themeStyles.topBorder} border-slate-200 overflow-hidden relative`}
           >
@@ -202,18 +218,54 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
                 className={`mx-auto mb-4 w-14 h-14 rounded-full flex items-center justify-center ${themeStyles.iconBg}`}
               >
                 {config.type === 'success' && (
-                  <svg width="28" height="28" className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
+                  <svg
+                    width="28"
+                    height="28"
+                    className="w-7 h-7"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.5}
+                      d="M5 13l4 4L19 7"
+                    />
                   </svg>
                 )}
                 {config.type === 'error' && (
-                  <svg width="28" height="28" className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M6 18L18 6M6 6l12 12" />
+                  <svg
+                    width="28"
+                    height="28"
+                    className="w-7 h-7"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.5}
+                      d="M6 18L18 6M6 6l12 12"
+                    />
                   </svg>
                 )}
                 {config.type === 'confirm' && (
-                  <svg width="28" height="28" className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                  <svg
+                    width="28"
+                    height="28"
+                    className="w-7 h-7"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2.2}
+                      d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"
+                    />
                   </svg>
                 )}
               </div>
@@ -222,7 +274,7 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
               <h3 className="text-lg font-bold text-slate-900 mb-2">
                 {config.title}
               </h3>
-              <p className="text-sm text-slate-600 leading-relaxed">
+              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
                 {config.message}
               </p>
 
@@ -272,7 +324,9 @@ export function AlertModalProvider({ children }: { children: React.ReactNode }) 
 export function useAlertModal() {
   const context = useContext(AlertModalContext);
   if (!context) {
-    throw new Error('useAlertModal phải được dùng bên trong AlertModalProvider');
+    throw new Error(
+      'useAlertModal phải được dùng bên trong AlertModalProvider'
+    );
   }
   return context;
 }

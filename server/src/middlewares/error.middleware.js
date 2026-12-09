@@ -110,20 +110,20 @@ const errorHandler = (err, req, res, next) => {
     );
   }
 
-  // 5. Lỗi ràng buộc dữ liệu SQL phổ biến
+  // 5. Lỗi ràng buộc dữ liệu SQL phổ biến (đồng bộ 409 Conflict với Safe Delete V2-Clean)
   if (err?.code === 'ER_DUP_ENTRY' || err?.errno === 1062) {
     return errorResponse(
       res,
       'Dữ liệu bị trùng lặp trong hệ thống, vui lòng kiểm tra lại!',
-      400
+      409
     );
   }
 
   if (err?.code === 'ER_ROW_IS_REFERENCED_2' || err?.errno === 1451) {
     return errorResponse(
       res,
-      'Không thể thực hiện thao tác vì dữ liệu đang được liên kết ở mục khác!',
-      400
+      'Không thể xóa hoặc thực hiện thao tác vì dữ liệu đang được liên kết ở mục khác!',
+      409
     );
   }
 

@@ -13,6 +13,28 @@ import {
   PhienGhiStatus,
 } from "@/services/theRaVao.service";
 
+const CARD_STATUS_META: Record<
+  string,
+  { label: string; className: string }
+> = {
+  HoatDong: {
+    label: "Đang hoạt động",
+    className: "bg-emerald-50 text-emerald-800 border-emerald-200",
+  },
+  ChoCapLai: {
+    label: "Chờ cấp lại",
+    className: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  BiKhoa: {
+    label: "Đã khóa",
+    className: "bg-rose-50 text-rose-700 border-rose-200",
+  },
+  ThuHoi: {
+    label: "Đã thu hồi",
+    className: "bg-slate-100 text-slate-700 border-slate-300",
+  },
+};
+
 function CapLaiTheContent({ user }: { user: UserProfile }) {
   const params = useParams();
   const router = useRouter();
@@ -35,7 +57,7 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
 
   const formatDateVN = (dateStr?: string) => {
     if (!dateStr) return "—";
-    const d = new Date(dateStr);
+    const d = new Date(dateStr.includes("T") ? dateStr : `${dateStr}T00:00:00`);
     if (Number.isNaN(d.getTime())) return dateStr;
     return d.toLocaleDateString("vi-VN");
   };
@@ -137,14 +159,12 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                   ? {
                       ...prev,
                       TrangThai: "HoatDong",
-                      NgayTao: new Date().toISOString(),
+                      NgayTao: new Date().toISOString().slice(0, 10),
                       GhiChu: ghiChu,
                     }
                   : prev
               );
-              showSuccessRef.current(
-                "Đã cấp lại và mã hóa thẻ thành công!"
-              );
+              showSuccessRef.current("Đã cấp lại và mã hóa thẻ thành công!");
             } else if (["EXPIRED", "CANCELLED", "ERROR"].includes(st.status)) {
               stopPolling();
               activeSessionRef.current = "";
@@ -155,7 +175,9 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
         }
       }, 2000);
     } catch (err: unknown) {
-      showError(err instanceof Error ? err.message : "Không thể gửi lệnh cấp lại thẻ.");
+      showError(
+        err instanceof Error ? err.message : "Không thể gửi lệnh cấp lại thẻ."
+      );
     } finally {
       setSubmitting(false);
     }
@@ -163,6 +185,12 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
 
   const isWaiting = sessionState?.status === "WAITING";
   const isSuccess = sessionState?.status === "SUCCESS";
+  const statusMeta = cardInfo
+    ? CARD_STATUS_META[cardInfo.TrangThai] || {
+        label: cardInfo.TrangThai,
+        className: "bg-slate-100 text-slate-700 border-slate-200",
+      }
+    : null;
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -184,7 +212,7 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
             Cấp Lại Mã Thẻ Ra Vào
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Ghi mã bảo mật mới trực tiếp vào bản ghi thẻ hiện có (không tạo bản ghi trùng lặp). Nếu hủy mà chưa đặt thẻ, dữ liệu thẻ hiện tại vẫn giữ nguyên.
+            Ghi mã bảo mật mới trực tiếp vào bản ghi thẻ hiện có (giữ nguyên nhật ký lịch sử ra vào cũ, không tạo bản ghi trùng lặp). Nếu hủy mà chưa đặt thẻ, dữ liệu thẻ hiện tại vẫn giữ nguyên.
           </p>
         </div>
 
@@ -207,16 +235,20 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                   Họ và tên: <b className="text-slate-900">{cardInfo.HoTen}</b>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Vai trò: <b className="text-slate-900">{cardInfo.VaiTroHienThi}</b>
+                  Vai trò:{" "}
+                  <b className="text-slate-900">{cardInfo.VaiTroHienThi}</b>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Phòng: <b className="text-slate-900">{cardInfo.TenPhong || "—"}</b>
+                  Phòng:{" "}
+                  <b className="text-slate-900">{cardInfo.TenPhong || "—"}</b>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Cơ sở: <b className="text-slate-900">{cardInfo.TenKhu || "—"}</b>
+                  Cơ sở:{" "}
+                  <b className="text-slate-900">{cardInfo.TenKhu || "—"}</b>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Số điện thoại: <b className="text-slate-900">{cardInfo.SDT || "—"}</b>
+                  Số điện thoại:{" "}
+                  <b className="text-slate-900">{cardInfo.SDT || "—"}</b>
                 </p>
               </div>
 
@@ -226,17 +258,35 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                 </h2>
                 <p className="text-xs text-slate-600">
                   Bảo mật thẻ:{" "}
-                  <b className="text-teal-700">Đã mã hóa HMAC-SHA256</b>
+                  <b className="text-teal-700">
+                    Băm kép UID &amp; Mã bí mật (HMAC-SHA256)
+                  </b>
+                </p>
+                <p className="text-xs text-slate-600 flex items-center gap-2">
+                  <span>Trạng thái hiện tại:</span>
+                  {statusMeta && (
+                    <span
+                      className={`px-2 py-0.5 rounded-full border text-[11px] font-bold ${statusMeta.className}`}
+                    >
+                      {statusMeta.label}
+                    </span>
+                  )}
                 </p>
                 <p className="text-xs text-slate-600">
-                  Trạng thái hiện tại: <b className="text-slate-900">{cardInfo.TrangThai}</b>
+                  Ngày cấp gần nhất:{" "}
+                  <b className="text-slate-900">
+                    {formatDateVN(cardInfo.NgayTao)}
+                  </b>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Ngày cấp gần nhất: <b className="text-slate-900">{formatDateVN(cardInfo.NgayTao)}</b>
+                  Lịch sử quẹt:{" "}
+                  <b className="text-slate-900">
+                    {Number(cardInfo.SoLuotQuet || 0)} lượt
+                  </b>
                 </p>
                 <p className="text-xs text-slate-600">
                   Trạng thái sau khi ghi xong:{" "}
-                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">
                     Đang hoạt động
                   </span>
                 </p>
@@ -262,20 +312,21 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                   isSuccess
                     ? "bg-emerald-50 border-emerald-300 text-emerald-900"
                     : isWaiting
-                    ? "bg-amber-50 border-amber-300 text-amber-900"
-                    : "bg-red-50 border-red-300 text-red-900"
+                      ? "bg-amber-50 border-amber-300 text-amber-900"
+                      : "bg-rose-50 border-rose-300 text-rose-900"
                 }`}
               >
                 {isWaiting && (
                   <>
                     <p className="text-sm font-bold animate-pulse">
-                      Đang chờ đặt phôi thẻ lên đầu đọc RC522 ({cardInfo.TenKhu})... (Còn {sessionState.remainingSec} giây)
+                      Đang chờ đặt phôi thẻ lên đầu đọc RC522 ({cardInfo.TenKhu}
+                      )... (Còn {sessionState.remainingSec} giây)
                     </p>
                     <p className="text-xs">
                       Đặt phôi thẻ trắng mới (hoặc nạp lại mã lên thẻ cũ) vào đầu đọc. Hệ thống sẽ mã hóa và cập nhật trực tiếp khi ghi hoàn tất.
                     </p>
                     {sessionState.lastError && (
-                      <p className="text-xs font-bold text-red-700 mt-1">
+                      <p className="text-xs font-bold text-rose-700 mt-1">
                         Cảnh báo: {sessionState.lastError}
                       </p>
                     )}
@@ -284,9 +335,7 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
 
                 {isSuccess && (
                   <>
-                    <p className="text-sm font-bold">
-                      Cấp lại thẻ thành công!
-                    </p>
+                    <p className="text-sm font-bold">Cấp lại thẻ thành công!</p>
                     <p className="text-xs">
                       Thẻ của <b>{cardInfo.HoTen}</b> đã được cập nhật mã hóa mới và kích hoạt hoạt động trở lại.
                     </p>
@@ -312,7 +361,7 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                 <button
                   type="button"
                   onClick={handleHuyPhien}
-                  className="px-5 py-2.5 rounded-xl bg-red-100 hover:bg-red-200 text-red-700 text-xs font-bold cursor-pointer"
+                  className="px-5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer"
                 >
                   Hủy chờ ghi thẻ
                 </button>
@@ -320,29 +369,29 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                 <button
                   type="button"
                   onClick={() => router.push("/chuTro/theRaVao/danhSach")}
-                  className="px-6 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold cursor-pointer"
+                  className="px-6 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer"
                 >
-                  Hoàn tất & Về danh sách thẻ
+                  Hoàn tất &amp; Về danh sách thẻ
                 </button>
               ) : (
                 <>
                   <button
                     type="button"
                     onClick={() => router.push("/chuTro/theRaVao/danhSach")}
-                    className="px-5 py-2.5 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                    className="px-5 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold cursor-pointer"
                   >
                     Hủy
                   </button>
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="px-6 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-400 text-xs font-bold disabled:opacity-50 cursor-pointer"
+                    className="px-6 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold disabled:opacity-50 cursor-pointer"
                   >
                     {submitting
                       ? "Đang gửi lệnh..."
                       : sessionState
-                      ? "Thử cấp lại lần nữa"
-                      : "Bắt đầu cấp lại thẻ"}
+                        ? "Thử cấp lại lần nữa"
+                        : "Bắt đầu cấp lại thẻ"}
                   </button>
                 </>
               )}
@@ -360,4 +409,4 @@ export default function CapLaiThePage() {
       {(user) => <CapLaiTheContent user={user} />}
     </ProtectedRoute>
   );
-0}
+}

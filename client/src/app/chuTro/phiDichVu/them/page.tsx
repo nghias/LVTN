@@ -38,8 +38,9 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
   const [loadingKhus, setLoadingKhus] = useState<boolean>(true);
 
-  // 'GLOBAL' => MaKhu = null (chỉ Chủ trọ); chuỗi số => MaKhu cơ sở cụ thể
-  const [scopeValue, setScopeValue] = useState<string>(isChuTro ? 'GLOBAL' : '');
+  const [scopeValue, setScopeValue] = useState<string>(
+    isChuTro ? 'GLOBAL' : ''
+  );
   const [tenDV, setTenDV] = useState<string>('');
   const [nhomDichVu, setNhomDichVu] = useState<string>('Khac');
   const [donGia, setDonGia] = useState<string>('');
@@ -50,7 +51,7 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
   const [submitting, setSubmitting] = useState<boolean>(false);
 
   useEffect(() => {
-    KhuTroService.getList({ status: 'active' })
+    KhuTroService.getList()
       .then((res) => {
         const list = res.data || [];
         setKhuTroList(list);
@@ -98,7 +99,9 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
     if (!validateAll({ tenDV, donGia, donViTinh, moTa })) return;
 
     if (!isChuTro && !scopeValue) {
-      showError('Bạn chưa được phân công cơ sở nào đang hoạt động để tạo phí dịch vụ!');
+      showError(
+        'Bạn chưa được phân công cơ sở nào để tạo phí dịch vụ!'
+      );
       return;
     }
 
@@ -143,7 +146,6 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
       noValidate
       className="bg-white border border-slate-200 rounded-3xl p-5 sm:p-8 shadow-xs space-y-6"
     >
-      {/* Hàng 1: Phạm vi áp dụng & Nhóm dịch vụ */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <FormField label="Phạm vi áp dụng" required>
           <select
@@ -153,7 +155,9 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
             className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
             {isChuTro && (
-              <option value="GLOBAL">Toàn hệ thống (Áp dụng mặc định mọi cơ sở)</option>
+              <option value="GLOBAL">
+                Toàn hệ thống (Áp dụng mặc định mọi cơ sở)
+              </option>
             )}
             {khuTroList.map((khu) => (
               <option key={khu.MaKhu} value={String(khu.MaKhu)}>
@@ -183,7 +187,6 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
         </FormField>
       </div>
 
-      {/* Hàng 2: Tên dịch vụ, Đơn giá, Đơn vị tính */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div>
           <FormField label="Tên phí dịch vụ" required error={errors.tenDV}>
@@ -250,7 +253,6 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
         </div>
       </div>
 
-      {/* Hàng 3: Cách tính & Trạng thái */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <FormField label="Cách tính phí" required>
           <select

@@ -7,6 +7,7 @@ import {
   ChiTietHopDongFull,
   DuLieuTaoMoiHopDong,
   ThanhVienHopDong,
+  TrangThaiTamTru,
 } from "@/types/hopDong.type";
 import { dinhDangNgayVN, dinhDangTienVN } from "@/utils/soThanhChu.util";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
@@ -24,6 +25,19 @@ interface HopDongNghiepVuModalProps {
   onClose: () => void;
   onSuccess: () => void;
 }
+
+const TAM_TRU_LABELS: Record<TrangThaiTamTru, string> = {
+  ChuaDangKy: "Chưa đăng ký",
+  DangCho: "Đang chờ duyệt",
+  DaDangKy: "Đã đăng ký",
+  DaGiaHan: "Đã gia hạn",
+  CanCapNhat: "Cần cập nhật CT01",
+  HetHan: "Hết hạn",
+  CanXoaTamTru: "Cần xóa tạm trú",
+  DaChuyenTiep: "Đã chuyển tiếp",
+  DaHuyTamTru: "Đã hủy tạm trú",
+  DaKetThuc: "Đã kết thúc",
+};
 
 const getTodayYMD = () => {
   const d = new Date();
@@ -144,7 +158,7 @@ export default function HopDongNghiepVuModal({
 
       const khauTruGoiY = Math.min(cocCu, congNo);
       const hoanGoiY = Math.max(0, cocCu - khauTruGoiY);
-      setTlNgayKetThuc(today);
+      setTlNgayKetThuc(today >= ct.NgayBD ? today : ct.NgayBD);
       setTlKhauTruCoc(formatMoneyInput(khauTruGoiY));
       setTlHoanCoc(formatMoneyInput(hoanGoiY));
       setTlLyDo("Thanh lý hợp đồng trả phòng");
@@ -539,12 +553,12 @@ export default function HopDongNghiepVuModal({
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-3 sm:p-4 backdrop-blur-xs">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3 backdrop-blur-[1px] sm:p-4">
       <div className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
         {/* Header */}
-        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-5 py-4">
+        <div className="flex items-start justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-4">
           <div>
-            <h3 className="text-base sm:text-lg font-bold text-slate-900">
+            <h3 className="text-base font-bold text-slate-900 sm:text-lg">
               Nghiệp Vụ Hợp Đồng #{String(maHDT).padStart(3, "0")}
             </h3>
             {chiTiet && (
@@ -584,7 +598,7 @@ export default function HopDongNghiepVuModal({
               onClick={() => setActiveTab(t.key)}
               className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-bold transition disabled:cursor-not-allowed disabled:opacity-40 ${
                 activeTab === t.key
-                  ? "bg-[#00FFCC] text-slate-900 shadow-2xs"
+                  ? "border border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
                   : "bg-slate-100 text-slate-600 hover:bg-slate-200"
               }`}
             >
@@ -596,7 +610,7 @@ export default function HopDongNghiepVuModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 text-xs sm:text-sm">
           {loading || !chiTiet ? (
-            <div className="py-12 text-center text-slate-500 font-semibold">
+            <div className="py-12 text-center font-semibold text-slate-500">
               Đang tải thông tin hợp đồng...
             </div>
           ) : (
@@ -658,7 +672,7 @@ export default function HopDongNghiepVuModal({
                       <button
                         type="submit"
                         disabled={daDayPhong || submitting}
-                        className="w-full cursor-pointer rounded-xl bg-[#00FFCC] px-3 py-2 text-xs font-bold text-slate-900 hover:bg-[#00e6b8] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="w-full cursor-pointer rounded-xl border border-teal-300 bg-[#00FFCC] px-3 py-2 text-xs font-bold text-slate-900 hover:bg-[#00e6b8] disabled:cursor-not-allowed disabled:opacity-50"
                       >
                         + Thêm ở ghép
                       </button>
@@ -668,6 +682,8 @@ export default function HopDongNghiepVuModal({
                   <div className="space-y-2">
                     {(chiTiet.DanhSachThanhVien || []).map((tv) => {
                       const daRoi = Boolean(tv.NgayDi && tv.NgayDi <= today);
+                      const nhanTamTru =
+                        TAM_TRU_LABELS[tv.TamTru] || "Chưa đăng ký";
                       return (
                         <div
                           key={tv.MaCTHDT}
@@ -683,10 +699,10 @@ export default function HopDongNghiepVuModal({
                                 {tv.HoTen}
                               </span>
                               <span
-                                className={`rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                                   tv.VaiTro === "DaiDien"
-                                    ? "bg-slate-900 text-white"
-                                    : "bg-teal-50 text-teal-800 border border-teal-200"
+                                    ? "border border-teal-300 bg-[#00FFCC] text-slate-900"
+                                    : "border border-teal-200 bg-teal-50 text-teal-800"
                                 }`}
                               >
                                 {tv.VaiTro === "DaiDien"
@@ -694,7 +710,7 @@ export default function HopDongNghiepVuModal({
                                   : "Ở ghép"}
                               </span>
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-700">
-                                Tạm trú: {tv.TamTru}
+                                Tạm trú: {nhanTamTru}
                               </span>
                             </div>
                             <div className="mt-1 text-xs text-slate-500">
@@ -725,7 +741,7 @@ export default function HopDongNghiepVuModal({
                                 type="button"
                                 disabled={submitting}
                                 onClick={() => handleRoiPhong(tv)}
-                                className="cursor-pointer rounded-xl bg-rose-50 border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                                className="cursor-pointer rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                               >
                                 Rời phòng
                               </button>
@@ -753,9 +769,9 @@ export default function HopDongNghiepVuModal({
                   }}
                   className="space-y-4"
                 >
-                  <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950 space-y-1">
+                  <div className="space-y-1 rounded-2xl border border-amber-200 bg-amber-50 p-3.5 text-xs text-amber-950">
                     <p className="font-bold">
-                      Quy tắc V2: Đóng Hợp đồng TRƯỚC → Theo dõi Xóa Tạm trú SAU
+                      Quy trình: Đóng Hợp đồng TRƯỚC → Theo dõi Xóa Tạm trú SAU
                     </p>
                     <p>
                       Thanh lý sẽ giải phóng phòng về <strong>Trống</strong>, thu
@@ -783,6 +799,7 @@ export default function HopDongNghiepVuModal({
                       </label>
                       <input
                         type="date"
+                        min={chiTiet.NgayBD}
                         value={tlNgayKetThuc}
                         onChange={(e) => setTlNgayKetThuc(e.target.value)}
                         className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
@@ -884,10 +901,10 @@ export default function HopDongNghiepVuModal({
               {activeTab === "GIA_HAN" && (
                 <form onSubmit={handleGiaHan} className="space-y-4">
                   <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5 text-xs text-teal-900">
-                    Hệ thống sẽ tạo hợp đồng mới nối tiếp{" "}
-                    <strong>MaHDTCu = #{chiTiet.MaHDT}</strong> (
-                    <code>GiaHan</code>), tự kế thừa thành viên đang ở, dịch vụ
-                    và hạn tạm trú còn hiệu lực tại cùng phòng.
+                    Hệ thống sẽ tạo hợp đồng mới nối tiếp từ{" "}
+                    <strong>Hợp đồng #{chiTiet.MaHDT}</strong> (Gia hạn), tự kế
+                    thừa thành viên đang ở, dịch vụ và hạn tạm trú còn hiệu lực
+                    tại cùng phòng.
                   </div>
 
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -1016,7 +1033,7 @@ export default function HopDongNghiepVuModal({
                     <button
                       type="submit"
                       disabled={submitting}
-                      className="cursor-pointer rounded-full bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8] disabled:opacity-50"
+                      className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-5 py-2.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8] disabled:opacity-50"
                     >
                       {submitting ? "Đang xử lý..." : "Xác nhận Gia hạn HĐ"}
                     </button>
@@ -1028,10 +1045,10 @@ export default function HopDongNghiepVuModal({
               {activeTab === "DOI_DAI_DIEN" && (
                 <form onSubmit={handleDoiDaiDien} className="space-y-4">
                   <div className="rounded-2xl border border-orange-200 bg-orange-50 p-3.5 text-xs text-orange-950">
-                    Đóng HĐ cũ và tạo HĐ nối tiếp (<code>DoiDaiDien</code>). Toàn
-                    bộ thành viên ở lại sẽ tự động chuyển hồ sơ tạm trú sang{" "}
-                    <strong>Cần cập nhật CT01</strong> để đổi chủ hộ tạm trú
-                    đúng quy định.
+                    Đóng hợp đồng cũ và tạo hợp đồng nối tiếp (Đổi đại diện).
+                    Toàn bộ thành viên ở lại sẽ tự động chuyển hồ sơ tạm trú
+                    sang <strong>Cần cập nhật CT01</strong> để đổi chủ hộ tạm
+                    trú đúng quy định.
                   </div>
 
                   {thanhVienOGhepDangO.length === 0 ? (
@@ -1065,7 +1082,7 @@ export default function HopDongNghiepVuModal({
                         </div>
 
                         <div className="flex items-end">
-                          <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800 w-full">
+                          <label className="flex w-full cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-800">
                             <input
                               type="checkbox"
                               checked={ddDaiDienCuRoiDi}

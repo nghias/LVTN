@@ -1,12 +1,15 @@
 // client/src/services/phongTro.service.ts
 import { ApiResponse } from '../types/auth.type';
 import {
-  DeleteModeResult,
+  ManualRoomStatus,
   PhongItem,
   PhongListParams,
+  SafeDeleteConflictError,
   TienIchOptionItem,
 } from '../types/phongTro.type';
 import { clearClientAuthToken, getClientAuthToken } from './auth.service';
+
+export { SafeDeleteConflictError };
 
 const RAW_API_URL = (
   process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api'
@@ -46,6 +49,18 @@ async function requestJson<T>(
     success: false,
     message: 'Phản hồi từ máy chủ không hợp lệ!',
   }));
+
+  if (res.status === 409 && data.code === 'REFERENTIAL_CONFLICT') {
+    throw new SafeDeleteConflictError(
+      data.message ||
+        'Không thể xóa phòng vì đang có dữ liệu liên quan. Bạn có thể chuyển phòng sang trạng thái Bảo trì.',
+      {
+        code: data.code,
+        suggestedTrangThai: data.suggestedTrangThai || 'BaoTri',
+        linkedCounts: data.linkedCounts,
+      }
+    );
+  }
 
   if (!res.ok || !data.success) {
     throw new Error(data.message || 'Thao tác thất bại!');
@@ -111,7 +126,6 @@ export const PhongTroService = {
     if (params?.maKhu) query.set('maKhu', String(params.maKhu));
     if (params?.trangThai) query.set('trangThai', params.trangThai);
     if (params?.keyword?.trim()) query.set('keyword', params.keyword.trim());
-    if (params?.status) query.set('status', params.status);
     const qs = query.toString() ? `?${query.toString()}` : '';
     return requestJson<ApiResponse<PhongItem[]>>(`/phong${qs}`);
   },
@@ -129,13 +143,14 @@ export const PhongTroService = {
       formData
     ),
 
-  delete: (maPhong: number) =>
-    requestJson<ApiResponse<DeleteModeResult>>(`/phong/${maPhong}`, {
-      method: 'DELETE',
+  updateTrangThai: (maPhong: number, trangThai: ManualRoomStatus) =>
+    requestJson<ApiResponse<PhongItem>>(`/phong/${maPhong}/trang-thai`, {
+      method: 'PATCH',
+      body: JSON.stringify({ TrangThai: trangThai }),
     }),
 
-  restore: (maPhong: number) =>
-    requestJson<ApiResponse<PhongItem>>(`/phong/${maPhong}/restore`, {
-      method: 'PATCH',
+  delete: (maPhong: number) =>
+    requestJson<ApiResponse<null>>(`/phong/${maPhong}`, {
+      method: 'DELETE',
     }),
 };

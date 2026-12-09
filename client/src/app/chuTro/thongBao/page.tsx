@@ -25,7 +25,7 @@ import {
 import { DeleteTarget, ThongBaoXoaModal } from "./xoa/page";
 
 const MA_LTB_DAT_COC = 6;
-const AUTO_REFRESH_MS = 10000; // Tự động đồng bộ ngầm mỗi 10 giây khi tab đang mở
+const AUTO_REFRESH_MS = 10000;
 
 function isDepositNotification(
   item: Pick<ThongBaoItem, "MaLTB" | "TenLTB">,
@@ -52,7 +52,7 @@ function getDepositBadgeStyle(tieuDe?: string) {
   }
   return {
     cardBorder: "border-l-4 border-l-teal-500",
-    badgeClass: "bg-emerald-100 text-emerald-800 border border-emerald-300",
+    badgeClass: "bg-emerald-50 text-emerald-800 border border-emerald-300",
     label: "Đặt cọc giữ phòng",
   };
 }
@@ -65,6 +65,7 @@ export interface ThongBaoHeaderProps {
   khuTroList: KhuTroItem[];
   socketConnected: boolean;
   currentUserId?: number;
+  onOpenLoaiManager?: () => void;
 }
 
 export function ThongBaoHeader({
@@ -72,6 +73,7 @@ export function ThongBaoHeader({
   khuTroList,
   socketConnected,
   currentUserId,
+  onOpenLoaiManager,
 }: ThongBaoHeaderProps) {
   const defaultKhuQuery =
     !isSupremeLandlord && khuTroList.length === 1
@@ -82,10 +84,10 @@ export function ThongBaoHeader({
     <div className="bg-white border border-slate-200 rounded-3xl p-6 shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900">
+          <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
             {isSupremeLandlord
-              ? "Quyền Chủ Trọ • Toàn Hệ Thống (3 Khu Trọ)"
-              : `Quyền Quản Lý • ${khuTroList.map((k) => k.TenKhu).join(", ")}`}
+              ? `Quyền Chủ Trọ • Toàn Hệ Thống (${khuTroList.length} Khu Trọ)`
+              : `Quyền Quản Lý • ${khuTroList.map((k) => k.TenKhu).join(", ") || "Cơ sở phụ trách"}`}
           </span>
 
           <span
@@ -105,7 +107,7 @@ export function ThongBaoHeader({
         </div>
 
         <h1 className="text-xl sm:text-2xl font-bold text-slate-900">
-          Quản Lý & Phát Thông Báo Thời Gian Thực
+          Quản Lý &amp; Phát Thông Báo Thời Gian Thực
         </h1>
         <p className="text-xs text-slate-500">
           {isSupremeLandlord
@@ -115,6 +117,16 @@ export function ThongBaoHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+        {isSupremeLandlord && onOpenLoaiManager && (
+          <button
+            type="button"
+            onClick={onOpenLoaiManager}
+            className="px-4 py-3 rounded-full border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-bold transition cursor-pointer"
+          >
+            Loại thông báo
+          </button>
+        )}
+
         <Link
           href="/chuTro/thongBao/guiTin"
           className="px-5 py-3 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold transition no-underline"
@@ -124,7 +136,7 @@ export function ThongBaoHeader({
 
         <Link
           href={`/chuTro/thongBao/them/${currentUserId || 0}${defaultKhuQuery}`}
-          className="px-6 py-3 rounded-full bg-[#00ffd5] hover:bg-[#00e6c0] text-slate-900 text-xs font-bold transition shadow-xs no-underline"
+          className="px-6 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold transition shadow-xs no-underline"
         >
           Soạn Thông Báo Mới
         </Link>
@@ -194,7 +206,6 @@ export function ThongBaoSearchBar({
             </button>
           </div>
 
-          {/* Nút lọc nhanh riêng cho Đặt cọc giữ phòng (MaLTB = 6) */}
           <button
             type="button"
             onClick={() =>
@@ -204,7 +215,7 @@ export function ThongBaoSearchBar({
             }
             className={`px-3.5 py-2 rounded-2xl text-xs font-bold border transition cursor-pointer ${
               maLTB === String(MA_LTB_DAT_COC)
-                ? "bg-[#00FFCC] text-slate-900 border-teal-400 shadow-2xs"
+                ? "bg-[#00FFCC] text-slate-900 border-teal-300 shadow-2xs"
                 : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-[#00FFCC]/20"
             }`}
           >
@@ -241,6 +252,7 @@ export function ThongBaoSearchBar({
             {loaiThongBaoList.map((ltb) => (
               <option key={ltb.MaLTB} value={String(ltb.MaLTB)}>
                 {ltb.TenLTB}
+                {ltb.TrangThai === "NgungHoatDong" ? " (Ngưng HĐ)" : ""}
               </option>
             ))}
           </select>
@@ -261,7 +273,7 @@ export function ThongBaoSearchBar({
 }
 
 // ============================================================================
-// 3. REALTIME TOAST COMPONENT
+// 3. REALTIME TOAST COMPONENT (100% NỀN SÁNG + #00FFCC)
 // ============================================================================
 export interface ThongBaoRealtimeToastProps {
   notification: ThongBaoItem | null;
@@ -289,32 +301,34 @@ export function ThongBaoRealtimeToast({
     : notification.TenNguoiGui || "Hệ thống Xóm Trọ";
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 max-w-sm w-full bg-slate-900 text-white border border-teal-400/40 rounded-3xl p-5 shadow-2xl space-y-2.5">
+    <div className="fixed bottom-5 right-5 z-50 max-w-sm w-full bg-white text-slate-900 border-2 border-teal-300 rounded-3xl p-5 shadow-xl space-y-2.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900">
-          🔔 {labelLTB}
+        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#00FFCC] text-slate-900 border border-teal-300">
+          {labelLTB}
         </span>
         <button
           type="button"
           onClick={onClose}
-          className="text-xs text-slate-400 hover:text-white cursor-pointer"
+          className="w-6 h-6 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-xs text-slate-600 cursor-pointer"
         >
           ✕
         </button>
       </div>
-      <h4 className="text-sm font-bold text-white">{notification.TieuDe}</h4>
-      <p className="text-xs text-slate-300 line-clamp-3 leading-relaxed">
+      <h4 className="text-sm font-bold text-slate-900">
+        {getBaseTitle(notification.TieuDe)}
+      </h4>
+      <p className="text-xs text-slate-600 line-clamp-3 leading-relaxed">
         {notification.NoiDung}
       </p>
-      <div className="flex items-center justify-between gap-2 pt-1">
-        <p className="text-[10px] text-teal-300 font-semibold">
+      <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100">
+        <p className="text-[11px] text-teal-700 font-semibold">
           Từ: {senderName}
         </p>
         {isDeposit && (
           <Link
             href="/chuTro/datPhong"
             onClick={onClose}
-            className="px-3 py-1 rounded-full bg-[#00FFCC] text-slate-900 text-[11px] font-bold no-underline"
+            className="px-3 py-1 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-[11px] font-bold no-underline"
           >
             Xem đơn đặt cọc →
           </Link>
@@ -325,7 +339,313 @@ export function ThongBaoRealtimeToast({
 }
 
 // ============================================================================
-// 4. DANH SÁCH THÔNG BÁO TOÀN CHIỀU RỘNG
+// 4. MODAL QUẢN LÝ LOẠI THÔNG BÁO (LoaiThongBao — ChuTro)
+// ============================================================================
+interface LoaiThongBaoManagerModalProps {
+  open: boolean;
+  loaiList: LoaiThongBao[];
+  onClose: () => void;
+  onChanged: () => Promise<void>;
+}
+
+function LoaiThongBaoManagerModal({
+  open,
+  loaiList,
+  onClose,
+  onChanged,
+}: LoaiThongBaoManagerModalProps) {
+  const [tenLTB, setTenLTB] = useState("");
+  const [moTa, setMoTa] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: "error" | "success";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setTenLTB("");
+      setMoTa("");
+      setEditingId(null);
+      setFeedback(null);
+    }
+  }, [open]);
+
+  if (!open) return null;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!tenLTB.trim()) return;
+
+    try {
+      setSaving(true);
+      setFeedback(null);
+      if (editingId) {
+        const res = await thongBaoService.suaLoaiThongBao(editingId, {
+          tenLTB: tenLTB.trim(),
+          moTa: moTa.trim() || null,
+        });
+        setFeedback({ type: "success", text: res.message });
+      } else {
+        const res = await thongBaoService.taoLoaiThongBao({
+          tenLTB: tenLTB.trim(),
+          moTa: moTa.trim() || undefined,
+        });
+        setFeedback({ type: "success", text: res.message });
+      }
+      setTenLTB("");
+      setMoTa("");
+      setEditingId(null);
+      await onChanged();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text: err instanceof Error ? err.message : "Thao tác thất bại.",
+      });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggleStatus = async (item: LoaiThongBao) => {
+    const nextStatus =
+      item.TrangThai === "NgungHoatDong" ? "HoatDong" : "NgungHoatDong";
+    try {
+      setBusyId(item.MaLTB);
+      setFeedback(null);
+      const res = await thongBaoService.capNhatTrangThaiLoaiThongBao(
+        item.MaLTB,
+        nextStatus,
+      );
+      setFeedback({ type: "success", text: res.message });
+      await onChanged();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof Error ? err.message : "Không thể cập nhật trạng thái.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleDelete = async (item: LoaiThongBao) => {
+    try {
+      setBusyId(item.MaLTB);
+      setFeedback(null);
+      const res = await thongBaoService.xoaLoaiThongBao(item.MaLTB);
+      setFeedback({ type: "success", text: res.message });
+      await onChanged();
+    } catch (err: unknown) {
+      setFeedback({
+        type: "error",
+        text:
+          err instanceof Error
+            ? err.message
+            : "Không thể xóa loại thông báo đang được sử dụng.",
+      });
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white w-full max-w-2xl rounded-3xl shadow-xl border border-slate-200 overflow-hidden flex flex-col max-h-[85vh]"
+      >
+        <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900">
+              Quản Lý Loại Thông Báo
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Loại đang được sử dụng bởi thông báo sẽ không thể xóa; hãy chuyển
+              sang Ngưng hoạt động để ngừng cấp mới.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-8 h-8 rounded-full bg-slate-200/70 hover:bg-slate-300 flex items-center justify-center text-xs font-bold text-slate-700 cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="p-6 overflow-y-auto space-y-5">
+          {feedback && (
+            <div
+              className={`p-3 rounded-2xl border text-xs font-semibold ${
+                feedback.type === "success"
+                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                  : "bg-rose-50 border-rose-200 text-rose-700"
+              }`}
+            >
+              {feedback.text}
+            </div>
+          )}
+
+          {/* Form thêm / sửa loại */}
+          <form
+            onSubmit={handleSubmit}
+            className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3"
+          >
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Tên loại thông báo *
+                </label>
+                <input
+                  type="text"
+                  value={tenLTB}
+                  onChange={(e) => setTenLTB(e.target.value)}
+                  maxLength={100}
+                  placeholder="VD: Thông báo thu tiền, Cảnh báo an ninh..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">
+                  Mô tả ngắn
+                </label>
+                <input
+                  type="text"
+                  value={moTa}
+                  onChange={(e) => setMoTa(e.target.value)}
+                  maxLength={255}
+                  placeholder="Mô tả mục đích sử dụng..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2">
+              {editingId && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingId(null);
+                    setTenLTB("");
+                    setMoTa("");
+                  }}
+                  className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-700 cursor-pointer"
+                >
+                  Hủy sửa
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={saving}
+                className="px-4 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {saving
+                  ? "Đang lưu..."
+                  : editingId
+                    ? "Cập nhật loại"
+                    : "+ Thêm loại mới"}
+              </button>
+            </div>
+          </form>
+
+          {/* Danh sách loại */}
+          <div className="divide-y divide-slate-200 rounded-2xl border border-slate-200 bg-white overflow-hidden">
+            {loaiList.length === 0 ? (
+              <div className="p-6 text-center text-xs text-slate-400">
+                Chưa có loại thông báo nào.
+              </div>
+            ) : (
+              loaiList.map((item) => {
+                const isStopped = item.TrangThai === "NgungHoatDong";
+                const usage = Number(item.SoThongBao || 0);
+
+                return (
+                  <div
+                    key={item.MaLTB}
+                    className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-xs font-bold text-slate-900">
+                          {item.TenLTB}
+                        </span>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isStopped
+                              ? "bg-slate-100 text-slate-600 border-slate-300"
+                              : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}
+                        >
+                          {isStopped ? "Ngưng hoạt động" : "Hoạt động"}
+                        </span>
+                        <span className="text-[10px] text-slate-500">
+                          ({usage} thông báo)
+                        </span>
+                      </div>
+                      {item.MoTa && (
+                        <p className="text-[11px] text-slate-500">
+                          {item.MoTa}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingId(item.MaLTB);
+                          setTenLTB(item.TenLTB);
+                          setMoTa(item.MoTa || "");
+                          setFeedback(null);
+                        }}
+                        className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 cursor-pointer"
+                      >
+                        Sửa
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busyId === item.MaLTB}
+                        onClick={() => handleToggleStatus(item)}
+                        className={`px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer disabled:opacity-50 ${
+                          isStopped
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+                            : "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                        }`}
+                      >
+                        {isStopped ? "Kích hoạt" : "Ngưng HĐ"}
+                      </button>
+                      {usage === 0 && (
+                        <button
+                          type="button"
+                          disabled={busyId === item.MaLTB}
+                          onClick={() => handleDelete(item)}
+                          className="px-3 py-1.5 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-[11px] font-bold text-rose-700 cursor-pointer disabled:opacity-50"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
+// 5. DANH SÁCH THÔNG BÁO TOÀN CHIỀU RỘNG
 // ============================================================================
 export interface ThongBaoListProps {
   items: ThongBaoItem[];
@@ -346,13 +666,14 @@ const isReplyItem = (item: ThongBaoItem) => {
     MaTBGoc?: number | null;
   };
   if (raw.MaTBCha || raw.MaTBGoc) return true;
-  return /^Phản hồi:\s*/i.test((item.TieuDe || "").trim());
+  return /^(Re:|Phản hồi:)\s*/i.test((item.TieuDe || "").trim());
 };
 
 export function ThongBaoList({
   items,
   loading,
   currentUserId,
+  isSupremeLandlord = false,
   onDelete,
   onMarkedRead,
 }: ThongBaoListProps) {
@@ -367,7 +688,6 @@ export function ThongBaoList({
     const groupMap = new Map<string, MergedThongBaoItem>();
 
     for (const item of items) {
-      // Thông báo Đặt cọc (MaLTB = 6) luôn giữ riêng từng bản ghi theo MaTB để không bị gộp nhầm
       const isDeposit = isDepositNotification(item);
       const baseTitle = getBaseTitle(item.TieuDe).toLowerCase();
       const groupKey = isDeposit
@@ -422,7 +742,6 @@ export function ThongBaoList({
     return Array.from(groupMap.values());
   }, [items]);
 
-  // Cập nhật số lượng phản hồi Real-time
   useEffect(() => {
     const socket = getSharedSocket(currentUserId);
 
@@ -499,6 +818,10 @@ export function ThongBaoList({
               const depositMeta = isDeposit
                 ? getDepositBadgeStyle(item.TieuDe)
                 : null;
+              const canDelete =
+                isSupremeLandlord ||
+                (currentUserId !== undefined &&
+                  Number(item.NDGui) === Number(currentUserId));
 
               return (
                 <div
@@ -511,14 +834,13 @@ export function ThongBaoList({
                       : "bg-white hover:bg-slate-50"
                   }`}
                 >
-                  {/* Hàng 1: Badges + Nút thao tác */}
                   <div className="flex items-start justify-between gap-3 flex-wrap">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span
                         className={`px-2.5 py-1 rounded-full text-[11px] font-bold ${
                           depositMeta
                             ? depositMeta.badgeClass
-                            : "bg-[#00FFCC] text-slate-900"
+                            : "bg-[#00FFCC] text-slate-900 border border-teal-300"
                         }`}
                       >
                         {item.TenLTB || depositMeta?.label || "Thông báo"}
@@ -558,7 +880,7 @@ export function ThongBaoList({
                         <button
                           type="button"
                           onClick={() => handleGoToDatPhong(item)}
-                          className="px-4 py-1.5 rounded-full text-xs font-bold text-slate-900 bg-[#00ffd5] hover:bg-[#00e6c0] transition cursor-pointer shadow-xs"
+                          className="px-4 py-1.5 rounded-full text-xs font-bold text-slate-900 bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 transition cursor-pointer shadow-xs"
                         >
                           Xử lý đặt cọc
                         </button>
@@ -566,33 +888,34 @@ export function ThongBaoList({
                         <button
                           type="button"
                           onClick={() => handleGoToChat(item)}
-                          className="px-4 py-1.5 rounded-full text-xs font-bold text-slate-900 bg-[#00ffd5] hover:bg-[#00e6c0] transition cursor-pointer shadow-xs"
+                          className="px-4 py-1.5 rounded-full text-xs font-bold text-slate-900 bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 transition cursor-pointer shadow-xs"
                         >
                           Phản Hồi
                         </button>
                       )}
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setDeleteTarget({
-                            MaTB: item.MaTB,
-                            TieuDe: item.TieuDe,
-                          })
-                        }
-                        className="px-4 py-1.5 rounded-2xl text-xs font-bold text-red-600 bg-white border border-red-200 hover:bg-red-50 transition cursor-pointer"
-                      >
-                        Xóa
-                      </button>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDeleteTarget({
+                              MaTB: item.MaTB,
+                              TieuDe: getBaseTitle(item.TieuDe),
+                              SoPhanHoi: replyCount,
+                            })
+                          }
+                          className="px-4 py-1.5 rounded-2xl text-xs font-bold text-rose-600 bg-white border border-rose-200 hover:bg-rose-50 transition cursor-pointer"
+                        >
+                          Xóa
+                        </button>
+                      )}
                     </div>
                   </div>
 
-                  {/* Hàng 2: Tiêu đề đầy đủ */}
                   <h3 className="text-sm sm:text-base font-bold text-slate-900 mt-3">
                     {getBaseTitle(item.TieuDe)}
                   </h3>
 
-                  {/* Hàng 3: Thông tin người gửi & Thời gian */}
                   <div className="flex items-center justify-between gap-2 flex-wrap mt-1.5 text-xs text-slate-500">
                     <div className="flex items-center gap-2">
                       <span>
@@ -612,7 +935,6 @@ export function ThongBaoList({
                     <span>Ngày gửi: {formatTimeAgo(item.NgayGui)}</span>
                   </div>
 
-                  {/* Hàng 4: Nội dung chi tiết thông báo hiển thị trực tiếp */}
                   <div className="mt-3.5 p-4 rounded-2xl bg-slate-50 border border-slate-200/80">
                     <p className="text-xs text-slate-800 whitespace-pre-line leading-relaxed">
                       {item.NoiDung}
@@ -635,26 +957,27 @@ export function ThongBaoList({
 }
 
 // ============================================================================
-// 5. NỘI DUNG TRANG CHÍNH (NHẬN user TRỰC TIẾP TỪ ProtectedRoute)
+// 6. NỘI DUNG TRANG CHÍNH
 // ============================================================================
 function ThongBaoPageContent({ user }: { user: UserProfile }) {
   const [items, setItems] = useState<ThongBaoItem[]>([]);
   const [loading, setLoading] = useState(true);
-  // Mặc định mở "da_nhan" để Chủ trọ & Quản lý khu thấy ngay thông báo đặt cọc mới
   const [activeTab, setActiveTab] = useState<"da_gui" | "da_nhan">("da_nhan");
   const [keyword, setKeyword] = useState("");
   const [maLTB, setMaLTB] = useState("");
 
   const [isSupremeLandlord, setIsSupremeLandlord] = useState(false);
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
-  const [loaiThongBaoList, setLoaiThongBaoList] = useState<LoaiThongBao[]>([]);
+  const [allLoaiThongBaoList, setAllLoaiThongBaoList] = useState<
+    LoaiThongBao[]
+  >([]);
+  const [loaiManagerOpen, setLoaiManagerOpen] = useState(false);
 
   const [socketConnected, setSocketConnected] = useState(false);
   const [realtimeToast, setRealtimeToast] = useState<ThongBaoItem | null>(null);
 
   const activeUserId = Number(user?.MaND) || resolveCurrentMaND();
 
-  // Refs quản lý tải ngầm (silent refresh) không nháy loading & chống race condition
   const requestSeqRef = useRef(0);
   const isSilentFetchingRef = useRef(false);
   const hasLoadedCurrentViewRef = useRef(false);
@@ -676,7 +999,9 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
       const meta = await thongBaoService.getMetadata();
       setIsSupremeLandlord(Boolean(meta.isSupremeLandlord));
       setKhuTroList(meta.khuTroList || []);
-      setLoaiThongBaoList(meta.loaiThongBaoList || []);
+      setAllLoaiThongBaoList(
+        meta.allLoaiThongBaoList || meta.loaiThongBaoList || [],
+      );
     } catch (error) {
       console.error("Lỗi tải metadata thông báo:", error);
     }
@@ -702,10 +1027,8 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
           maLTB: maLTB || undefined,
         });
 
-        // Bỏ qua nếu đã có lần tải mới hơn (vd người dùng vừa đổi tab/từ khóa)
         if (seq !== requestSeqRef.current) return;
 
-        // Khi tải ngầm phát hiện có thông báo mới chưa đọc (trường hợp WebSocket bị lỡ nhịp)
         if (silent && hasLoadedCurrentViewRef.current && activeTab === "da_nhan") {
           const newestUnread = data.find(
             (item) =>
@@ -749,7 +1072,6 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
     fetchList(false);
   }, [fetchList]);
 
-  // 1. Lắng nghe WebSocket thời gian thực — cập nhật tức thì & đồng bộ ngầm KHÔNG hiện loading
   useEffect(() => {
     if (!activeUserId) return;
     const socket = getSharedSocket(activeUserId);
@@ -781,7 +1103,6 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
       const { activeTab: curTab, maLTB: curMaLTB, keyword: curKeyword } =
         filterStateRef.current;
 
-      // Chèn tức thì vào đầu danh sách nếu khớp tab & bộ lọc hiện tại
       if (curTab === "da_nhan") {
         const matchLTB = !curMaLTB || Number(newNoti.MaLTB) === Number(curMaLTB);
         const kw = curKeyword.trim().toLowerCase();
@@ -802,7 +1123,6 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
         }
       }
 
-      // Tải ngầm đồng bộ lại từ server mà không bật loading
       fetchListRef.current(true);
     };
 
@@ -834,7 +1154,6 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
     };
   }, [activeUserId]);
 
-  // 2. Cơ chế dự phòng: Tự động đồng bộ ngầm mỗi 10s & khi quay lại tab trình duyệt (không hiện loading)
   useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
@@ -882,7 +1201,7 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
   };
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] text-slate-900">
+    <div className="min-h-screen bg-slate-50 text-slate-900">
       <QuanLyHeader user={user} />
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 space-y-6">
@@ -891,13 +1210,14 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
           khuTroList={khuTroList}
           socketConnected={socketConnected}
           currentUserId={activeUserId}
+          onOpenLoaiManager={() => setLoaiManagerOpen(true)}
         />
 
         <ThongBaoSearchBar
           keyword={keyword}
           maLTB={maLTB}
           activeTab={activeTab}
-          loaiThongBaoList={loaiThongBaoList}
+          loaiThongBaoList={allLoaiThongBaoList}
           unreadCount={activeTab === "da_nhan" ? unreadCount : 0}
           onKeywordChange={setKeyword}
           onMaLTBChange={setMaLTB}
@@ -914,6 +1234,13 @@ function ThongBaoPageContent({ user }: { user: UserProfile }) {
           onMarkedRead={handleMarkedRead}
         />
       </main>
+
+      <LoaiThongBaoManagerModal
+        open={loaiManagerOpen}
+        loaiList={allLoaiThongBaoList}
+        onClose={() => setLoaiManagerOpen(false)}
+        onChanged={fetchMetadata}
+      />
 
       <ThongBaoRealtimeToast
         notification={realtimeToast}

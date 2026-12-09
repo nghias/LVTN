@@ -11,19 +11,23 @@ const {
 } = require('../../utils/crypto.util');
 
 const VALID_ACCOUNT_STATUSES = ['HoatDong', 'BiKhoa', 'NgungHoatDong'];
+const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
 // Chuẩn hóa và mã hóa 5 cột nhạy cảm + tạo 3 cột Blind Index cho ThongTinCaNhan
-const buildEncryptedPiiParams = (data) => {
+const buildEncryptedPiiParams = (data = {}) => {
   const cleanCCCD = normalizePiiValue(data.CCCD, 'cccd') || null;
   const cleanSDT = normalizePiiValue(data.SDT, 'sdt') || '';
   const cleanEmail = normalizePiiValue(data.Email, 'email') || null;
   const cleanNoiCap = data.NoiCap ? String(data.NoiCap).trim() : null;
   const cleanDiaChi = data.DiaChi ? String(data.DiaChi).trim() : null;
+  const normalizedGender = VALID_GENDERS.includes(data.GioiTinh) ? data.GioiTinh : 'Nam';
 
   return {
     HoTen: data.HoTen ? String(data.HoTen).trim() : '',
-    GioiTinh: data.GioiTinh || 'Nam',
-    NamSinh: data.NamSinh ? Number(data.NamSinh) : null,
+    GioiTinh: normalizedGender,
+    NamSinh: data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
+      ? Number(data.NamSinh)
+      : null,
     CCCD: cleanCCCD ? encryptAES(cleanCCCD) : null,
     CCCDHash: hashPII(cleanCCCD, 'cccd'),
     NgayCap: data.NgayCap || null,
@@ -37,8 +41,57 @@ const buildEncryptedPiiParams = (data) => {
   };
 };
 
+// Đếm số lượng bản ghi đang tham chiếu tới NguoiDung trên đủ 7 bảng nghiệp vụ
+const countLinkedReferencesWithExecutor = async (maND, executor = db) => {
+  const id = Number(maND);
+  const sql = `
+    SELECT
+      (SELECT COUNT(*) FROM KhuTro WHERE MaND = ?) AS khuTro,
+      (SELECT COUNT(*) FROM ChiTietHopDongThue WHERE MaND = ?) AS hopDongThue,
+      (SELECT COUNT(*) FROM TheRaVao WHERE MaND = ?) AS theRaVao,
+      (SELECT COUNT(*) FROM ThongBao WHERE NDGui = ?) AS thongBaoGui,
+      (SELECT COUNT(*) FROM NhanThongBao WHERE NDNhan = ?) AS thongBaoNhan,
+      (SELECT COUNT(*) FROM GiaoDichDatCoc WHERE NguoiXuLy = ?) AS giaoDichDatCoc,
+      (SELECT COUNT(*) FROM ThanhToan WHERE NguoiXacNhan = ?) AS thanhToanXacNhan
+  `;
+  const [rows] = await executor.execute(sql, [id, id, id, id, id, id, id]);
+  const row = rows[0] || {};
+
+  const counts = {
+    khuTro: Number(row.khuTro || 0),
+    hopDongThue: Number(row.hopDongThue || 0),
+    theRaVao: Number(row.theRaVao || 0),
+    thongBaoGui: Number(row.thongBaoGui || 0),
+    thongBaoNhan: Number(row.thongBaoNhan || 0),
+    giaoDichDatCoc: Number(row.giaoDichDatCoc || 0),
+    thanhToanXacNhan: Number(row.thanhToanXacNhan || 0),
+  };
+
+  const labelMap = [
+    ['khuTro', 'cơ sở/khu trọ đang phụ trách'],
+    ['hopDongThue', 'hợp đồng thuê phòng'],
+    ['theRaVao', 'thẻ ra vào'],
+    ['thongBaoGui', 'thông báo đã gửi'],
+    ['thongBaoNhan', 'thông báo đã nhận'],
+    ['giaoDichDatCoc', 'giao dịch đặt cọc đã xử lý'],
+    ['thanhToanXacNhan', 'giao dịch thanh toán đã xác nhận'],
+  ];
+
+  const linkedItems = labelMap
+    .filter(([key]) => counts[key] > 0)
+    .map(([key, label]) => `${counts[key]} ${label}`);
+
+  return {
+    hasLinks: linkedItems.length > 0,
+    counts,
+    linkedItems,
+  };
+};
+
 const NguoiDungModel = {
-  // 1. Tìm người dùng khi đăng nhập (không lọc DeletedAt để AuthService báo đúng lý do bị khóa/ngừng hoạt động)
+  VALID_ACCOUNT_STATUSES,
+
+  // 1. Tìm người dùng khi đăng nhập (trả kèm TrangThai & TokenVersion để AuthService kiểm tra)
   findByLoginIdentifier: async (identifier) => {
     const normalizedTenTK = normalizeLoginTenTK(identifier);
     if (!normalizedTenTK) return null;
@@ -46,7 +99,7 @@ const NguoiDungModel = {
     const sql = `
       SELECT 
         nd.MaND, nd.TenTK, nd.MatKhau, nd.Quyen,
-        nd.TrangThai, nd.TokenVersion, nd.CreatedAt, nd.UpdatedAt, nd.DeletedAt,
+        nd.TrangThai, nd.TokenVersion,
         tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD, 
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep
@@ -64,7 +117,7 @@ const NguoiDungModel = {
     if (!normalizedTenTK) return null;
 
     const sql = `
-      SELECT MaND, TenTK, MatKhau, Quyen, TrangThai, TokenVersion, DeletedAt
+      SELECT MaND, TenTK, MatKhau, Quyen, TrangThai, TokenVersion
       FROM NguoiDung
       WHERE LOWER(TenTK) = ?
       LIMIT 1
@@ -73,10 +126,10 @@ const NguoiDungModel = {
     return rows[0] || null;
   },
 
-  // 2. Truy vấn gọn phục vụ auth.middleware.js kiểm tra TokenVersion, TrangThai, DeletedAt
+  // 2. Truy vấn gọn phục vụ auth.middleware.js kiểm tra TrangThai & TokenVersion
   findAuthStateById: async (maND) => {
     const sql = `
-      SELECT MaND, TenTK, Quyen, TrangThai, TokenVersion, DeletedAt
+      SELECT MaND, TenTK, Quyen, TrangThai, TokenVersion
       FROM NguoiDung
       WHERE MaND = ?
       LIMIT 1
@@ -90,7 +143,7 @@ const NguoiDungModel = {
     const sql = `
       SELECT 
         nd.MaND, nd.TenTK, nd.MatKhau, nd.Quyen,
-        nd.TrangThai, nd.TokenVersion, nd.CreatedAt, nd.UpdatedAt, nd.DeletedAt,
+        nd.TrangThai, nd.TokenVersion,
         tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD, 
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep
@@ -103,7 +156,7 @@ const NguoiDungModel = {
     return rows[0] ? decryptPiiRow(rows[0]) : null;
   },
 
-  // 4. Lấy danh sách Chủ trọ & Quản lý đang hoạt động (phục vụ quản lý Khu trọ)
+  // 4. Lấy danh sách Chủ trọ & Quản lý đang hoạt động (phục vụ gán người quản lý Khu trọ)
   getDanhSachQuanLy: async () => {
     const sql = `
       SELECT 
@@ -113,7 +166,6 @@ const NguoiDungModel = {
       FROM NguoiDung nd
       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
       WHERE nd.Quyen IN ('QuanLy', 'ChuTro')
-        AND nd.DeletedAt IS NULL
         AND nd.TrangThai = 'HoatDong'
       ORDER BY nd.Quyen DESC, nd.MaND ASC
     `;
@@ -121,19 +173,55 @@ const NguoiDungModel = {
     return decryptPiiList(rows);
   },
 
-  // 5. Lấy danh sách Khách thuê kèm hồ sơ giải mã, phòng đang ở & trạng thái tạm trú (hỗ trợ tab Đang hoạt động / Lưu trữ)
-  getAllKhachThueWithRoom: async ({ status = 'active' } = {}) => {
-    let deletedFilter = 'AND nd.DeletedAt IS NULL';
-    if (status === 'archived') {
-      deletedFilter = 'AND nd.DeletedAt IS NOT NULL';
-    } else if (status === 'all') {
-      deletedFilter = '';
+  // 5. Lấy danh sách Nhân sự Quản lý kèm cơ sở đang phụ trách (phục vụ trang Quản lý Nhân sự)
+  getAllNhanSu: async ({ trangThai = 'all' } = {}) => {
+    const params = [];
+    let statusFilter = '';
+
+    if (trangThai && trangThai !== 'all' && VALID_ACCOUNT_STATUSES.includes(trangThai)) {
+      statusFilter = 'AND nd.TrangThai = ?';
+      params.push(trangThai);
+    }
+
+    const sql = `
+      SELECT
+        nd.MaND, nd.TenTK, nd.Quyen, nd.TrangThai, nd.TokenVersion,
+        tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD,
+        DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
+        tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep,
+        COALESCE(kt.SoKhuPhuTrach, 0) AS SoKhuPhuTrach,
+        kt.DanhSachKhu
+      FROM NguoiDung nd
+      LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+      LEFT JOIN (
+        SELECT
+          MaND,
+          COUNT(*) AS SoKhuPhuTrach,
+          GROUP_CONCAT(TenKhu ORDER BY MaKhu ASC SEPARATOR ', ') AS DanhSachKhu
+        FROM KhuTro
+        GROUP BY MaND
+      ) kt ON kt.MaND = nd.MaND
+      WHERE nd.Quyen = 'QuanLy'
+        ${statusFilter}
+      ORDER BY nd.MaND DESC
+    `;
+    const [rows] = await db.execute(sql, params);
+    return decryptPiiList(rows);
+  },
+
+  // 6. Lấy danh sách Khách thuê kèm hồ sơ giải mã, phòng đang ở & trạng thái tạm trú mới nhất
+  getAllKhachThueWithRoom: async ({ trangThai = 'all' } = {}) => {
+    const params = [];
+    let statusFilter = '';
+
+    if (trangThai && trangThai !== 'all' && VALID_ACCOUNT_STATUSES.includes(trangThai)) {
+      statusFilter = 'AND nd.TrangThai = ?';
+      params.push(trangThai);
     }
 
     const sql = `
       SELECT 
         nd.MaND, nd.TenTK, nd.Quyen, nd.TrangThai, nd.TokenVersion,
-        nd.CreatedAt, nd.UpdatedAt, nd.DeletedAt,
         tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD,
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep,
@@ -162,23 +250,32 @@ const NguoiDungModel = {
           AND hdt.TrangThai = 'ConHieuLuc'
         WHERE ct.NgayDi IS NULL
       ) activeStay ON activeStay.MaND = nd.MaND
-      LEFT JOIN HoSoTamTru hstt
-        ON activeStay.MaCTHDT = hstt.MaCTHDT
-        AND hstt.HoSoMoKey IS NOT NULL
+      LEFT JOIN (
+        SELECT h1.MaCTHDT, h1.MaHSTT, h1.TrangThai
+        FROM HoSoTamTru h1
+        INNER JOIN (
+          SELECT MaCTHDT, MAX(MaHSTT) AS MaxMaHSTT
+          FROM HoSoTamTru
+          GROUP BY MaCTHDT
+        ) latest ON h1.MaHSTT = latest.MaxMaHSTT
+      ) hstt ON activeStay.MaCTHDT = hstt.MaCTHDT
       LEFT JOIN Phong p ON activeStay.MaPhong = p.MaPhong
       LEFT JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
       WHERE nd.Quyen = 'KhachThue'
-        ${deletedFilter}
+        ${statusFilter}
       ORDER BY
-        CASE WHEN nd.DeletedAt IS NULL THEN 0 ELSE 1 END ASC,
-        nd.DeletedAt DESC,
+        CASE nd.TrangThai
+          WHEN 'HoatDong' THEN 0
+          WHEN 'BiKhoa' THEN 1
+          ELSE 2
+        END ASC,
         nd.MaND DESC
     `;
-    const [rows] = await db.execute(sql);
+    const [rows] = await db.execute(sql, params);
     return decryptPiiList(rows);
   },
 
-  // 6. Kiểm tra trùng Email, SDT, CCCD thông qua Blind Index (trả thêm DeletedAt để báo rõ nếu trùng tài khoản lưu trữ)
+  // 7. Kiểm tra trùng Email, SDT, CCCD thông qua Blind Index
   checkDuplicateUser: async ({ Email, SDT, CCCD }, excludeMaND = null) => {
     const sdtHash = hashPII(SDT, 'sdt');
     const emailHash = hashPII(Email, 'email');
@@ -203,7 +300,7 @@ const NguoiDungModel = {
     if (conditions.length === 0) return null;
 
     let sql = `
-      SELECT nd.MaND, nd.TenTK, nd.DeletedAt, tt.Email, tt.SDT, tt.CCCD
+      SELECT nd.MaND, nd.TenTK, nd.TrangThai, tt.Email, tt.SDT, tt.CCCD
       FROM NguoiDung nd
       INNER JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
       WHERE (${conditions.join(' OR ')})
@@ -219,11 +316,15 @@ const NguoiDungModel = {
     return rows[0] ? decryptPiiRow(rows[0]) : null;
   },
 
-  // 7. Tạo tài khoản mới (hỗ trợ truyền Quyen, mặc định 'KhachThue')
+  // 8. Tạo tài khoản mới (hỗ trợ 'KhachThue' và 'QuanLy', tự sinh TenTK duy nhất)
   createKhachThue: async (data) => {
     const conn = await db.getConnection();
     const MAX_RETRIES = 10;
     const roleToSave = data.Quyen === 'QuanLy' ? 'QuanLy' : 'KhachThue';
+    const statusToSave =
+      data.TrangThai && VALID_ACCOUNT_STATUSES.includes(data.TrangThai)
+        ? data.TrangThai
+        : 'HoatDong';
 
     try {
       await conn.beginTransaction();
@@ -238,8 +339,8 @@ const NguoiDungModel = {
         try {
           const [ndResult] = await conn.execute(
             `INSERT INTO NguoiDung (TenTK, MatKhau, Quyen, TrangThai, TokenVersion)
-             VALUES (?, ?, ?, 'HoatDong', 1)`,
-            [candidateTenTK, data.MatKhau, roleToSave]
+             VALUES (?, ?, ?, ?, 1)`,
+            [candidateTenTK, data.MatKhau, roleToSave, statusToSave]
           );
           newMaND = ndResult.insertId;
           generatedTenTK = candidateTenTK;
@@ -287,7 +388,7 @@ const NguoiDungModel = {
       );
 
       await conn.commit();
-      return { MaND: newMaND, TenTK: generatedTenTK, Quyen: roleToSave };
+      return { MaND: newMaND, TenTK: generatedTenTK, Quyen: roleToSave, TrangThai: statusToSave };
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -296,7 +397,7 @@ const NguoiDungModel = {
     }
   },
 
-  // 8. Cập nhật thông tin Khách thuê (khóa TenTK; tự tăng TokenVersion nếu đổi Quyen hoặc khóa tài khoản)
+  // 9. Cập nhật thông tin Khách thuê / Nhân sự (khóa bất biến TenTK; tự tăng TokenVersion nếu đổi Quyen hoặc khóa/ngừng hoạt động)
   updateKhachThue: async (maND, data) => {
     const conn = await db.getConnection();
     try {
@@ -398,7 +499,7 @@ const NguoiDungModel = {
     }
   },
 
-  // 9. Kiểm tra khách thuê có đang có hợp đồng chờ hiệu lực / còn hiệu lực không
+  // 10. Kiểm tra khách thuê có đang có hợp đồng chờ hiệu lực / còn hiệu lực không
   hasActiveContract: async (maND) => {
     const sql = `
       SELECT 1
@@ -413,7 +514,7 @@ const NguoiDungModel = {
     return rows.length > 0;
   },
 
-  // 10. Kiểm tra khách thuê từng có lịch sử hợp đồng chưa
+  // 11. Kiểm tra khách thuê từng có lịch sử hợp đồng chưa
   hasContractHistory: async (maND) => {
     const sql = `
       SELECT 1
@@ -425,37 +526,12 @@ const NguoiDungModel = {
     return rows.length > 0;
   },
 
-  // 11. Quét toàn bộ 8 bảng có khóa ngoại trỏ tới NguoiDung để phân loại Xóa mềm vs Xóa cứng
-  hasAnyLinkedData: async (maND) => {
-    const id = Number(maND);
-    const sql = `
-      SELECT
-        EXISTS(SELECT 1 FROM ChiTietHopDongThue WHERE MaND = ?) AS hopDong,
-        EXISTS(SELECT 1 FROM TheRaVao WHERE MaND = ?) AS theRaVao,
-        EXISTS(SELECT 1 FROM KhuTro WHERE MaND = ?) AS khuTro,
-        EXISTS(SELECT 1 FROM ThongBao WHERE NDGui = ?) AS thongBaoGui,
-        EXISTS(SELECT 1 FROM NhanThongBao WHERE NDNhan = ?) AS thongBaoNhan,
-        EXISTS(SELECT 1 FROM ThongTinThanhToan WHERE MaND = ?) AS thongTinThanhToan,
-        EXISTS(SELECT 1 FROM GiaoDichDatCoc WHERE NguoiXuLy = ?) AS giaoDichDatCoc,
-        EXISTS(SELECT 1 FROM ThanhToan WHERE NguoiXacNhan = ?) AS thanhToanXacNhan
-    `;
-    const [rows] = await db.execute(sql, [id, id, id, id, id, id, id, id]);
-    const row = rows[0] || {};
-    const details = {
-      hopDong: Boolean(row.hopDong),
-      theRaVao: Boolean(row.theRaVao),
-      khuTro: Boolean(row.khuTro),
-      thongBaoGui: Boolean(row.thongBaoGui),
-      thongBaoNhan: Boolean(row.thongBaoNhan),
-      thongTinThanhToan: Boolean(row.thongTinThanhToan),
-      giaoDichDatCoc: Boolean(row.giaoDichDatCoc),
-      thanhToanXacNhan: Boolean(row.thanhToanXacNhan),
-    };
-    const hasLinks = Object.values(details).some(Boolean);
-    return { hasLinks, details };
+  // 12. Đếm dữ liệu liên quan trên 7 bảng nghiệp vụ (phục vụ kiểm tra trước khi xóa)
+  countLinkedReferences: async (maND, conn = null) => {
+    return countLinkedReferencesWithExecutor(maND, conn || db);
   },
 
-  // 12. Tăng TokenVersion (+1) để thu hồi mọi JWT cũ ngay lập tức
+  // 13. Tăng TokenVersion (+1) để thu hồi mọi JWT cũ ngay lập tức
   incrementTokenVersion: async (maND, conn = null) => {
     const executor = conn || db;
     const [result] = await executor.execute(
@@ -465,61 +541,85 @@ const NguoiDungModel = {
     return result.affectedRows > 0;
   },
 
-  // 13. Cập nhật trạng thái tài khoản (khóa / ngừng hoạt động tự động tăng TokenVersion)
+  // 14. Cập nhật trạng thái tài khoản (chuyển sang BiKhoa / NgungHoatDong tự động tăng TokenVersion)
   updateTrangThai: async (maND, trangThai) => {
     if (!VALID_ACCOUNT_STATUSES.includes(trangThai)) {
       throw new Error('Trạng thái tài khoản không hợp lệ.');
     }
     const sql =
       trangThai === 'HoatDong'
-        ? `UPDATE NguoiDung SET TrangThai = ? WHERE MaND = ? AND DeletedAt IS NULL`
+        ? `UPDATE NguoiDung SET TrangThai = ? WHERE MaND = ?`
         : `UPDATE NguoiDung SET TrangThai = ?, TokenVersion = TokenVersion + 1 WHERE MaND = ?`;
     const [result] = await db.execute(sql, [trangThai, Number(maND)]);
     return result.affectedRows > 0;
   },
 
-  // 14. Xóa mềm tài khoản khách thuê (chuyển vào Lưu trữ + thu hồi JWT ngay lập tức)
-  softDeleteKhachThue: async (maND) => {
-    const [res] = await db.execute(
-      `UPDATE NguoiDung
-       SET DeletedAt = NOW(),
-           TrangThai = 'NgungHoatDong',
-           TokenVersion = TokenVersion + 1
-       WHERE MaND = ?
-         AND Quyen = 'KhachThue'
-         AND DeletedAt IS NULL`,
-      [Number(maND)]
-    );
-    return res.affectedRows > 0;
-  },
-
-  // 15. Khôi phục tài khoản khách thuê từ Lưu trữ (tăng TokenVersion để tránh token cũ còn sống)
-  restoreKhachThue: async (maND) => {
-    const [res] = await db.execute(
-      `UPDATE NguoiDung
-       SET DeletedAt = NULL,
-           TrangThai = 'HoatDong',
-           TokenVersion = TokenVersion + 1
-       WHERE MaND = ?
-         AND Quyen = 'KhachThue'
-         AND DeletedAt IS NOT NULL`,
-      [Number(maND)]
-    );
-    return res.affectedRows > 0;
-  },
-
-  // 16. Xóa cứng tài khoản khách thuê (chỉ dùng cho tài khoản trắng chưa phát sinh dữ liệu liên kết)
-  hardDeleteKhachThue: async (maND) => {
+  // 15. XÓA AN TOÀN CÓ KIỂM TRA RÀNG BUỘC (Safe Referential-Check Delete)
+  // Khóa dòng bằng SELECT ... FOR UPDATE trong Transaction, kiểm tra đủ 7 bảng liên quan:
+  // - Dính >= 1 bảng -> rollback & trả thông tin để Controller phản hồi 409 Conflict
+  // - Sạch ràng buộc -> xóa ThongTinThanhToan (nếu có) -> ThongTinCaNhan -> NguoiDung trong cùng Transaction
+  safeDeleteUser: async (maND, { allowedRoles = ['KhachThue', 'QuanLy'] } = {}) => {
+    const id = Number(maND);
     const conn = await db.getConnection();
+
     try {
       await conn.beginTransaction();
-      await conn.execute(`DELETE FROM ThongTinCaNhan WHERE MaND = ?`, [Number(maND)]);
-      const [res] = await conn.execute(
-        `DELETE FROM NguoiDung WHERE MaND = ? AND Quyen = 'KhachThue'`,
-        [Number(maND)]
+
+      // Khóa bản ghi người dùng để chống race condition trong quá trình kiểm tra & xóa
+      const [userRows] = await conn.execute(
+        `SELECT MaND, TenTK, Quyen, TrangThai
+         FROM NguoiDung
+         WHERE MaND = ?
+         FOR UPDATE`,
+        [id]
       );
+
+      if (userRows.length === 0) {
+        await conn.rollback();
+        return {
+          deleted: false,
+          notFound: true,
+          message: 'Không tìm thấy tài khoản cần xóa.',
+        };
+      }
+
+      const targetUser = userRows[0];
+
+      if (Array.isArray(allowedRoles) && !allowedRoles.includes(targetUser.Quyen)) {
+        await conn.rollback();
+        return {
+          deleted: false,
+          forbiddenRole: true,
+          user: targetUser,
+          message: 'Không được phép xóa loại tài khoản này.',
+        };
+      }
+
+      const { hasLinks, counts, linkedItems } = await countLinkedReferencesWithExecutor(id, conn);
+
+      if (hasLinks) {
+        await conn.rollback();
+        return {
+          deleted: false,
+          conflict: true,
+          user: targetUser,
+          counts,
+          linkedItems,
+          message: `Không thể xóa tài khoản vì đang liên kết với dữ liệu nghiệp vụ (${linkedItems.join(', ')}). Vui lòng chuyển trạng thái tài khoản sang Bị khóa hoặc Ngừng hoạt động thay vì xóa.`,
+        };
+      }
+
+      // Sạch toàn bộ 7 bảng liên quan -> xóa tuần tự bảng phụ thuộc 1-1 rồi xóa NguoiDung
+      await conn.execute(`DELETE FROM ThongTinThanhToan WHERE MaND = ?`, [id]);
+      await conn.execute(`DELETE FROM ThongTinCaNhan WHERE MaND = ?`, [id]);
+      const [deleteRes] = await conn.execute(`DELETE FROM NguoiDung WHERE MaND = ?`, [id]);
+
       await conn.commit();
-      return res.affectedRows > 0;
+
+      return {
+        deleted: deleteRes.affectedRows > 0,
+        user: targetUser,
+      };
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -528,12 +628,7 @@ const NguoiDungModel = {
     }
   },
 
-  // Bí danh tương thích với code cũ
-  deleteKhachThue: async (maND) => {
-    return NguoiDungModel.hardDeleteKhachThue(maND);
-  },
-
-  // 17. Đổi / đặt lại mật khẩu (mặc định tăng TokenVersion để đăng xuất mọi phiên cũ)
+  // 16. Đổi / đặt lại mật khẩu (mặc định tăng TokenVersion để đăng xuất mọi phiên cũ)
   updatePassword: async (maND, hashedPassword, { bumpTokenVersion = true } = {}) => {
     const sql = bumpTokenVersion
       ? `UPDATE NguoiDung SET MatKhau = ?, TokenVersion = TokenVersion + 1 WHERE MaND = ?`

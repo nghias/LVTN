@@ -9,6 +9,7 @@ const OPEN_TAM_TRU_STATUSES = [
   'DaDangKy',
   'DaGiaHan',
   'CanCapNhat',
+  'HetHan',
   'CanXoaTamTru',
 ];
 
@@ -36,7 +37,7 @@ const decryptTamTruRow = (row) => {
   return out;
 };
 
-// Subquery chuẩn V2 (TiDB compatible): lấy bản ghi HoSoTamTru mới nhất (ưu tiên hồ sơ đang mở) cho từng MaCTHDT
+// Subquery chuẩn V2-Clean (không có UpdatedAt): lấy HoSoTamTru mới nhất (ưu tiên hồ sơ đang mở) cho từng MaCTHDT
 const LATEST_HSTT_SUBQUERY = `
   LEFT JOIN (
     SELECT
@@ -47,12 +48,18 @@ const LATEST_HSTT_SUBQUERY = `
       NgayBD,
       NgayKT,
       GhiChu,
-      UpdatedAt,
       HoSoMoKey,
       SoDotTamTru
     FROM (
       SELECT
-        h.*,
+        h.MaHSTT,
+        h.MaCTHDT,
+        h.TrangThai,
+        h.HinhThuc,
+        h.NgayBD,
+        h.NgayKT,
+        h.GhiChu,
+        h.HoSoMoKey,
         COUNT(*) OVER (PARTITION BY h.MaCTHDT) AS SoDotTamTru,
         ROW_NUMBER() OVER (
           PARTITION BY h.MaCTHDT
@@ -103,6 +110,12 @@ const SUBQUERY_KE_TIEP_VA_GIA_HAN = `
   ) AS DaDoiDaiDien
 `;
 
+function sanitizeGhiChu(ghiChu) {
+  if (ghiChu === undefined || ghiChu === null) return null;
+  const trimmed = String(ghiChu).trim();
+  return trimmed ? trimmed.slice(0, 255) : null;
+}
+
 // Helper tìm MaCTHDT mới nhất theo (maHDT, maND) khi gọi từ API legacy
 async function resolveMaCTHDT(conn, { maCTHDT = null, maHDT = null, maND = null }) {
   if (maCTHDT && Number(maCTHDT) > 0) {
@@ -135,7 +148,6 @@ const TamTruModel = {
          DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD,
          DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT,
          GhiChu,
-         UpdatedAt,
          (HoSoMoKey IS NOT NULL) AS DangMo
        FROM HoSoTamTru
        WHERE MaCTHDT = ?
@@ -145,7 +157,7 @@ const TamTruModel = {
     return rows.map((r) => ({ ...r, DangMo: Boolean(r.DangMo) }));
   },
 
-  // 0b. Lấy hồ sơ đang mở hiện tại (nếu có) của 1 MaCTHDT
+  // 0b. Lấy hồ sơ đang mở hiện tại (HoSoMoKey IS NOT NULL) của 1 MaCTHDT
   getOpenByMaCTHDT: async (maCTHDT, conn = db, { forUpdate = false } = {}) => {
     const lockSql = forUpdate ? 'FOR UPDATE' : '';
     const [rows] = await conn.execute(
@@ -156,8 +168,7 @@ const TamTruModel = {
          HinhThuc,
          DATE_FORMAT(NgayBD, '%Y-%m-%d') AS NgayBD,
          DATE_FORMAT(NgayKT, '%Y-%m-%d') AS NgayKT,
-         GhiChu,
-         UpdatedAt
+         GhiChu
        FROM HoSoTamTru
        WHERE MaCTHDT = ? AND HoSoMoKey IS NOT NULL
        ORDER BY MaHSTT DESC
@@ -167,7 +178,7 @@ const TamTruModel = {
     return rows[0] || null;
   },
 
-  // 0c. Tạo hồ sơ tạm trú mới cho 1 MaCTHDT (đảm bảo không vi phạm UK(MaCTHDT, HoSoMoKey))
+  // 0c. Tạo hồ sơ tạm trú mới cho 1 MaCTHDT
   createHoSo: async (
     {
       MaCTHDT,
@@ -188,13 +199,13 @@ const TamTruModel = {
         HinhThuc || null,
         NgayBD || null,
         NgayKT || null,
-        GhiChu ? String(GhiChu).trim().slice(0, 500) : null,
+        sanitizeGhiChu(GhiChu),
       ]
     );
     return result.insertId;
   },
 
-  // 0d. Đóng hồ sơ đang mở của MaCTHDT sang 1 trạng thái đóng (HetHan | DaChuyenTiep | DaHuyTamTru | DaKetThuc)
+  // 0d. Đóng hồ sơ đang mở của MaCTHDT sang trạng thái đóng (DaChuyenTiep | DaHuyTamTru | DaKetThuc)
   dongHoSoMoByMaCTHDT: async (
     maCTHDT,
     closedStatus = 'DaKetThuc',
@@ -206,7 +217,7 @@ const TamTruModel = {
        SET TrangThai = ?,
            GhiChu = COALESCE(?, GhiChu)
        WHERE MaCTHDT = ? AND HoSoMoKey IS NOT NULL`,
-      [closedStatus, ghiChu, Number(maCTHDT)]
+      [closedStatus, sanitizeGhiChu(ghiChu), Number(maCTHDT)]
     );
     return result.affectedRows;
   },
@@ -231,16 +242,15 @@ const TamTruModel = {
         !openRow.NgayKT || !ngayDi || String(ngayDi) < String(openRow.NgayKT);
 
       if (conHanHienTai && roiTruocHanTamTru) {
+        const defaultNote = `Khách rời phòng ngày ${ngayDi || todayVN} trước hạn tạm trú (${
+          openRow.NgayKT || 'chưa rõ'
+        }), cần xóa tạm trú trên VNeID/DVC.`;
         await conn.execute(
           `UPDATE HoSoTamTru
            SET TrangThai = 'CanXoaTamTru',
                GhiChu = COALESCE(?, GhiChu)
            WHERE MaHSTT = ?`,
-          [
-            ghiChu ||
-              `Khách rời phòng ngày ${ngayDi || todayVN} trước hạn tạm trú (${openRow.NgayKT || 'chưa rõ'}), cần xóa tạm trú trên VNeID/DVC.`,
-            openRow.MaHSTT,
-          ]
+          [sanitizeGhiChu(ghiChu || defaultNote), openRow.MaHSTT]
         );
         return {
           needCancelNotice: true,
@@ -250,13 +260,13 @@ const TamTruModel = {
         };
       }
 
-      // Đã hết hạn tạm trú -> tự chốt HetHan, không bắt đi hủy
+      // Đã hết hạn tạm trú -> chốt HetHan, không cần xóa tạm trú
       await conn.execute(
         `UPDATE HoSoTamTru
          SET TrangThai = 'HetHan',
              GhiChu = COALESCE(?, GhiChu)
          WHERE MaHSTT = ?`,
-        [ghiChu, openRow.MaHSTT]
+        [sanitizeGhiChu(ghiChu), openRow.MaHSTT]
       );
       return {
         needCancelNotice: false,
@@ -274,13 +284,13 @@ const TamTruModel = {
       };
     }
 
-    // ChuaDangKy / DangCho / CanCapNhat -> đóng DaKetThuc
+    // ChuaDangKy / DangCho / CanCapNhat / HetHan -> đóng DaKetThuc
     await conn.execute(
       `UPDATE HoSoTamTru
        SET TrangThai = 'DaKetThuc',
            GhiChu = COALESCE(?, GhiChu)
        WHERE MaHSTT = ?`,
-      [ghiChu, openRow.MaHSTT]
+      [sanitizeGhiChu(ghiChu), openRow.MaHSTT]
     );
     return {
       needCancelNotice: false,
@@ -306,7 +316,7 @@ const TamTruModel = {
       ? await TamTruModel.getOpenByMaCTHDT(oldMaCTHDT, conn, { forUpdate: true })
       : null;
 
-    // Khác cơ sở (MaKhu khác): xử lý rời cơ sở cũ (bật CanXoaTamTru nếu còn hạn) + mở ChuaDangKy mới ở cơ sở mới
+    // Khác cơ sở (MaKhu khác): xử lý rời cơ sở cũ (bật CanXoaTamTru nếu còn hạn) + mở ChuaDangKy mới tại cơ sở mới
     if (!cungMaKhu) {
       let oldResult = { needCancelNotice: false };
       if (oldMaCTHDT) {
@@ -345,7 +355,6 @@ const TamTruModel = {
         (!ngayBDMoi || oldOpen.NgayKT >= ngayBDMoi);
 
       if (conHanTaiNgayMoi) {
-        // Đóng hồ sơ cũ sang DaChuyenTiep
         await conn.execute(
           `UPDATE HoSoTamTru
            SET TrangThai = 'DaChuyenTiep',
@@ -355,7 +364,6 @@ const TamTruModel = {
         );
 
         if (giuNguyenDaiDien) {
-          // Giữ nguyên đại diện -> kế thừa trực tiếp hạn tạm trú đang có
           const newMaHSTT = await TamTruModel.createHoSo(
             {
               MaCTHDT: newMaCTHDT,
@@ -370,7 +378,6 @@ const TamTruModel = {
           return { mode: 'KE_THUA', needCancelNoticeOld: false, newMaHSTT };
         }
 
-        // Đổi người đại diện -> bật CanCapNhat để làm lại CT01 thay đổi chủ hộ tạm trú
         const newMaHSTT = await TamTruModel.createHoSo(
           {
             MaCTHDT: newMaCTHDT,
@@ -420,7 +427,7 @@ const TamTruModel = {
     return { mode: 'MO_MOI', needCancelNoticeOld: false, newMaHSTT };
   },
 
-  // 1. Lấy danh sách tạm trú theo quyền & khu (đọc từ HoSoTamTru mới nhất của từng MaCTHDT)
+  // 1. Lấy danh sách tạm trú theo quyền & cơ sở
   getDanhSachQuanLy: async ({ maND, quyen, maKhu = '' }) => {
     let sql = `
       SELECT
@@ -438,7 +445,6 @@ const TamTruModel = {
         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
         hstt.GhiChu AS GhiChuTamTru,
-        hstt.UpdatedAt AS NgayCapNhatTamTru,
         COALESCE(hstt.SoDotTamTru, 0) AS SoDotTamTru,
         hd.MaPhong,
         hd.MaHDTCu,
@@ -519,7 +525,6 @@ const TamTruModel = {
         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
         hstt.GhiChu AS GhiChuTamTru,
-        hstt.UpdatedAt AS NgayCapNhatTamTru,
         COALESCE(hstt.SoDotTamTru, 0) AS SoDotTamTru,
         hd.MaPhong,
         hd.MaHDTCu,
@@ -576,7 +581,6 @@ const TamTruModel = {
         DATE_FORMAT(hstt.NgayBD, '%Y-%m-%d') AS NgayBDTamTru,
         DATE_FORMAT(hstt.NgayKT, '%Y-%m-%d') AS NgayKTTamTru,
         hstt.GhiChu AS GhiChuTamTru,
-        hstt.UpdatedAt AS NgayCapNhatTamTru,
         COALESCE(hstt.SoDotTamTru, 0) AS SoDotTamTru,
         hd.MaPhong,
         hd.MaHDTCu,
@@ -613,7 +617,7 @@ const TamTruModel = {
     return rows[0] ? decryptTamTruRow(rows[0]) : null;
   },
 
-  // 3b. Tương thích lấy theo (MaHDT, MaND) — ưu tiên lượt cư trú mới nhất chưa rời đi
+  // 3b. Tương thích lấy theo (MaHDT, MaND)
   getOne: async (maHDT, maND, maCTHDT = null) => {
     if (maCTHDT) {
       return TamTruModel.getOneByMaCTHDT(maCTHDT);
@@ -633,31 +637,30 @@ const TamTruModel = {
         tt.SDT
       FROM NguoiDung nd
       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
-      WHERE nd.Quyen = 'ChuTro' AND nd.DeletedAt IS NULL
-      ORDER BY nd.MaND ASC
+      WHERE nd.Quyen = 'ChuTro'
+      ORDER BY (nd.TrangThai = 'HoatDong') DESC, nd.MaND ASC
       LIMIT 1
     `;
     const [rows] = await db.execute(sql);
     return rows[0] ? decryptTamTruRow(rows[0]) : null;
   },
 
-  // 5. Lấy danh sách Khu trọ theo quyền (chỉ lấy khu chưa lưu trữ)
+  // 5. Lấy danh sách Khu trọ theo quyền
   getKhuTroByRole: async (maND, quyen) => {
     if (quyen === 'ChuTro') {
       const [rows] = await db.execute(
-        `SELECT MaKhu, TenKhu, DiaChi
+        `SELECT MaKhu, TenKhu, DiaChi, TrangThai
          FROM KhuTro
-         WHERE DeletedAt IS NULL
-         ORDER BY MaKhu ASC`
+         ORDER BY (TrangThai = 'HoatDong') DESC, MaKhu ASC`
       );
       return rows;
     }
     if (quyen === 'QuanLy') {
       const [rows] = await db.execute(
-        `SELECT MaKhu, TenKhu, DiaChi
+        `SELECT MaKhu, TenKhu, DiaChi, TrangThai
          FROM KhuTro
-         WHERE MaND = ? AND DeletedAt IS NULL
-         ORDER BY MaKhu ASC`,
+         WHERE MaND = ?
+         ORDER BY (TrangThai = 'HoatDong') DESC, MaKhu ASC`,
         [Number(maND)]
       );
       return rows;
@@ -688,7 +691,7 @@ const TamTruModel = {
                HinhThuc = ?,
                GhiChu = COALESCE(?, GhiChu)
            WHERE MaHSTT = ?`,
-          [hinhThuc, ghiChu, openRow.MaHSTT]
+          [hinhThuc, sanitizeGhiChu(ghiChu), openRow.MaHSTT]
         );
       } else {
         await TamTruModel.createHoSo(
@@ -722,7 +725,6 @@ const TamTruModel = {
     laGiaHan = false,
     { maCTHDT = null, ghiChu = null } = {}
   ) => {
-    const todayVN = getTodayVN();
     const targetStatus = laGiaHan ? 'DaGiaHan' : 'DaDangKy';
     const conn = await db.getConnection();
 
@@ -750,12 +752,10 @@ const TamTruModel = {
             openRow.NgayKT !== ngayKTTamTru);
 
         if (laDotMoi) {
-          // Đóng đợt cũ để giữ nguyên lịch sử pháp lý, rồi tạo dòng mới cho đợt gia hạn/cập nhật
-          const closedState =
-            openRow.NgayKT && openRow.NgayKT < todayVN ? 'HetHan' : 'DaKetThuc';
+          // Bắt buộc đóng đợt cũ về DaKetThuc để HoSoMoKey = NULL trước khi INSERT đợt mới (tránh đụng uk_hstt_one_open_per_stay)
           await conn.execute(
-            `UPDATE HoSoTamTru SET TrangThai = ? WHERE MaHSTT = ?`,
-            [closedState, openRow.MaHSTT]
+            `UPDATE HoSoTamTru SET TrangThai = 'DaKetThuc' WHERE MaHSTT = ?`,
+            [openRow.MaHSTT]
           );
 
           maHSTT = await TamTruModel.createHoSo(
@@ -770,7 +770,6 @@ const TamTruModel = {
             conn
           );
         } else {
-          // Hoàn tất hồ sơ lần đầu (ChuaDangKy / DangCho / CanCapNhat chưa có thời hạn)
           await conn.execute(
             `UPDATE HoSoTamTru
              SET TrangThai = ?,
@@ -784,14 +783,13 @@ const TamTruModel = {
               hinhThuc,
               ngayBDTamTru,
               ngayKTTamTru,
-              ghiChu,
+              sanitizeGhiChu(ghiChu),
               openRow.MaHSTT,
             ]
           );
           maHSTT = openRow.MaHSTT;
         }
       } else {
-        // Tất cả hồ sơ cũ đều đã đóng -> mở đợt mới
         maHSTT = await TamTruModel.createHoSo(
           {
             MaCTHDT: targetMaCTHDT,
@@ -837,13 +835,12 @@ const TamTruModel = {
            SET TrangThai = 'DaHuyTamTru',
                GhiChu = COALESCE(?, GhiChu)
            WHERE MaHSTT = ?`,
-          [ghiChu, openRow.MaHSTT]
+          [sanitizeGhiChu(ghiChu), openRow.MaHSTT]
         );
         await conn.commit();
         return true;
       }
 
-      // Nếu không có dòng mở (VD đã từng chốt trạng thái khác), cập nhật dòng mới nhất
       const [latestRows] = await conn.execute(
         `SELECT MaHSTT FROM HoSoTamTru WHERE MaCTHDT = ? ORDER BY MaHSTT DESC LIMIT 1 FOR UPDATE`,
         [targetMaCTHDT]
@@ -858,7 +855,7 @@ const TamTruModel = {
          SET TrangThai = 'DaHuyTamTru',
              GhiChu = COALESCE(?, GhiChu)
          WHERE MaHSTT = ?`,
-        [ghiChu, latestRows[0].MaHSTT]
+        [sanitizeGhiChu(ghiChu), latestRows[0].MaHSTT]
       );
 
       await conn.commit();
@@ -871,28 +868,30 @@ const TamTruModel = {
     }
   },
 
-  // 9. Kiểm tra đã gửi thông báo nhắc hủy cho hợp đồng/thành viên này hay chưa
-  daGuiThongBaoNhacHuy: async (maHDT, maND = null) => {
-    const pattern = maND
-      ? `%[Nhắc hủy tạm trú][HĐ #${Number(maHDT)}][ND #${Number(maND)}]%`
-      : `%[Nhắc hủy tạm trú][HĐ #${Number(maHDT)}]%`;
-    const [rows] = await db.execute(
-      `SELECT MaTB
-       FROM ThongBao
-       WHERE MaTBGoc IS NULL
-         AND TieuDe LIKE ?
-       LIMIT 1`,
-      [pattern]
-    );
+  // 9. Kiểm tra đã gửi thông báo nhắc hủy tạm trú cho hợp đồng này hay chưa (không đưa MaND vào tiêu đề)
+  daGuiThongBaoNhacHuy: async (maHDT, hoTen = null) => {
+    const params = [`%[Nhắc hủy tạm trú][HĐ #${Number(maHDT)}]%`];
+    let sql = `
+      SELECT MaTB
+      FROM ThongBao
+      WHERE MaTBGoc IS NULL
+        AND TieuDe LIKE ?
+    `;
+    if (hoTen && String(hoTen).trim()) {
+      sql += ` AND (TieuDe LIKE ? OR NoiDung LIKE ?)`;
+      const nameKw = `%${String(hoTen).trim()}%`;
+      params.push(nameKw, nameKw);
+    }
+    sql += ` LIMIT 1`;
+    const [rows] = await db.execute(sql, params);
     return rows.length > 0;
   },
 
-  // 10. Tự động tìm MaLTB phù hợp trong LoaiThongBao (lọc DeletedAt IS NULL)
+  // 10. Tự động tìm MaLTB phù hợp trong LoaiThongBao
   resolveMaLoaiThongBao: async (conn = db) => {
     const [rows] = await conn.execute(
       `SELECT MaLTB, TenLTB
        FROM LoaiThongBao
-       WHERE DeletedAt IS NULL
        ORDER BY
          CASE
            WHEN TenLTB LIKE '%tạm trú%' OR TenLTB LIKE '%Tạm trú%' THEN 0
@@ -918,8 +917,7 @@ const TamTruModel = {
     allowSelfNotify = false,
   }) => {
     const senderId = ndGui ? Number(ndGui) : null;
-    const resolvedNguonGui =
-      nguonGui || (senderId ? 'NguoiDung' : 'HeThong');
+    const resolvedNguonGui = nguonGui || (senderId ? 'NguoiDung' : 'HeThong');
 
     const uniqueRecipients = [
       ...new Set(

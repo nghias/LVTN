@@ -39,7 +39,7 @@ const DEFAULT_WELCOME_MESSAGE: ChatMessage = {
   time: "Bây giờ",
 };
 
-// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/phong/[id])
+// Kho lưu trữ trạng thái dùng chung giữa Trang chủ (/) và Trang chi tiết (/tinDang/[MaPhong])
 let sharedState: SharedChatState = {
   messages: [DEFAULT_WELCOME_MESSAGE],
   dynamicQuestions: [],
@@ -50,8 +50,8 @@ let sharedState: SharedChatState = {
 let isHydratedFromStorage = false;
 const listeners = new Set<() => void>();
 
-function notifyListeners() {
-  if (typeof window !== "undefined") {
+function notifyListeners(persist = true) {
+  if (persist && typeof window !== "undefined") {
     try {
       sessionStorage.setItem(
         STORAGE_KEY,
@@ -68,13 +68,14 @@ function notifyListeners() {
   listeners.forEach((listener) => listener());
 }
 
-function hydrateFromStorage() {
-  if (isHydratedFromStorage || typeof window === "undefined") return;
+// Chỉ hydrate từ sessionStorage sau khi client mount (trong subscribe/useEffect) để tránh React Hydration #418
+function hydrateFromStorage(): boolean {
+  if (isHydratedFromStorage || typeof window === "undefined") return false;
   isHydratedFromStorage = true;
 
   try {
     const raw = sessionStorage.getItem(STORAGE_KEY);
-    if (!raw) return;
+    if (!raw) return false;
     const parsed = JSON.parse(raw);
 
     if (Array.isArray(parsed?.messages) && parsed.messages.length > 0) {
@@ -90,10 +91,12 @@ function hydrateFromStorage() {
           : [],
         isOpen: Boolean(parsed?.isOpen),
       };
+      return true;
     }
   } catch {
     // Giữ nguyên mặc định nếu dữ liệu lưu trữ không hợp lệ
   }
+  return false;
 }
 
 function formatCurrentTime(): string {
@@ -114,6 +117,7 @@ function postAiChatSilent(
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("POST", AI_CHAT_URL, true);
+    xhr.timeout = 30000;
     xhr.setRequestHeader("Content-Type", "application/json");
     xhr.setRequestHeader("X-Skip-Global-Loading", "1");
 
@@ -124,6 +128,10 @@ function postAiChatSilent(
       } catch (err) {
         reject(err);
       }
+    };
+
+    xhr.ontimeout = () => {
+      reject(new Error("Quá thời gian phản hồi từ máy chủ AI"));
     };
 
     xhr.onerror = () => {
@@ -140,14 +148,16 @@ function postAiChatSilent(
 }
 
 export const aiChatService = {
+  // Không đọc sessionStorage đồng bộ ở đây để giữ SSR và lần render đầu tiên khớp 100%
   getState: (): SharedChatState => {
-    hydrateFromStorage();
     return sharedState;
   },
 
   subscribe: (listener: () => void) => {
-    hydrateFromStorage();
     listeners.add(listener);
+    if (hydrateFromStorage()) {
+      notifyListeners(false);
+    }
     return () => {
       listeners.delete(listener);
     };
@@ -216,7 +226,7 @@ export const aiChatService = {
           : res?.message ||
             "Hiện tại hệ thống tư vấn đang bận, bạn vui lòng thử lại sau giây lát nhé!";
 
-      // Đảm bảo luôn có MaTin = MaPhong để route /phong/[MaPhong] hoạt động ổn định
+      // Đảm bảo luôn có MaTin = MaPhong để route /tinDang/[MaPhong] hoạt động ổn định
       const suggestedRooms =
         res?.success && Array.isArray(res?.data?.suggestedRooms)
           ? res.data.suggestedRooms.map((room) => ({

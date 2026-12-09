@@ -202,7 +202,7 @@ export default function QuenMatKhauPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col bg-white text-slate-900">
+    <div className="min-h-screen flex-1 flex flex-col bg-slate-50 text-slate-900">
       {user &&
         (user.Quyen === 'KhachThue' ? (
           <NguoiThueHeader user={user} />
@@ -297,7 +297,7 @@ export default function QuenMatKhauPage() {
                   onChange={(e) => setEmail(e.target.value)}
                   disabled={submitting}
                   placeholder="Nhập Email cá nhân (VD: tenban@gmail.com)..."
-                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                  className="w-full px-4 py-3 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
                 />
                 <p className="mt-1.5 text-[11px] text-slate-500">
                   Nhập địa chỉ email cá nhân nhận thông báo (không nhập tên đăng nhập đuôi @thexomtro.com.vn).
@@ -309,14 +309,14 @@ export default function QuenMatKhauPage() {
                   type="button"
                   onClick={() => (user ? router.back() : router.push('/auth'))}
                   disabled={submitting}
-                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
+                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shadow-xs cursor-pointer transition"
                 >
                   {submitting ? 'Đang xử lý...' : 'Gửi Mã Xác Thực'}
                 </button>
@@ -383,7 +383,7 @@ export default function QuenMatKhauPage() {
                           document.getElementById(`otp-input-${focusIndex}`)?.focus();
                         }
                       }}
-                      className="w-full h-12 sm:h-14 border border-slate-300 rounded-xl text-center text-lg sm:text-xl font-bold text-slate-900 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC] transition"
+                      className="w-full h-12 sm:h-14 border border-slate-300 rounded-xl bg-white text-center text-lg sm:text-xl font-bold text-slate-900 focus:outline-none focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC] transition"
                     />
                   ))}
                 </div>
@@ -394,14 +394,14 @@ export default function QuenMatKhauPage() {
                   type="button"
                   onClick={() => setStep(1)}
                   disabled={submitting}
-                  className="w-full sm:w-auto px-5 py-3 rounded-full border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
+                  className="w-full sm:w-auto px-5 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
                 >
                   ← Đổi Email / Gửi lại
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || otp.length !== 6}
-                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shadow-xs cursor-pointer transition"
                 >
                   {submitting ? 'Đang kiểm tra...' : 'Xác Nhận Mã'}
                 </button>
@@ -423,7 +423,7 @@ export default function QuenMatKhauPage() {
                     onChange={(e) => setNewPass(e.target.value)}
                     disabled={submitting}
                     placeholder="Nhập mật khẩu mới..."
-                    className={`w-full pl-4 pr-11 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition [&::-ms-reveal]:hidden [&::-ms-clear]:hidden ${
+                    className={`w-full pl-4 pr-11 py-3 border rounded-xl text-sm bg-white focus:outline-none focus:ring-2 transition [&::-ms-reveal]:hidden [&::-ms-clear]:hidden ${
                       newPass.length > 0 && STRONG_PASSWORD_REGEX.test(newPass)
                         ? 'border-emerald-500 bg-emerald-50/20 focus:ring-emerald-400'
                         : 'border-slate-300 focus:ring-[#00FFCC]'
@@ -501,12 +501,12 @@ export default function QuenMatKhauPage() {
                     onChange={(e) => setConfirmPass(e.target.value)}
                     disabled={submitting}
                     placeholder="Nhập lại mật khẩu mới..."
-                    className={`w-full pl-4 pr-11 py-3 border rounded-xl text-sm focus:outline-none focus:ring-2 transition [&::-ms-reveal]:hidden [&::-ms-clear]:hidden ${
+                    className={`w-full pl-4 pr-11 py-3 border rounded-xl text-sm bg-white focus:outline-none focus:ring-2 transition [&::-ms-reveal]:hidden [&::-ms-clear]:hidden ${
                       confirmPass.length === 0
                         ? 'border-slate-300 focus:ring-[#00FFCC]'
                         : isConfirmMatched
-                        ? 'border-emerald-500 bg-emerald-50/20 focus:ring-emerald-400'
-                        : 'border-red-400 bg-red-50/20 focus:ring-red-300'
+                          ? 'border-emerald-500 bg-emerald-50/20 focus:ring-emerald-400'
+                          : 'border-red-400 bg-red-50/20 focus:ring-red-300'
                     }`}
                   />
                   <button
@@ -548,14 +548,14 @@ export default function QuenMatKhauPage() {
                   type="button"
                   onClick={() => setStep(1)}
                   disabled={submitting}
-                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
+                  className="w-full sm:w-auto px-6 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 cursor-pointer"
                 >
                   Hủy
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || !isAllValid}
-                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
+                  className="w-full sm:w-auto px-8 py-3 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] disabled:opacity-50 text-slate-900 border border-teal-300 text-xs font-bold shadow-xs cursor-pointer transition"
                 >
                   {submitting ? 'Đang lưu...' : 'Cập Nhật Mật Khẩu Mới'}
                 </button>
