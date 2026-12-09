@@ -139,27 +139,33 @@ const NguoiDungModel = {
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep,
         p.MaPhong, p.TenPhong,
         kt.MaKhu, kt.TenKhu, kt.MaND AS MaQuanLyKhu,
-        hdt.MaHDT, hdt.TrangThai AS TrangThaiHD,
-        ct.MaCTHDT, ct.VaiTro, ct.NgayVao, ct.NgayDi,
+        activeStay.MaHDT, activeStay.TrangThaiHD,
+        activeStay.MaCTHDT, activeStay.VaiTro, activeStay.NgayVao, activeStay.NgayDi,
         hstt.MaHSTT,
         COALESCE(hstt.TrangThai, 'ChuaDangKy') AS TamTru,
         hstt.TrangThai AS TrangThaiTamTru
       FROM NguoiDung nd
       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
-      LEFT JOIN ChiTietHopDongThue ct
-        ON nd.MaND = ct.MaND
-        AND ct.NgayDi IS NULL
-        AND EXISTS (
-          SELECT 1
-          FROM HopDongThue h_active
-          WHERE h_active.MaHDT = ct.MaHDT
-            AND h_active.TrangThai = 'ConHieuLuc'
-        )
-      LEFT JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
+      LEFT JOIN (
+        SELECT
+          ct.MaND,
+          ct.MaCTHDT,
+          ct.MaHDT,
+          ct.VaiTro,
+          DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+          DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+          hdt.MaPhong,
+          hdt.TrangThai AS TrangThaiHD
+        FROM ChiTietHopDongThue ct
+        INNER JOIN HopDongThue hdt
+          ON ct.MaHDT = hdt.MaHDT
+          AND hdt.TrangThai = 'ConHieuLuc'
+        WHERE ct.NgayDi IS NULL
+      ) activeStay ON activeStay.MaND = nd.MaND
       LEFT JOIN HoSoTamTru hstt
-        ON ct.MaCTHDT = hstt.MaCTHDT
+        ON activeStay.MaCTHDT = hstt.MaCTHDT
         AND hstt.HoSoMoKey IS NOT NULL
-      LEFT JOIN Phong p ON hdt.MaPhong = p.MaPhong
+      LEFT JOIN Phong p ON activeStay.MaPhong = p.MaPhong
       LEFT JOIN KhuTro kt ON p.MaKhu = kt.MaKhu
       WHERE nd.Quyen = 'KhachThue'
         ${deletedFilter}
