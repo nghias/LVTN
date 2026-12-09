@@ -1,5 +1,6 @@
 // server/src/app/controllers/hopDong.controller.js
 const HopDongModel = require('../models/hopDong.model');
+const HopDongService = require('../../services/hopDong.service');
 const ChiTietHopDongModel = require('../models/chiTietHopDong.model');
 const ThongBaoModel = require('../models/thongBao.model');
 const TamTruModel = require('../models/tamTru.model');
@@ -93,7 +94,6 @@ function isInternalSystemError(error) {
 function handleHopDongError(res, req, context, error, extra = {}) {
   logServerError(context, req, error, extra);
 
-  // Cảnh báo công nợ chưa thanh toán khi thanh lý (Frontend hiện hộp thoại xác nhận khấu trừ cọc)
   if (error && error.code === 'UNPAID_DEBT_WARNING') {
     return res.status(409).json({
       thanhCong: false,
@@ -147,7 +147,6 @@ function handleHopDongError(res, req, context, error, extra = {}) {
   });
 }
 
-// [BẢO MẬT]: Chỉ lấy MaND từ JWT đã xác thực (req.user)
 function extractVerifiedMaND(req) {
   const rawId = req.user?.maND ?? req.user?.MaND ?? req.user?.id ?? null;
   const parsed = Number(rawId);
@@ -199,7 +198,6 @@ function decryptChiTietHopDong(chiTiet) {
   };
 }
 
-// Xác thực tài khoản Chủ trọ / Quản lý và kiểm tra quyền trên hợp đồng (nếu truyền maHDT)
 async function requireManagerAndScope(req, res, maHDT = null, context = '') {
   const currentMaND = extractVerifiedMaND(req);
   if (!currentMaND) {
@@ -259,7 +257,6 @@ async function requireManagerAndScope(req, res, maHDT = null, context = '') {
   return { currentMaND, nguoiDung, hopDong: null };
 }
 
-// Kiểm tra hợp lệ danh sách thành viên (NgayVao, NgayDi, duy nhất 1 DaiDien đang ở)
 function validateDanhSachThanhVien(danhSachTV, { ngayBD, ngayKT, trangThai }) {
   if (!Array.isArray(danhSachTV) || danhSachTV.length === 0) {
     return 'Hợp đồng phải có ít nhất 1 khách thuê.';
@@ -301,7 +298,6 @@ function validateDanhSachThanhVien(danhSachTV, { ngayBD, ngayKT, trangThai }) {
   return null;
 }
 
-// Gửi thông báo tự động nhắc xóa tạm trú (CanXoaTamTru) sau khi đóng HĐ / rời phòng / chuyển khác cơ sở
 async function guiThongBaoNhacXoaTamTru(
   req,
   { currentMaND, maHDT, danhSachCanXoa = [], lyDoMoTa = '' }
@@ -328,7 +324,6 @@ async function guiThongBaoNhacXoaTamTru(
       .map((r) => `${r.HoTen}${r.NgayKTTamTru ? ` (hạn ${r.NgayKTTamTru})` : ''}`)
       .join(', ');
 
-    // Gửi cho Quản lý khu + Chủ trọ + chính các khách thuê cần phối hợp xóa tạm trú
     const dsNguoiNhan = [
       hdInfo?.MaQuanLyKhu,
       chuTro?.MaND,
@@ -355,7 +350,6 @@ async function guiThongBaoNhacXoaTamTru(
   }
 }
 
-// Gửi thông báo nhắc cập nhật lại CT01 khi Đổi người đại diện (chủ hộ tạm trú thay đổi)
 async function guiThongBaoNhacCapNhatCT01(
   req,
   { currentMaND, maHDTCu, maHDTMoi, tenPhong = '', tenKhu = '', maQuanLyKhu = null }
@@ -409,7 +403,7 @@ const HopDongController = {
       );
       if (!auth) return;
 
-      await HopDongModel.dongBoTrangThaiHopDong();
+      await HopDongService.dongBoTrangThaiHopDong();
 
       const {
         tuKhoa = '',
@@ -509,8 +503,8 @@ const HopDongController = {
       );
       if (!auth) return;
 
-      await HopDongModel.dongBoTrangThaiHopDong();
-      const duLieu = await HopDongModel.getDuLieuTaoMoi(
+      await HopDongService.dongBoTrangThaiHopDong();
+      const duLieu = await HopDongService.getDuLieuTaoMoi(
         auth.nguoiDung.MaND,
         auth.nguoiDung.Quyen
       );
@@ -607,7 +601,7 @@ const HopDongController = {
         });
       }
 
-      const rawChiTiet = await HopDongModel.getChiTietHopDongById(maHDT);
+      const rawChiTiet = await HopDongService.getChiTietHopDongById(maHDT);
       if (!rawChiTiet) {
         logServerWarn(
           'HopDongController.xemChiTietHopDong',
@@ -664,7 +658,7 @@ const HopDongController = {
         });
       }
 
-      await HopDongModel.dongBoTrangThaiHopDong();
+      await HopDongService.dongBoTrangThaiHopDong();
 
       const { trangThai = '', tuKhoa = '' } = req.query;
       const rows = await HopDongModel.getDanhSachHopDongCuaToi(nguoiDung.MaND, {
@@ -854,7 +848,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/tao-moi (V2: 1 Phòng = tối đa 1 HĐ ConHieuLuc, bỏ TachHopDongRieng)
+  // POST /api/hop-dong/tao-moi
   taoHopDong: async (req, res) => {
     try {
       const auth = await requireManagerAndScope(
@@ -1019,7 +1013,7 @@ const HopDongController = {
         });
       }
 
-      const result = await HopDongModel.createHopDong({
+      const result = await HopDongService.createHopDong({
         ...body,
         TrangThai: targetTrangThai,
         LoaiLienKet,
@@ -1185,7 +1179,7 @@ const HopDongController = {
         }
       }
 
-      const updateRes = await HopDongModel.updateHopDong(maHDT, {
+      const updateRes = await HopDongService.updateHopDong(maHDT, {
         ...body,
         TrangThai: trangThaiSauCapNhat,
         DanhSachThanhVien: danhSachTVHopLe,
@@ -1220,7 +1214,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/thanh-vien (Thêm người ở ghép trực tiếp, kiểm soát SoNguoiToiDa)
+  // POST /api/hop-dong/:maHDT/thanh-vien
   themThanhVien: async (req, res) => {
     try {
       const maHDT = Number(req.params.maHDT);
@@ -1247,7 +1241,7 @@ const HopDongController = {
         });
       }
 
-      const result = await HopDongModel.themThanhVien(maHDT, {
+      const result = await HopDongService.themThanhVien(maHDT, {
         MaND: idND,
         NgayVao: NgayVao || null,
       });
@@ -1272,7 +1266,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/thanh-vien/:maCTHDT/roi-phong (Thành viên ở ghép rời đi)
+  // POST /api/hop-dong/:maHDT/thanh-vien/:maCTHDT/roi-phong
   roiPhongThanhVien: async (req, res) => {
     try {
       const maHDT = Number(req.params.maHDT);
@@ -1308,7 +1302,7 @@ const HopDongController = {
         });
       }
 
-      const result = await HopDongModel.roiPhongThanhVien(maHDT, maCTHDT, {
+      const result = await HopDongService.roiPhongThanhVien(maHDT, maCTHDT, {
         ngayDi: ngayDiFinal,
         thuHoiThe: ThuHoiThe !== false,
         ghiChu: GhiChu ? sanitizeText(GhiChu, 500) : null,
@@ -1347,7 +1341,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/thanh-ly (Đóng HĐ TRƯỚC -> Quyết toán cọc -> Bật CanXoaTamTru SAU)
+  // POST /api/hop-dong/:maHDT/thanh-ly
   thanhLyHopDong: async (req, res) => {
     try {
       const maHDT = Number(req.params.maHDT);
@@ -1389,7 +1383,7 @@ const HopDongController = {
         }
       }
 
-      const result = await HopDongModel.thanhLyHopDong(maHDT, {
+      const result = await HopDongService.thanhLyHopDong(maHDT, {
         NgayKetThucThucTe: NgayKetThucThucTe || null,
         SoTienHoanCoc: Number(SoTienHoanCoc) || 0,
         SoTienKhauTruCoc: Number(SoTienKhauTruCoc) || 0,
@@ -1428,7 +1422,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/gia-han (Nối chuỗi MaHDTCu, LoaiLienKet = 'GiaHan', chuyển tiếp cọc & kế thừa tạm trú)
+  // POST /api/hop-dong/:maHDT/gia-han
   giaHanHopDong: async (req, res) => {
     try {
       const maHDTCu = Number(req.params.maHDT);
@@ -1492,7 +1486,7 @@ const HopDongController = {
         }
       }
 
-      const result = await HopDongModel.giaHanHopDong(maHDTCu, {
+      const result = await HopDongService.giaHanHopDong(maHDTCu, {
         NgayBD,
         NgayKT,
         NgayKy,
@@ -1531,7 +1525,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/doi-dai-dien (Chuyển giao Người đại diện & bật CanCapNhat CT01)
+  // POST /api/hop-dong/:maHDT/doi-dai-dien
   doiDaiDienHopDong: async (req, res) => {
     try {
       const maHDTCu = Number(req.params.maHDT);
@@ -1590,7 +1584,7 @@ const HopDongController = {
         }
       }
 
-      const result = await HopDongModel.doiDaiDienHopDong(maHDTCu, {
+      const result = await HopDongService.doiDaiDienHopDong(maHDTCu, {
         MaNDDaiDienMoi: idMoi,
         DaiDienCuRoiDi: Boolean(DaiDienCuRoiDi),
         NgayChuyenDoi: NgayChuyenDoi || null,
@@ -1638,7 +1632,7 @@ const HopDongController = {
     }
   },
 
-  // POST /api/hop-dong/:maHDT/chuyen-phong (Chuyển phòng cùng hoặc khác cơ sở trong 1 Transaction)
+  // POST /api/hop-dong/:maHDT/chuyen-phong
   chuyenPhongHopDong: async (req, res) => {
     try {
       const maHDTCu = Number(req.params.maHDT);
@@ -1727,7 +1721,7 @@ const HopDongController = {
         }
       }
 
-      const result = await HopDongModel.chuyenPhongHopDong(maHDTCu, {
+      const result = await HopDongService.chuyenPhongHopDong(maHDTCu, {
         MaPhongMoi: idPhongMoi,
         NgayChuyenPhong: NgayChuyenPhong || null,
         NgayKT: NgayKT || null,
@@ -1787,7 +1781,7 @@ const HopDongController = {
       );
       if (!auth) return;
 
-      const daXoa = await HopDongModel.deleteHopDong(maHDT);
+      const daXoa = await HopDongService.deleteHopDong(maHDT);
       if (!daXoa) {
         return res.status(404).json({
           thanhCong: false,
