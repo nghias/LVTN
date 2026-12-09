@@ -87,12 +87,12 @@ export default function YeuCauHuyHopDongModal({
           <div>
             <span className="text-[11px] font-bold uppercase text-rose-600">
               {laDaiDien
-                ? 'Thông báo chấm dứt thuê phòng'
+                ? 'Thông báo thanh lý hợp đồng'
                 : 'Thông báo chuyển đi khỏi phòng'}
             </span>
             <h3 className="text-base font-bold text-slate-900">
               {laDaiDien
-                ? `Yêu cầu hủy Hợp đồng #${chiTiet.MaHDT}`
+                ? `Yêu cầu thanh lý Hợp đồng #${chiTiet.MaHDT}`
                 : `Yêu cầu rời phòng — HĐ #${chiTiet.MaHDT}`}
             </h3>
           </div>
@@ -112,8 +112,8 @@ export default function YeuCauHuyHopDongModal({
               Yêu cầu của bạn sẽ được gửi trực tiếp qua hệ thống{' '}
               <strong>Thông báo</strong> tới Quản lý khu trọ (
               <strong>{chuanHoaNFC(chiTiet.TenKhu)}</strong>) và Chủ trọ để sắp
-              xếp lịch nghiệm thu, chốt chỉ số điện nước, xóa tạm trú và hoàn trả
-              tiền cọc (nếu có) theo điều khoản hợp đồng.
+              xếp lịch nghiệm thu, chốt chỉ số điện nước, quyết toán cọc và phối
+              hợp xóa tạm trú sau khi đóng hợp đồng.
             </p>
           </div>
 
@@ -172,7 +172,7 @@ export default function YeuCauHuyHopDongModal({
               required
               value={lyDoHuy}
               onChange={(e) => setLyDoHuy(e.target.value)}
-              placeholder="Nhập rõ lý do bạn muốn chấm dứt hợp đồng / rời phòng..."
+              placeholder="Nhập rõ lý do bạn muốn thanh lý hợp đồng / rời phòng..."
               className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs focus:border-[#00E6B8] focus:bg-white focus:outline-none"
             />
           </div>
@@ -200,7 +200,7 @@ export default function YeuCauHuyHopDongModal({
             <span className="text-xs leading-relaxed text-slate-700">
               Tôi xác nhận gửi thông báo{' '}
               {laDaiDien
-                ? `yêu cầu chấm dứt Hợp đồng #${chiTiet.MaHDT}`
+                ? `yêu cầu thanh lý Hợp đồng #${chiTiet.MaHDT}`
                 : `yêu cầu rời khỏi phòng (Hợp đồng #${chiTiet.MaHDT})`}{' '}
               (Phòng <strong>{chuanHoaNFC(chiTiet.TenPhong)}</strong>) tới Quản
               lý khu trọ và Chủ trọ.

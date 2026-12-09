@@ -8,6 +8,7 @@ import {
   chuanHoaNFC,
   formatDateVN,
   formatVND,
+  getLoaiLienKetLabel,
 } from '@/utils/hopDongNguoiThue.util';
 
 interface DanhSachHopDongSidebarProps {
@@ -25,6 +26,12 @@ export default function DanhSachHopDongSidebar({
 }: DanhSachHopDongSidebarProps) {
   const renderTrangThaiPill = (trangThai: string) => {
     switch (trangThai) {
+      case 'ChoHieuLuc':
+        return (
+          <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-800">
+            Chờ hiệu lực
+          </span>
+        );
       case 'ConHieuLuc':
         return (
           <span className="inline-flex items-center rounded-full border border-teal-200 bg-[#00FFCC]/20 px-2.5 py-0.5 text-[11px] font-bold text-slate-800">
@@ -34,13 +41,25 @@ export default function DanhSachHopDongSidebar({
       case 'HetHan':
         return (
           <span className="inline-flex items-center rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-700">
-            Đã hết hạn
+            Hết hạn
+          </span>
+        );
+      case 'DaThanhLy':
+        return (
+          <span className="inline-flex items-center rounded-full border border-slate-300 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-700">
+            Đã thanh lý
+          </span>
+        );
+      case 'DaChuyenPhong':
+        return (
+          <span className="inline-flex items-center rounded-full border border-indigo-200 bg-indigo-50 px-2.5 py-0.5 text-[11px] font-bold text-indigo-700">
+            Đã chuyển phòng
           </span>
         );
       case 'DaHuy':
         return (
           <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
-            Đã thanh lý
+            Đã hủy
           </span>
         );
       default:
@@ -54,7 +73,6 @@ export default function DanhSachHopDongSidebar({
 
   return (
     <div className="rounded-2xl border border-slate-200 bg-white shadow-2xs overflow-hidden">
-      {/* Header khung danh sách */}
       <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
         <span className="text-xs font-bold text-slate-800">
           Danh sách ({danhSach.length})
@@ -65,6 +83,7 @@ export default function DanhSachHopDongSidebar({
         {danhSach.map((hd) => {
           const isSelected = hd.MaHDT === selectedMaHDT;
           const laDaiDien = hd.VaiTroCuaToi === 'DaiDien';
+          const giaHienThi = hd.GiaPhongThoaThuan ?? hd.GiaPhong;
 
           return (
             <div
@@ -76,23 +95,21 @@ export default function DanhSachHopDongSidebar({
                   : 'bg-white hover:bg-slate-50'
               }`}
             >
-              {/* Hàng badge phía trên */}
               <div className="flex flex-wrap items-center gap-1.5 mb-1.5">
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-900 text-white">
                   HĐ #{hd.MaHDT}
                 </span>
                 {renderTrangThaiPill(hd.TrangThai)}
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200">
-                  {laDaiDien ? 'Đại diện HĐ' : 'Thành viên'}
+                  {laDaiDien ? 'Đại diện HĐ' : 'Ở ghép'}
                 </span>
                 {hd.MaHDTCu && (
                   <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-700 border border-teal-200">
-                    Nối HĐ #{hd.MaHDTCu}
+                    {getLoaiLienKetLabel(hd.LoaiLienKet)} #{hd.MaHDTCu}
                   </span>
                 )}
               </div>
 
-              {/* Tiêu đề phòng & khu trọ */}
               <h3
                 className={`text-xs text-slate-900 mt-1 line-clamp-2 leading-snug ${
                   isSelected ? 'font-bold' : 'font-semibold'
@@ -101,20 +118,18 @@ export default function DanhSachHopDongSidebar({
                 Phòng {chuanHoaNFC(hd.TenPhong)} • {chuanHoaNFC(hd.TenKhu)}
               </h3>
 
-              {/* Mô tả tóm tắt */}
               <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                Giá thuê:{' '}
+                Giá:{' '}
                 <strong className="text-slate-900">
-                  {formatVND(hd.GiaPhong)}/tháng
+                  {formatVND(giaHienThi)}/tháng
                 </strong>
                 {' — '}
-                Tiền cọc:{' '}
+                Cọc:{' '}
                 <strong className="text-slate-900">
                   {formatVND(hd.TienCoc)}
                 </strong>
               </p>
 
-              {/* Chân card: Quản lý & Thời hạn */}
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-400">
                 <span>
                   Quản lý:{' '}
@@ -127,7 +142,6 @@ export default function DanhSachHopDongSidebar({
                 </span>
               </div>
 
-              {/* Cụm nút thao tác nhanh PDF */}
               <div className="mt-3 pt-3 border-t border-slate-100 flex items-center gap-2">
                 <button
                   type="button"
@@ -155,7 +169,7 @@ export default function DanhSachHopDongSidebar({
                 <div className="mt-2.5 flex items-center justify-between rounded-xl border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-semibold text-amber-800">
                   <span>
                     {laDaiDien
-                      ? 'Đã gửi yêu cầu chấm dứt HĐ'
+                      ? 'Đã gửi yêu cầu thanh lý HĐ'
                       : 'Đã gửi yêu cầu rời phòng'}
                   </span>
                   <Link

@@ -8,6 +8,7 @@ import {
   chuanHoaNFC,
   formatDateVN,
   formatVND,
+  getLoaiLienKetLabel,
 } from '@/utils/hopDongNguoiThue.util';
 
 interface ChiTietThongTinHopDongProps {
@@ -27,6 +28,12 @@ export default function ChiTietThongTinHopDong({
     );
   }
 
+  const giaPhong = Number(
+    chiTiet.GiaPhongThoaThuan ?? chiTiet.GiaPhong ?? 0
+  );
+  const tienCoc = Number(chiTiet.TienCoc || 0);
+  const tienCocChuyenTiep = Number(chiTiet.TienCocChuyenTiep || 0);
+
   const giaDien = Number(chiTiet.GiaDienNuoc?.GiaDien ?? chiTiet.GiaDien ?? 0);
   const giaNuoc = Number(chiTiet.GiaDienNuoc?.GiaNuoc ?? chiTiet.GiaNuoc ?? 0);
   const soDienDau = Number(
@@ -34,6 +41,12 @@ export default function ChiTietThongTinHopDong({
   );
   const soNuocDau = Number(
     chiTiet.ChiSoBanGiao?.SoNuocMoi ?? chiTiet.ChiSoBanGiao?.SoNuocCu ?? 0
+  );
+
+  const coQuyetToan = Boolean(
+    chiTiet.NgayKetThucThucTe ||
+      chiTiet.TrangThai === 'DaThanhLy' ||
+      chiTiet.TrangThai === 'DaChuyenPhong'
   );
 
   const renderTamTruBadge = (tv: {
@@ -69,10 +82,31 @@ export default function ChiTietThongTinHopDong({
           </span>
         );
         break;
+      case 'CanCapNhat':
+        badge = (
+          <span className="inline-flex items-center rounded-full border border-orange-300 bg-orange-50 px-2.5 py-0.5 text-[11px] font-bold text-orange-800">
+            Cần cập nhật CT01
+          </span>
+        );
+        break;
+      case 'CanXoaTamTru':
+        badge = (
+          <span className="inline-flex items-center rounded-full bg-rose-600 px-2.5 py-0.5 text-[11px] font-bold text-white">
+            Cần xóa tạm trú
+          </span>
+        );
+        break;
       case 'HetHan':
         badge = (
           <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
             Hết hạn tạm trú
+          </span>
+        );
+        break;
+      case 'DaChuyenTiep':
+        badge = (
+          <span className="inline-flex items-center rounded-full border border-sky-200 bg-sky-50 px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
+            Đã chuyển tiếp
           </span>
         );
         break;
@@ -81,6 +115,13 @@ export default function ChiTietThongTinHopDong({
         badge = (
           <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-600">
             Đã xóa tạm trú
+          </span>
+        );
+        break;
+      case 'DaKetThuc':
+        badge = (
+          <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-bold text-slate-500">
+            Đã kết thúc
           </span>
         );
         break;
@@ -112,19 +153,28 @@ export default function ChiTietThongTinHopDong({
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
             1. Thông tin hợp đồng
           </h3>
-          {chiTiet.MaHDTCu && (
-            <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
-              Nối tiếp từ HĐ #{chiTiet.MaHDTCu}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {chiTiet.SoNguoiToiDa && (
+              <span className="inline-flex items-center rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                Sức chứa: tối đa {chiTiet.SoNguoiToiDa} người
+              </span>
+            )}
+            {chiTiet.MaHDTCu && (
+              <span className="inline-flex items-center rounded-full border border-teal-200 bg-teal-50 px-2.5 py-0.5 text-[11px] font-semibold text-teal-700">
+                {getLoaiLienKetLabel(chiTiet.LoaiLienKet)} từ HĐ #
+                {chiTiet.MaHDTCu}
+              </span>
+            )}
+          </div>
         </div>
+
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
             <span className="block text-[11px] text-slate-500">
-              Giá thuê phòng
+              Giá thỏa thuận
             </span>
             <span className="mt-0.5 block text-sm sm:text-base font-bold text-teal-700">
-              {formatVND(chiTiet.GiaPhong)}/tháng
+              {formatVND(giaPhong)}/tháng
             </span>
           </div>
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
@@ -132,8 +182,13 @@ export default function ChiTietThongTinHopDong({
               Tiền đặt cọc
             </span>
             <span className="mt-0.5 block text-sm sm:text-base font-bold text-slate-900">
-              {formatVND(chiTiet.TienCoc)}
+              {formatVND(tienCoc)}
             </span>
+            {tienCocChuyenTiep > 0 && (
+              <span className="mt-0.5 block text-[10px] text-indigo-700 font-semibold">
+                Chuyển tiếp: {formatVND(tienCocChuyenTiep)}
+              </span>
+            )}
           </div>
           <div className="rounded-2xl border border-slate-200 bg-slate-50 p-3.5">
             <span className="block text-[11px] text-slate-500">
@@ -152,6 +207,37 @@ export default function ChiTietThongTinHopDong({
             </span>
           </div>
         </div>
+
+        {coQuyetToan && (
+          <div className="mt-3 rounded-2xl border border-slate-200 bg-slate-50 p-3.5 text-xs text-slate-700 space-y-1">
+            <p className="font-bold text-slate-900">
+              Thông tin tất toán / kết thúc hợp đồng
+            </p>
+            <div className="flex flex-wrap gap-x-5 gap-y-1">
+              <span>
+                Ngày kết thúc thực tế:{' '}
+                <strong>{formatDateVN(chiTiet.NgayKetThucThucTe)}</strong>
+              </span>
+              <span>
+                Hoàn cọc:{' '}
+                <strong className="text-emerald-700">
+                  {formatVND(chiTiet.SoTienHoanCoc ?? 0)}
+                </strong>
+              </span>
+              <span>
+                Khấu trừ cọc:{' '}
+                <strong className="text-rose-700">
+                  {formatVND(chiTiet.SoTienKhauTruCoc ?? 0)}
+                </strong>
+              </span>
+            </div>
+            {chiTiet.LyDoKetThuc && (
+              <p className="text-slate-600">
+                Lý do: <strong>{chuanHoaNFC(chiTiet.LyDoKetThuc)}</strong>
+              </p>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. Thông tin Bên cho thuê & Chỉ số điện nước bàn giao */}
@@ -222,7 +308,7 @@ export default function ChiTietThongTinHopDong({
         </div>
       </div>
 
-      {/* 3. Phí dịch vụ & Tiện ích bàn giao */}
+      {/* 3. Phí dịch vụ chụp giá & Tiện ích bàn giao */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4">
           <h4 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
@@ -230,20 +316,35 @@ export default function ChiTietThongTinHopDong({
           </h4>
           {chiTiet.DanhSachPhiDichVu && chiTiet.DanhSachPhiDichVu.length > 0 ? (
             <div className="divide-y divide-slate-100 text-xs">
-              {chiTiet.DanhSachPhiDichVu.map((dv, idx) => (
-                <div
-                  key={dv.MaDV ?? dv.MaPDV ?? idx}
-                  className="flex items-center justify-between py-2"
-                >
-                  <span className="font-semibold text-slate-700">
-                    {chuanHoaNFC(dv.TenDV || dv.TenPDV)} (x{dv.SoLuong ?? 1})
-                  </span>
-                  <span className="font-bold text-slate-900">
-                    {formatVND(dv.DonGia ?? dv.Gia)} /{' '}
-                    {chuanHoaNFC(dv.DonViTinh, 'tháng')}
-                  </span>
-                </div>
-              ))}
+              {chiTiet.DanhSachPhiDichVu.map((dv, idx) => {
+                const donGiaApDung = dv.DonGiaApDung ?? dv.DonGia ?? dv.Gia ?? 0;
+                return (
+                  <div
+                    key={dv.MaDV ?? dv.MaPDV ?? idx}
+                    className="py-2 space-y-0.5"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-slate-700">
+                        {chuanHoaNFC(dv.TenDV || dv.TenPDV)} (x{dv.SoLuong ?? 1})
+                      </span>
+                      <span className="font-bold text-slate-900">
+                        {formatVND(donGiaApDung)} /{' '}
+                        {chuanHoaNFC(dv.DonViTinh, 'tháng')}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] text-slate-500">
+                      <span>
+                        {dv.CoCheGia === 'TheoBangGiaChung'
+                          ? 'Theo bảng giá chung'
+                          : 'Giá cố định theo HĐ'}
+                      </span>
+                      {dv.GhiChu && (
+                        <span className="italic">{chuanHoaNFC(dv.GhiChu)}</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           ) : (
             <p className="text-xs text-slate-400">
@@ -292,8 +393,11 @@ export default function ChiTietThongTinHopDong({
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-xs">
-              {chiTiet.DanhSachThanhVien?.map((tv) => (
-                <tr key={tv.MaND} className="hover:bg-slate-50">
+              {chiTiet.DanhSachThanhVien?.map((tv, idx) => (
+                <tr
+                  key={tv.MaCTHDT ?? `${tv.MaND}-${idx}`}
+                  className="hover:bg-slate-50"
+                >
                   <td className="py-3 px-4 font-bold text-slate-900">
                     {chuanHoaNFC(tv.HoTen)}
                     {tv.SDT && (

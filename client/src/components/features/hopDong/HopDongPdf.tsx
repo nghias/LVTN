@@ -2,7 +2,11 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { ChiTietHopDongFull, ThanhVienHopDong } from "@/types/hopDong.type";
+import {
+  ChiTietHopDongFull,
+  PhiDichVuItem,
+  ThanhVienHopDong,
+} from "@/types/hopDong.type";
 import {
   dinhDangNgayVN,
   dinhDangTienVN,
@@ -17,7 +21,7 @@ const nfc = (val?: string | number | null, fallback = ""): string => {
 
 const safeNgayVN = (
   dateStr?: string | null,
-  fallback = "....../....../............",
+  fallback = "....../....../............"
 ): string => {
   if (!dateStr) return fallback;
   const clean = String(dateStr).slice(0, 10);
@@ -52,6 +56,19 @@ const laDaDangKyTamTru = (tt?: string | null) =>
 const laDaXoaTamTru = (tt?: string | null) =>
   tt === "DaHuy" || tt === "DaHuyTamTru";
 
+const tenLoaiLienKet = (loai?: string | null) => {
+  switch (loai) {
+    case "GiaHan":
+      return "Gia hạn";
+    case "DoiDaiDien":
+      return "Đổi đại diện";
+    case "ChuyenPhong":
+      return "Chuyển phòng";
+    default:
+      return "Nối tiếp";
+  }
+};
+
 interface HopDongA4ViewProps {
   hopDong: ChiTietHopDongFull;
   maNDDungTen?: number | null;
@@ -59,9 +76,6 @@ interface HopDongA4ViewProps {
   contractRef?: React.RefObject<HTMLDivElement | null>;
 }
 
-/**
- * Component hiển thị chuẩn tờ giấy Hợp đồng A4 & Phụ lục (dùng chung cho cả trang xem trực tiếp & Modal PDF)
- */
 export function HopDongA4View({
   hopDong,
   maNDDungTen = null,
@@ -69,10 +83,22 @@ export function HopDongA4View({
   contractRef,
 }: HopDongA4ViewProps) {
   const { ngay: ngayKyStr, thang: thangKyStr, nam: namKyStr } = parseYMD(
-    hopDong.NgayKy || hopDong.NgayBD,
+    hopDong.NgayKy || hopDong.NgayBD
   );
   const { nam: namKyCuStr } = parseYMD(
-    (hopDong as any).NgayKyHopDongCu || hopDong.NgayKy || hopDong.NgayBD,
+    hopDong.NgayKyHopDongCu || hopDong.NgayKy || hopDong.NgayBD
+  );
+
+  const giaPhongThoaThuan = Number(
+    hopDong.GiaPhongThoaThuan ?? hopDong.GiaPhong ?? 0
+  );
+  const tienCoc = Number(hopDong.TienCoc || 0);
+  const tienCocChuyenTiep = Number(hopDong.TienCocChuyenTiep || 0);
+  const tienCocThuThem = Math.max(0, tienCoc - tienCocChuyenTiep);
+  const soNguoiToiDa = Math.max(
+    1,
+    Number(hopDong.SoNguoiToiDa || 0) ||
+      Math.max(2, (hopDong.DanhSachThanhVien || []).length)
   );
 
   const danhSachTVGoc = Array.isArray(hopDong.DanhSachThanhVien)
@@ -82,14 +108,15 @@ export function HopDongA4View({
     ? hopDong.ThanhVienCungPhong
     : [];
 
-  // Ưu tiên DanhSachThanhVien của chính hợp đồng để giữ đủ thông tin thẻ từ RFID và đúng nhân sự của HĐ
   const tatCaThanhVien =
     danhSachTVGoc.length > 0 ? danhSachTVGoc : thanhVienCungPhong;
 
   const nguoiDaiDien: ThanhVienHopDong =
     tatCaThanhVien.find((tv) => tv.MaND === maNDDungTen) ||
+    tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien" && !tv.NgayDi) ||
     tatCaThanhVien.find((tv) => tv.VaiTro === "DaiDien") ||
     tatCaThanhVien[0] || {
+      MaCTHDT: 0,
       MaND: 0,
       HoTen: "................................................",
       CCCD: "................................",
@@ -108,6 +135,7 @@ export function HopDongA4View({
   const danhSachBangThanhVien = [...tatCaThanhVien];
   while (danhSachBangThanhVien.length < 5) {
     danhSachBangThanhVien.push({
+      MaCTHDT: -danhSachBangThanhVien.length - 1,
       MaND: -danhSachBangThanhVien.length - 1,
       HoTen: "",
       CCCD: "",
@@ -127,23 +155,28 @@ export function HopDongA4View({
   const danhSachTienIch = Array.isArray(hopDong.DanhSachTienIch)
     ? hopDong.DanhSachTienIch
     : [];
-  const danhSachPhiDV = Array.isArray(hopDong.DanhSachPhiDichVu)
+  const danhSachPhiDV: PhiDichVuItem[] = Array.isArray(
+    hopDong.DanhSachPhiDichVu
+  )
     ? hopDong.DanhSachPhiDichVu
     : [];
 
   const coTienIch = (tuKhoa: string) =>
     danhSachTienIch.some((ti) =>
-      nfc(ti?.TenTI).toLowerCase().includes(tuKhoa.toLowerCase()),
+      nfc(ti?.TenTI).toLowerCase().includes(tuKhoa.toLowerCase())
     );
 
-  const layMaDV = (dv?: any) => Number(dv?.MaDV ?? dv?.MaPDV ?? 0);
-  const layTenDV = (dv?: any) => nfc(dv?.TenDV || dv?.TenPDV);
-  const layDonGiaDV = (dv?: any) => Number(dv?.DonGia ?? dv?.Gia ?? 0);
-  const laySoLuongDV = (dv?: any) => Number(dv?.SoLuong ?? 1);
+  const layMaDV = (dv?: PhiDichVuItem) => Number(dv?.MaDV ?? dv?.MaPDV ?? 0);
+  const layTenDV = (dv?: PhiDichVuItem) => nfc(dv?.TenDV || dv?.TenPDV);
+  const layDonGiaDV = (dv?: PhiDichVuItem) =>
+    Number(dv?.DonGiaApDung ?? dv?.DonGia ?? dv?.Gia ?? 0);
+  const laySoLuongDV = (dv?: PhiDichVuItem) => Number(dv?.SoLuong ?? 1);
+  const layCoCheLabel = (dv?: PhiDichVuItem) =>
+    dv?.CoCheGia === "TheoBangGiaChung" ? "Theo bảng giá chung" : "Cố định HĐ";
 
   const timPhiDichVu = (tuKhoa: string) =>
-    danhSachPhiDV.find((p: any) =>
-      layTenDV(p).toLowerCase().includes(tuKhoa.toLowerCase()),
+    danhSachPhiDV.find((p) =>
+      layTenDV(p).toLowerCase().includes(tuKhoa.toLowerCase())
     );
 
   const phiWifi =
@@ -152,17 +185,16 @@ export function HopDongA4View({
   const phiGiuXe = timPhiDichVu("xe");
   const phiVeSinh = timPhiDichVu("vệ sinh") || timPhiDichVu("chiếu sáng");
 
-  // Các dịch vụ bổ sung khác ngoài 4 dịch vụ cố định (và loại trừ điện/nước đã có dòng riêng)
-  const maDVMaoDinh = new Set(
+  const maDVMacDinh = new Set(
     [phiWifi, phiRac, phiGiuXe, phiVeSinh]
-      .filter(Boolean)
-      .map((dv) => layMaDV(dv)),
+      .filter((dv): dv is PhiDichVuItem => Boolean(dv))
+      .map((dv) => layMaDV(dv))
   );
-  const phiDichVuBoSung = danhSachPhiDV.filter((dv: any) => {
+  const phiDichVuBoSung = danhSachPhiDV.filter((dv) => {
     const id = layMaDV(dv);
     const tenLower = layTenDV(dv).toLowerCase();
     return (
-      !maDVMaoDinh.has(id) &&
+      !maDVMacDinh.has(id) &&
       !tenLower.includes("tiền điện") &&
       !tenLower.includes("tiền nước")
     );
@@ -170,26 +202,22 @@ export function HopDongA4View({
 
   const tongSoTheTu = tatCaThanhVien.reduce(
     (sum, tv) => sum + Number(tv?.SoLuongThe || 0),
-    0,
+    0
   );
   const danhSachMaTheTu = tatCaThanhVien
     .map((tv) => nfc(tv?.DanhSachMaThe))
     .filter(Boolean)
     .join(", ");
 
-  const giaDien = Number(
-    hopDong.GiaDienNuoc?.GiaDien ?? (hopDong as any).GiaDien ?? 0,
-  );
-  const giaNuoc = Number(
-    hopDong.GiaDienNuoc?.GiaNuoc ?? (hopDong as any).GiaNuoc ?? 0,
-  );
+  const giaDien = Number(hopDong.GiaDienNuoc?.GiaDien ?? 0);
+  const giaNuoc = Number(hopDong.GiaDienNuoc?.GiaNuoc ?? 0);
   const soDienCuBanGiao = Number(hopDong.ChiSoBanGiao?.SoDienCu ?? 0);
   const soDienMoiBanGiao = Number(
-    hopDong.ChiSoBanGiao?.SoDienMoi ?? soDienCuBanGiao,
+    hopDong.ChiSoBanGiao?.SoDienMoi ?? soDienCuBanGiao
   );
   const soNuocCuBanGiao = Number(hopDong.ChiSoBanGiao?.SoNuocCu ?? 0);
   const soNuocMoiBanGiao = Number(
-    hopDong.ChiSoBanGiao?.SoNuocMoi ?? soNuocCuBanGiao,
+    hopDong.ChiSoBanGiao?.SoNuocMoi ?? soNuocCuBanGiao
   );
   const ngayGhiChiSo =
     hopDong.ChiSoBanGiao?.NgayGhi || hopDong.NgayKy || hopDong.NgayBD;
@@ -200,8 +228,8 @@ export function HopDongA4View({
   const namHoaDon = hdDate.nam;
 
   const tienPhongHD = hd
-    ? Number(hd.TienPhong ?? hopDong.GiaPhong ?? 0)
-    : Number(hopDong.GiaPhong || 0);
+    ? Number(hd.TienPhong ?? giaPhongThoaThuan)
+    : giaPhongThoaThuan;
   const cSoDienCu = hd ? Number(hd.SoDienCu) : soDienCuBanGiao;
   const cSoDienMoi = hd ? Number(hd.SoDienMoi) : soDienMoiBanGiao;
   const tieuThuDien = Math.max(0, cSoDienMoi - cSoDienCu);
@@ -216,7 +244,7 @@ export function HopDongA4View({
 
   const tongPhiDichVuDuKien = danhSachPhiDV.reduce(
     (sum, p) => sum + layDonGiaDV(p) * laySoLuongDV(p),
-    0,
+    0
   );
   const tienPhuPhiHD = hd ? Number(hd.TienPhuPhi || 0) : tongPhiDichVuDuKien;
   const tienPhatSinhHD = hd ? Number(hd.TienPhatSinh || 0) : 0;
@@ -230,13 +258,16 @@ export function HopDongA4View({
       tienPhatSinhHD;
 
   const soDongPhuLucII = Math.max(4, tatCaThanhVien.length);
+  const coQuyetToan = Boolean(
+    hopDong.NgayKetThucThucTe ||
+      hopDong.TrangThai === "DaThanhLy" ||
+      hopDong.TrangThai === "DaChuyenPhong"
+  );
 
   return (
     <div ref={contractRef} className="a4-contract-root">
       <style>{`
-        img {
-          display: inline-block;
-        }
+        img { display: inline-block; }
         .a4-contract-root,
         .a4-contract-root * {
           font-family: "Times New Roman", Times, serif !important;
@@ -364,11 +395,20 @@ export function HopDongA4View({
               <strong>
                 {String(hopDong.MaHDT).padStart(3, "0")}/{namKyStr}/HĐTT
               </strong>
-              &nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;Hợp đồng kỳ trước liền kề
-              (nếu có):{" "}
+              &nbsp;&nbsp;&nbsp;|&nbsp;&nbsp;&nbsp;Hợp đồng kỳ trước liền kề:{" "}
               <strong>
                 {hopDong.MaHDTCu
-                  ? `${String(hopDong.MaHDTCu).padStart(3, "0")}/${namKyCuStr}/HĐTT`
+                  ? `${String(hopDong.MaHDTCu).padStart(
+                      3,
+                      "0"
+                    )}/${namKyCuStr}/HĐTT (${tenLoaiLienKet(
+                      hopDong.LoaiLienKet
+                    )}${
+                      hopDong.LoaiLienKet === "ChuyenPhong" &&
+                      hopDong.TenPhongHopDongCu
+                        ? ` từ ${nfc(hopDong.TenPhongHopDongCu)}`
+                        : ""
+                    })`
                   : "Không"}
               </strong>
             </div>
@@ -416,7 +456,7 @@ export function HopDongA4View({
             <strong>
               {nfc(
                 hopDong.DiaChiKhuTro,
-                "................................................",
+                "................................................"
               )}
             </strong>
             , chúng tôi gồm có:
@@ -453,7 +493,7 @@ export function HopDongA4View({
             <strong>
               {nfc(
                 hopDong.DiaChiChuTro || hopDong.DiaChiKhuTro,
-                "................................................",
+                "................................................"
               )}
             </strong>
           </div>
@@ -467,16 +507,15 @@ export function HopDongA4View({
               {nfc(hopDong.EmailChuTro, "........................")}
             </strong>
           </div>
-          <div className="clause-item">
-            - Người quản lý cơ sở trực tiếp (nếu có): Ông/Bà:{" "}
-            <strong>
-              {nfc(hopDong.TenChuTro, "................................")}
-            </strong>{" "}
-            &nbsp;&nbsp;&nbsp; Số điện thoại:{" "}
-            <strong>
-              {nfc(hopDong.SDTChuTro, "........................")}
-            </strong>
-          </div>
+          {hopDong.ThongTinThanhToan && (
+            <div className="clause-item">
+              - Tài khoản nhận thanh toán:{" "}
+              <strong>{nfc(hopDong.ThongTinThanhToan.STK)}</strong> — Ngân hàng{" "}
+              <strong>{nfc(hopDong.ThongTinThanhToan.TenNganHang)}</strong> (Chủ
+              TK:{" "}
+              <strong>{nfc(hopDong.ThongTinThanhToan.ChuTaiKhoan)}</strong>)
+            </div>
+          )}
 
           {/* MỤC II: BÊN B */}
           <div className="avoid-break">
@@ -488,7 +527,7 @@ export function HopDongA4View({
               <strong>
                 {nfc(
                   nguoiDaiDien.HoTen,
-                  "................................................",
+                  "................................................"
                 )}
               </strong>{" "}
               &nbsp;&nbsp;&nbsp;&nbsp; Sinh năm:{" "}
@@ -497,7 +536,9 @@ export function HopDongA4View({
           </div>
           <div className="clause-item">
             - Số CCCD/ĐDCN:{" "}
-            <strong>{nfc(nguoiDaiDien.CCCD, "........................")}</strong>
+            <strong>
+              {nfc(nguoiDaiDien.CCCD, "........................")}
+            </strong>
             &nbsp;&nbsp;&nbsp; Ngày cấp:{" "}
             <strong>{safeNgayVN(nguoiDaiDien.NgayCap)}</strong>
             &nbsp;&nbsp;&nbsp; Nơi cấp:{" "}
@@ -510,13 +551,15 @@ export function HopDongA4View({
             <strong>
               {nfc(
                 nguoiDaiDien.DiaChi,
-                "................................................",
+                "................................................"
               )}
             </strong>
           </div>
           <div className="clause-item">
             - Số điện thoại liên hệ:{" "}
-            <strong>{nfc(nguoiDaiDien.SDT, "........................")}</strong>{" "}
+            <strong>
+              {nfc(nguoiDaiDien.SDT, "........................")}
+            </strong>{" "}
             &nbsp;&nbsp;&nbsp; Email (nếu có):{" "}
             <strong>
               {nfc(nguoiDaiDien.Email, "........................")}
@@ -547,15 +590,17 @@ export function HopDongA4View({
             <tbody>
               {danhSachBangThanhVien.map((tv, idx) => {
                 const coDuLieu = Boolean(
-                  tv.HoTen && !tv.HoTen.startsWith("...."),
+                  tv.HoTen && !tv.HoTen.startsWith("....")
                 );
                 const laDaiDien =
                   tv.MaND === nguoiDaiDien.MaND || tv.VaiTro === "DaiDien";
                 const daDK = laDaDangKyTamTru(tv.TamTru);
                 const daXoa = laDaXoaTamTru(tv.TamTru);
+                const canCapNhat = tv.TamTru === "CanCapNhat";
+                const canXoa = tv.TamTru === "CanXoaTamTru";
 
                 return (
-                  <tr key={idx}>
+                  <tr key={tv.MaCTHDT || `empty-${idx}`}>
                     <td style={{ textAlign: "center" }}>
                       {String(idx + 1).padStart(2, "0")}
                     </td>
@@ -603,7 +648,7 @@ export function HopDongA4View({
                         {coDuLieu
                           ? safeNgayVN(
                               tv.NgayVao || hopDong.NgayBD,
-                              "..../..../20....",
+                              "..../..../20...."
                             )
                           : "..../..../20...."}
                       </div>
@@ -616,12 +661,22 @@ export function HopDongA4View({
                     </td>
                     <td>
                       <div>
-                        [{coDuLieu && !daDK && !daXoa ? "x" : " "}] Chưa đăng ký
+                        [
+                        {coDuLieu && !daDK && !daXoa && !canCapNhat && !canXoa
+                          ? "x"
+                          : " "}
+                        ] Chưa đăng ký
                       </div>
                       <div>
                         [{coDuLieu && daDK ? "x" : " "}] Đã đăng ký
-                        {coDuLieu && tv.TamTru === "DaGiaHan" ? " (Gia hạn)" : ""}
+                        {coDuLieu && tv.TamTru === "DaGiaHan"
+                          ? " (Gia hạn)"
+                          : ""}
                       </div>
+                      {coDuLieu && canCapNhat && (
+                        <div>[x] Cần cập nhật CT01</div>
+                      )}
+                      {coDuLieu && canXoa && <div>[x] Cần xóa tạm trú</div>}
                       {coDuLieu && daXoa && <div>[x] Đã xóa tạm trú</div>}
                     </td>
                   </tr>
@@ -665,15 +720,14 @@ export function HopDongA4View({
             <strong>
               {tongSoTheTu || Math.max(1, tatCaThanhVien.length)}
             </strong>{" "}
-            chiếc (Chi tiết hiện trạng trang thiết bị được ghi nhận tại Phụ lục
-            Biên bản bàn giao đính kèm Hợp đồng này).
+            chiếc.
           </div>
           <div className="clause-item">
-            <strong>1.3. Mục đích thuê:</strong> Bên B thuê phòng trọ để ở và
-            sinh hoạt hợp pháp với số lượng tối đa không quá{" "}
-            <strong>{Math.max(4, tatCaThanhVien.length)}</strong> người. Tuyệt
-            đối không sử dụng phòng trọ vào mục đích sản xuất, tàng trữ hàng hóa
-            trái phép hoặc thực hiện các hành vi vi phạm pháp luật.
+            <strong>1.3. Mục đích thuê và sức chứa phòng:</strong> Bên B thuê
+            phòng trọ để ở và sinh hoạt hợp pháp với số lượng tối đa không quá{" "}
+            <strong>{soNguoiToiDa}</strong> người. Tuyệt đối không sử dụng phòng
+            trọ vào mục đích sản xuất, tàng trữ hàng hóa trái phép hoặc thực
+            hiện các hành vi vi phạm pháp luật.
           </div>
 
           {/* ĐIỀU 2 */}
@@ -690,33 +744,44 @@ export function HopDongA4View({
             </div>
           </div>
           <div className="clause-item">
-            <strong>2.2. Giá thuê phòng:</strong>{" "}
-            <strong>{dinhDangTienVN(hopDong.GiaPhong)}</strong> đồng/tháng (Bằng
-            chữ: <em>{docSoTienThanhChu(hopDong.GiaPhong)}</em>). Giá thuê phòng
-            không bao gồm tiền điện, tiền nước và các khoản phí dịch vụ sinh
-            hoạt hàng tháng nêu tại Khoản 2.4 Điều này.
+            <strong>2.2. Giá thuê phòng thỏa thuận:</strong>{" "}
+            <strong>{dinhDangTienVN(giaPhongThoaThuan)}</strong> đồng/tháng
+            (Bằng chữ: <em>{docSoTienThanhChu(giaPhongThoaThuan)}</em>). Giá
+            thuê phòng được cố định trong thời hạn Hợp đồng này và không bao gồm
+            tiền điện, tiền nước và các khoản phí dịch vụ sinh hoạt hàng tháng
+            nêu tại Khoản 2.4 Điều này.
           </div>
           <div className="clause-item">
-            <strong>2.3. Tiền đặt cọc bảo đảm thực hiện hợp đồng:</strong> Ngay
-            khi ký Hợp đồng này, Bên B giao cho Bên A khoản tiền đặt cọc là:{" "}
-            <strong>{dinhDangTienVN(hopDong.TienCoc)}</strong> đồng (Bằng chữ:{" "}
-            <em>{docSoTienThanhChu(hopDong.TienCoc)}</em>).
+            <strong>2.3. Tiền đặt cọc bảo đảm thực hiện hợp đồng:</strong> Tổng
+            khoản tiền đặt cọc của Hợp đồng là:{" "}
+            <strong>{dinhDangTienVN(tienCoc)}</strong> đồng (Bằng chữ:{" "}
+            <em>{docSoTienThanhChu(tienCoc)}</em>)
+            {tienCocChuyenTiep > 0 ? (
+              <>
+                , trong đó kết chuyển từ hợp đồng kỳ trước là{" "}
+                <strong>{dinhDangTienVN(tienCocChuyenTiep)}</strong> đồng và thu
+                thêm lúc ký là <strong>{dinhDangTienVN(tienCocThuThem)}</strong>{" "}
+                đồng.
+              </>
+            ) : (
+              "."
+            )}
           </div>
           <div className="clause-item" style={{ textIndent: "18px" }}>
             Khoản tiền đặt cọc này được dùng để bảo đảm việc thực hiện nghĩa vụ
             hợp đồng của Bên B và không được tự ý khấu trừ vào tiền thuê phòng
             hàng tháng. Khi Hợp đồng chấm dứt đúng thời hạn hoặc chấm dứt trước
             hạn theo đúng thỏa thuận tại Điều 7, sau khi Bên B đã bàn giao lại
-            phòng, trang thiết bị, thẻ ra vào, hoàn tất thủ tục xóa đăng ký tạm
-            trú và thanh toán đầy đủ tiền phòng, tiền điện, nước, phí dịch vụ,
-            chi phí bồi thường hư hỏng (nếu có), Bên A có trách nhiệm hoàn trả
-            đầy đủ số tiền đặt cọc còn lại cho Bên B trong vòng 03 (ba) ngày làm
-            việc.
+            phòng, trang thiết bị, thẻ ra vào và thanh toán đầy đủ tiền phòng,
+            tiền điện, nước, phí dịch vụ, chi phí bồi thường hư hỏng (nếu có),
+            Bên A có trách nhiệm hoàn trả đầy đủ số tiền đặt cọc còn lại cho Bên
+            B trong vòng 03 (ba) ngày làm việc và hai bên phối hợp thực hiện xóa
+            đăng ký tạm trú theo quy định.
           </div>
           <div className="clause-item">
             <strong>2.4. Đơn giá điện, nước và phí dịch vụ hàng tháng:</strong>{" "}
-            Hai bên thống nhất áp dụng bảng đơn giá điện, nước và các khoản phí
-            dịch vụ kèm theo hợp đồng như sau:
+            Hai bên thống nhất áp dụng bảng đơn giá điện, nước tại thời điểm ký
+            và các khoản phí dịch vụ kèm theo hợp đồng như sau:
           </div>
 
           {/* BẢNG ĐƠN GIÁ ĐIỆN NƯỚC & PHÍ DỊCH VỤ */}
@@ -724,13 +789,13 @@ export function HopDongA4View({
             <thead>
               <tr>
                 <th style={{ width: "6%" }}>TT</th>
-                <th style={{ width: "34%" }}>
+                <th style={{ width: "33%" }}>
                   Tên khoản mục chi phí / Dịch vụ
                 </th>
                 <th style={{ width: "14%" }}>Đơn vị tính</th>
-                <th style={{ width: "18%" }}>Đơn giá (VNĐ)</th>
+                <th style={{ width: "19%" }}>Đơn giá áp dụng</th>
                 <th style={{ width: "28%" }}>
-                  Chỉ số bàn giao đầu kỳ / Số lượng đăng ký
+                  Chỉ số đầu / Số lượng & Cơ chế giá
                 </th>
               </tr>
             </thead>
@@ -763,90 +828,80 @@ export function HopDongA4View({
                   <div>Ngày ghi: {safeNgayVN(ngayGhiChiSo)}</div>
                 </td>
               </tr>
-              <tr>
-                <td style={{ textAlign: "center" }}>03</td>
-                <td>Phí dịch vụ Internet Wifi</td>
-                <td style={{ textAlign: "center" }}>
-                  {nfc(phiWifi?.DonViTinh, "Phòng/Tháng")}
-                </td>
-                <td style={{ textAlign: "right" }}>
-                  <strong>
-                    {phiWifi ? dinhDangTienVN(layDonGiaDV(phiWifi)) : "0"}
-                  </strong>{" "}
-                  đ
-                </td>
-                <td>
-                  Số lượng:{" "}
-                  {phiWifi
-                    ? String(laySoLuongDV(phiWifi)).padStart(2, "0")
-                    : "0"}{" "}
-                  &nbsp;[{phiWifi ? "x" : " "}] Có sử dụng
-                </td>
-              </tr>
-              <tr>
-                <td style={{ textAlign: "center" }}>04</td>
-                <td>Phí thu gom rác sinh hoạt</td>
-                <td style={{ textAlign: "center" }}>
-                  {nfc(phiRac?.DonViTinh, "Phòng/Tháng")}
-                </td>
-                <td style={{ textAlign: "right" }}>
-                  <strong>
-                    {phiRac ? dinhDangTienVN(layDonGiaDV(phiRac)) : "0"}
-                  </strong>{" "}
-                  đ
-                </td>
-                <td>
-                  Số lượng:{" "}
-                  {phiRac ? String(laySoLuongDV(phiRac)).padStart(2, "0") : "0"}{" "}
-                  &nbsp;[{phiRac ? "x" : " "}] Có sử dụng
-                </td>
-              </tr>
-              <tr>
-                <td style={{ textAlign: "center" }}>05</td>
-                <td>Phí giữ xe máy / xe đạp điện</td>
-                <td style={{ textAlign: "center" }}>
-                  {nfc(phiGiuXe?.DonViTinh, "Xe/Tháng")}
-                </td>
-                <td style={{ textAlign: "right" }}>
-                  <strong>
-                    {phiGiuXe ? dinhDangTienVN(layDonGiaDV(phiGiuXe)) : "0"}
-                  </strong>{" "}
-                  đ/xe
-                </td>
-                <td>
-                  Số lượng:{" "}
-                  {phiGiuXe
-                    ? String(laySoLuongDV(phiGiuXe)).padStart(2, "0")
-                    : "0"}{" "}
-                  chiếc
-                </td>
-              </tr>
-              <tr>
-                <td style={{ textAlign: "center" }}>06</td>
-                <td>Phí vệ sinh và điện chiếu sáng chung</td>
-                <td style={{ textAlign: "center" }}>
-                  {nfc(phiVeSinh?.DonViTinh, "Phòng/Tháng")}
-                </td>
-                <td style={{ textAlign: "right" }}>
-                  <strong>
-                    {phiVeSinh ? dinhDangTienVN(layDonGiaDV(phiVeSinh)) : "0"}
-                  </strong>{" "}
-                  đ
-                </td>
-                <td>
-                  Số lượng:{" "}
-                  {phiVeSinh
-                    ? String(laySoLuongDV(phiVeSinh)).padStart(2, "0")
-                    : "0"}{" "}
-                  &nbsp;[{phiVeSinh ? "x" : " "}] Có sử dụng
-                </td>
-              </tr>
-              {phiDichVuBoSung.map((dv: any, idx: number) => (
+              {[
+                {
+                  stt: "03",
+                  ten: "Phí dịch vụ Internet Wifi",
+                  dv: phiWifi,
+                  dvtDefault: "Phòng/Tháng",
+                },
+                {
+                  stt: "04",
+                  ten: "Phí thu gom rác sinh hoạt",
+                  dv: phiRac,
+                  dvtDefault: "Phòng/Tháng",
+                },
+                {
+                  stt: "05",
+                  ten: "Phí giữ xe máy / xe đạp điện",
+                  dv: phiGiuXe,
+                  dvtDefault: "Xe/Tháng",
+                },
+                {
+                  stt: "06",
+                  ten: "Phí vệ sinh và điện chiếu sáng chung",
+                  dv: phiVeSinh,
+                  dvtDefault: "Phòng/Tháng",
+                },
+              ].map((row) => (
+                <tr key={row.stt}>
+                  <td style={{ textAlign: "center" }}>{row.stt}</td>
+                  <td>
+                    {row.ten}
+                    {row.dv?.GhiChu && (
+                      <div style={{ fontSize: "9.5pt", fontStyle: "italic" }}>
+                        Ghi chú: {nfc(row.dv.GhiChu)}
+                      </div>
+                    )}
+                  </td>
+                  <td style={{ textAlign: "center" }}>
+                    {nfc(row.dv?.DonViTinh, row.dvtDefault)}
+                  </td>
+                  <td style={{ textAlign: "right" }}>
+                    <strong>
+                      {row.dv ? dinhDangTienVN(layDonGiaDV(row.dv)) : "0"}
+                    </strong>{" "}
+                    đ
+                  </td>
+                  <td>
+                    <div>
+                      SL:{" "}
+                      {row.dv
+                        ? String(laySoLuongDV(row.dv)).padStart(2, "0")
+                        : "0"}{" "}
+                      &nbsp;[{row.dv ? "x" : " "}] Sử dụng
+                    </div>
+                    {row.dv && (
+                      <div style={{ fontSize: "9.5pt" }}>
+                        Cơ chế: {layCoCheLabel(row.dv)}
+                      </div>
+                    )}
+                  </td>
+                </tr>
+              ))}
+              {phiDichVuBoSung.map((dv, idx) => (
                 <tr key={layMaDV(dv) || idx}>
                   <td style={{ textAlign: "center" }}>
                     {String(7 + idx).padStart(2, "0")}
                   </td>
-                  <td>{layTenDV(dv)}</td>
+                  <td>
+                    {layTenDV(dv)}
+                    {dv?.GhiChu && (
+                      <div style={{ fontSize: "9.5pt", fontStyle: "italic" }}>
+                        Ghi chú: {nfc(dv.GhiChu)}
+                      </div>
+                    )}
+                  </td>
                   <td style={{ textAlign: "center" }}>
                     {nfc(dv?.DonViTinh, "Phòng/Tháng")}
                   </td>
@@ -854,14 +909,20 @@ export function HopDongA4View({
                     <strong>{dinhDangTienVN(layDonGiaDV(dv))}</strong> đ
                   </td>
                   <td>
-                    Số lượng: {String(laySoLuongDV(dv)).padStart(2, "0")} &nbsp;[x] Có sử dụng
+                    <div>
+                      SL: {String(laySoLuongDV(dv)).padStart(2, "0")} &nbsp;[x]
+                      Sử dụng
+                    </div>
+                    <div style={{ fontSize: "9.5pt" }}>
+                      Cơ chế: {layCoCheLabel(dv)}
+                    </div>
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
 
-          {/* ĐIỀU 3 */}
+          {/* ĐIỀU 3 -> 7 */}
           <div className="avoid-break">
             <div className="section-title">
               ĐIỀU 3. CHỐT CHỈ SỐ ĐIỆN NƯỚC, LẬP HÓA ĐƠN VÀ THANH TOÁN HÀNG
@@ -871,30 +932,20 @@ export function HopDongA4View({
               <strong>3.1. Chốt chỉ số điện, nước và lập hóa đơn:</strong> Chỉ
               số điện, nước tiêu thụ thực tế của phòng được chốt định kỳ vào
               ngày <strong>28</strong> hàng tháng. Từ ngày 01 đến ngày 03 hàng
-              tháng, Bên A lập phiếu báo/hóa đơn tiền nhà (bao gồm: Tiền thuê
-              phòng + Tiền điện + Tiền nước + Phí dịch vụ đã đăng ký + Các khoản
-              chi phí phát sinh hoặc khấu trừ nếu có) và gửi cho Bên B.
+              tháng, Bên A lập hóa đơn tiền nhà và gửi cho Bên B.
             </div>
           </div>
           <div className="clause-item">
-            <strong>3.2. Thời hạn và hình thức thanh toán:</strong> Bên B có
-            nghĩa vụ thanh toán đầy đủ tổng số tiền trên hóa đơn cho Bên A trong
-            khoảng thời gian từ ngày 01 đến hết ngày 05 hàng tháng bằng hình
-            thức chuyển khoản ngân hàng (hoặc quét mã QR thanh toán) vào tài
-            khoản của Bên A nêu tại Mục I hoặc thanh toán bằng tiền mặt có biên
-            nhận.
+            <strong>3.2. Thời hạn và hình thức thanh toán:</strong> Bên B thanh
+            toán từ ngày 01 đến hết ngày 05 hàng tháng bằng chuyển khoản/QR vào
+            tài khoản Bên A hoặc tiền mặt có biên nhận.
           </div>
           <div className="clause-item">
-            <strong>3.3. Xử lý chậm thanh toán:</strong> Trường hợp Bên B chậm
-            thanh toán quá 05 (năm) ngày so với thời hạn quy định mà không có sự
-            chấp thuận trước của Bên A, Bên A có quyền nhắc nhở và tạm ngừng
-            cung cấp các dịch vụ tiện ích; nếu quá 10 (mười) ngày kể từ ngày đến
-            hạn mà Bên B vẫn không hoàn tất nghĩa vụ thanh toán, Bên A có quyền
-            đơn phương chấm dứt hợp đồng và thu hồi phòng trọ theo quy định tại
-            Điều 7 Hợp đồng này.
+            <strong>3.3. Xử lý chậm thanh toán:</strong> Chậm quá 05 ngày sẽ
+            được nhắc nhở; quá 10 ngày không có lý do chính đáng, Bên A có quyền
+            đơn phương chấm dứt hợp đồng theo Điều 7.
           </div>
 
-          {/* ĐIỀU 4 */}
           <div className="avoid-break">
             <div className="section-title">
               ĐIỀU 4. QUY ĐỊNH VỀ QUẢN LÝ NGƯỜI Ở GHÉP VÀ ĐĂNG KÝ TẠM TRÚ
@@ -905,233 +956,130 @@ export function HopDongA4View({
               </strong>{" "}
               Người đại diện đứng tên Hợp đồng tại Mục II là người đại diện hợp
               pháp cho toàn bộ các thành viên lưu trú trong phòng để giao dịch
-              với Bên A, nhận thông báo, thanh toán hóa đơn hàng tháng và đứng
-              tên chủ hộ/người đại diện trong hồ sơ đăng ký tạm trú của phòng.
-              Các thành viên ở ghép có quyền sử dụng phòng trọ và có nghĩa vụ
-              liên đới tuân thủ đầy đủ nội quy khu trọ cũng như các điều khoản
-              của Hợp đồng này.
-            </div>
-          </div>
-
-          <div className="avoid-break">
-            <div className="clause-item">
-              <strong>
-                4.2. Quy định khi thêm người ở ghép hoặc có thành viên chuyển
-                đi:
-              </strong>
-            </div>
-            <div className="sub-clause">
-              a) Khi có nhu cầu nhận thêm người vào ở ghép (trong phạm vi số
-              người tối đa cho phép), Bên B phải báo trước và cung cấp bản sao
-              CCCD/ĐDCN của người mới để Bên A kiểm tra, ghi nhận bổ sung vào
-              Danh sách thành viên lưu trú (ghi rõ ngày bắt đầu vào ở) và thực
-              hiện khai báo tạm trú theo quy định.
+              với Bên A, thanh toán hóa đơn hàng tháng và đứng tên chủ hộ trong
+              hồ sơ đăng ký tạm trú.
             </div>
           </div>
           <div className="sub-clause">
-            b) Khi một thành viên ở ghép chuyển đi nhưng các thành viên còn lại
-            vẫn tiếp tục thuê phòng, Hợp đồng này vẫn giữ nguyên hiệu lực. Bên B
-            có trách nhiệm thông báo cho Bên A để ghi nhận ngày chuyển đi thực
-            tế của thành viên đó, bàn giao lại thẻ ra vào và thực hiện thủ tục
-            xóa đăng ký tạm trú cho người chuyển đi.
+            a) Khi thêm người ở ghép (không vượt quá{" "}
+            <strong>{soNguoiToiDa}</strong> người), Bên B phải báo trước và cung
+            cấp CCCD/ĐDCN để Bên A cập nhật danh sách cư trú và khai báo tạm
+            trú.
           </div>
-
+          <div className="sub-clause">
+            b) Khi thành viên ở ghép rời đi, Hợp đồng vẫn giữ nguyên hiệu lực;
+            hai bên ghi nhận ngày chuyển đi, thu hồi thẻ từ và thực hiện xóa
+            đăng ký tạm trú.
+          </div>
           <div className="clause-item">
-            <strong>
-              4.3. Quy định khi Người đại diện đứng tên Hợp đồng chuyển đi:
-            </strong>{" "}
-            Trường hợp Người đại diện đứng tên Hợp đồng chuyển đi và các thành
-            viên ở ghép còn lại có nhu cầu tiếp tục thuê phòng, hai bên sẽ tiến
-            hành lập biên bản thanh lý Hợp đồng hiện tại và ký kết Hợp đồng mới
-            với một thành viên ở lại làm Người đại diện mới (hợp đồng mới được
-            ghi nhận nối tiếp hợp đồng kỳ trước để làm căn cứ đối chiếu lịch sử
-            sử dụng phòng và điện nước), đồng thời thực hiện thủ tục cập nhật
-            lại người đại diện tạm trú với cơ quan Công an.
+            <strong>4.2. Khi Người đại diện chuyển đi:</strong> Hai bên thanh lý
+            Hợp đồng hiện tại và ký Hợp đồng mới nối tiếp với một thành viên ở
+            lại làm Người đại diện mới, đồng thời cập nhật tờ khai CT01 thay đổi
+            chủ hộ tạm trú.
+          </div>
+          <div className="clause-item">
+            <strong>4.3. Nghĩa vụ tạm trú (Luật Cư trú 2020):</strong> Trong 03
+            ngày làm việc kể từ ngày vào ở, các thành viên phối hợp Bên A đăng
+            ký tạm trú/lưu trú; khi rời phòng phải phối hợp xóa đăng ký tạm trú.
           </div>
 
-          <div className="avoid-break">
-            <div className="clause-item">
-              <strong>
-                4.4. Nghĩa vụ đăng ký tạm trú và xóa đăng ký tạm trú (Theo Luật
-                Cư trú năm 2020):
-              </strong>
-            </div>
-            <div className="sub-clause">
-              a) Trong thời hạn 03 (ba) ngày làm việc kể từ ngày dọn vào ở, toàn
-              bộ thành viên có tên trong phòng phải cung cấp đầy đủ thông tin,
-              giấy tờ tùy thân và phối hợp với Bên A để hoàn tất thủ tục thông
-              báo lưu trú / đăng ký tạm trú (qua Cổng dịch vụ công / ứng dụng
-              VNeID hoặc trực tiếp tại Công an cấp xã nơi có nhà trọ).
-            </div>
-          </div>
-          <div className="sub-clause">
-            b) Khi chấm dứt Hợp đồng hoặc khi bất kỳ thành viên nào chuyển đi
-            khỏi phòng trọ, người chuyển đi và Bên B có nghĩa vụ phối hợp với
-            Bên A thực hiện thủ tục xóa đăng ký tạm trú tại địa chỉ thuê trước
-            khi nhận lại tiền đặt cọc.
-          </div>
-
-          {/* ĐIỀU 5 */}
           <div className="avoid-break">
             <div className="section-title">
               ĐIỀU 5. QUYỀN VÀ NGHĨA VỤ CỦA BÊN CHO THUÊ (BÊN A)
             </div>
             <div className="clause-item">
-              <strong>5.1. Quyền của Bên A:</strong>
+              <strong>5.1. Quyền của Bên A:</strong> Yêu cầu thanh toán đúng
+              hạn; kiểm tra hiện trạng phòng và nhân khẩu sau khi báo trước; từ
+              chối người không đăng ký cư trú; đơn phương chấm dứt hợp đồng theo
+              Điều 7.
             </div>
-            <div className="sub-clause">
-              - Yêu cầu Bên B thanh toán đầy đủ, đúng hạn tiền đặt cọc, tiền
-              thuê phòng, tiền điện, nước và các khoản phí dịch vụ hàng tháng
-              theo thỏa thuận.
-            </div>
-          </div>
-          <div className="sub-clause">
-            - Kiểm tra định kỳ hoặc kiểm tra khi có tình huống khẩn cấp về an
-            ninh trật tự, phòng cháy chữa cháy đối với hiện trạng phòng trọ và
-            số lượng nhân khẩu thực tế lưu trú sau khi đã báo trước cho Bên B.
-          </div>
-          <div className="sub-clause">
-            - Từ chối cho lưu trú đối với các cá nhân không đăng ký trong danh
-            sách thành viên của phòng hoặc không chấp hành quy định khai báo tạm
-            trú; yêu cầu Bên B bồi thường thiệt hại nếu làm mất mát, hư hỏng tài
-            sản, trang thiết bị của Bên A.
-          </div>
-          <div className="sub-clause">
-            - Đơn phương chấm dứt thực hiện hợp đồng và thu hồi phòng trọ trong
-            các trường hợp quy định tại Khoản 7.2 Điều 7 Hợp đồng này.
-          </div>
-
-          <div className="avoid-break">
             <div className="clause-item">
-              <strong>5.2. Nghĩa vụ của Bên A:</strong>
+              <strong>5.2. Nghĩa vụ của Bên A:</strong> Bàn giao phòng và trang
+              thiết bị đúng hẹn; bảo trì hệ thống chung; hướng dẫn, xác nhận
+              đăng ký tạm trú; bảo mật thông tin cá nhân của Bên B theo Nghị
+              định 13/2023/NĐ-CP.
             </div>
-            <div className="sub-clause">
-              - Bàn giao phòng trọ, trang thiết bị tiện ích và thẻ ra vào/chìa
-              khóa đúng thời gian, đảm bảo điều kiện an toàn kỹ thuật và vệ sinh
-              cho Bên B sử dụng ổn định trong suốt thời hạn thuê.
-            </div>
-          </div>
-          <div className="sub-clause">
-            - Thực hiện sửa chữa, bảo trì kịp thời các hư hỏng về kết cấu nhà,
-            hệ thống điện, cấp thoát nước chung không phải do lỗi của Bên B gây
-            ra.
-          </div>
-          <div className="sub-clause">
-            - Hướng dẫn, ký xác nhận đồng ý cho đăng ký tạm trú và tạo điều kiện
-            thuận lợi để Bên B cùng các thành viên trong phòng thực hiện thủ tục
-            đăng ký tạm trú, thông báo lưu trú theo quy định pháp luật.
-          </div>
-          <div className="sub-clause">
-            - Bảo mật thông tin cá nhân của Bên B và các thành viên lưu trú theo
-            quy định của Nghị định số 13/2023/NĐ-CP; chỉ sử dụng thông tin định
-            danh của Bên B vào mục đích quản lý thực hiện hợp đồng và khai báo
-            cư trú với cơ quan nhà nước có thẩm quyền.
           </div>
 
-          {/* ĐIỀU 6 */}
           <div className="avoid-break">
             <div className="section-title">
               ĐIỀU 6. QUYỀN VÀ NGHĨA VỤ CỦA BÊN THUÊ (BÊN B)
             </div>
             <div className="clause-item">
-              <strong>6.1. Quyền của Bên B:</strong>
+              <strong>6.1. Quyền của Bên B:</strong> Sử dụng ổn định phòng trọ
+              và tiện ích chung; được cung cấp minh bạch chỉ số điện, nước và
+              hóa đơn; nhận lại tiền đặt cọc còn lại khi tất toán đúng quy định.
             </div>
-            <div className="sub-clause">
-              - Nhận bàn giao phòng trọ và các trang thiết bị tiện ích đúng như
-              thỏa thuận; được sử dụng ổn định phòng trọ và các khu vực tiện ích
-              chung của khu trọ.
-            </div>
-          </div>
-          <div className="sub-clause">
-            - Được cung cấp minh bạch số liệu chỉ số điện, nước, chi tiết hóa
-            đơn hàng tháng và lịch sử thanh toán; có quyền yêu cầu Bên A kiểm
-            tra, khắc phục kịp thời các sự cố hư hỏng về cơ sở vật chất kỹ thuật
-            của phòng trọ.
-          </div>
-          <div className="sub-clause">
-            - Được nhận lại tiền đặt cọc sau khi đã hoàn tất các nghĩa vụ thanh
-            toán, bàn giao phòng và thủ tục xóa tạm trú khi chấm dứt hợp đồng
-            đúng quy định.
-          </div>
-
-          <div className="avoid-break">
             <div className="clause-item">
-              <strong>6.2. Nghĩa vụ của Bên B:</strong>
+              <strong>6.2. Nghĩa vụ của Bên B:</strong> Thanh toán đúng hạn; giữ
+              gìn tài sản phòng trọ; không tự ý cải tạo kết cấu, sang nhượng
+              hoặc cho thuê lại khi chưa có văn bản đồng ý của Bên A; tuân thủ
+              nội quy, PCCC và pháp luật.
             </div>
-            <div className="sub-clause">
-              - Thanh toán đầy đủ, đúng thời hạn tiền thuê phòng, tiền điện,
-              nước và các khoản phí dịch vụ hàng tháng.
-            </div>
-          </div>
-          <div className="sub-clause">
-            - Sử dụng phòng trọ đúng mục đích; có ý thức giữ gìn, bảo quản tài
-            sản, trang thiết bị trong phòng và khu vực chung; tự chịu chi phí
-            sửa chữa hoặc bồi thường theo thời giá nếu làm hư hỏng, mất mát tài
-            sản do lỗi của mình hoặc của các thành viên, khách đến chơi.
-          </div>
-          <div className="sub-clause">
-            - Không được tự ý đục phá, cải tạo, thay đổi kết cấu phòng trọ;
-            không được tự ý chuyển nhượng hợp đồng hoặc cho người khác thuê lại
-            phòng trọ dưới bất kỳ hình thức nào khi chưa có sự đồng ý bằng văn
-            bản của Bên A.
-          </div>
-          <div className="sub-clause">
-            - Chấp hành nghiêm chỉnh nội quy khu trọ, quy định về an toàn phòng
-            cháy chữa cháy, vệ sinh môi trường và trật tự an ninh khu phố; không
-            gây tiếng ồn lớn sau 22 giờ 00 phút; tuyệt đối không tàng trữ, sử
-            dụng ma túy, chất cấm, vũ khí, vật liệu nổ, chất dễ cháy hoặc tổ
-            chức đánh bạc, mại dâm và các hành vi vi phạm pháp luật khác.
           </div>
 
-          {/* ĐIỀU 7 */}
           <div className="avoid-break">
             <div className="section-title">
               ĐIỀU 7. GIA HẠN, CHẤM DỨT VÀ ĐƠN PHƯƠNG CHẤM DỨT HỢP ĐỒNG
             </div>
             <div className="clause-item">
-              <strong>7.1. Gia hạn và chấm dứt hợp đồng đúng hạn:</strong> Trước
-              khi hết thời hạn thuê ít nhất 30 (ba mươi) ngày, nếu Bên B có nhu
-              cầu tiếp tục thuê thì thông báo cho Bên A để hai bên thỏa thuận
-              gia hạn hoặc ký kết hợp đồng mới. Khi hết hạn hợp đồng hoặc khi
-              hai bên thỏa thuận chấm dứt hợp đồng trước hạn, hai bên tiến hành
-              kiểm tra bàn giao phòng, chốt chỉ số điện nước cuối kỳ để thanh lý
-              hợp đồng.
+              <strong>7.1. Gia hạn và chấm dứt đúng hạn:</strong> Trước khi hết
+              hạn thuê ít nhất 30 ngày, Bên B thông báo nếu gia hạn. Khi kết
+              thúc, hai bên kiểm tra phòng, chốt chỉ số cuối kỳ và tất toán tiền
+              cọc.
+            </div>
+            <div className="clause-item">
+              <strong>
+                7.2. Đơn phương chấm dứt hợp đồng (Điều 172 Luật Nhà ở 2023):
+              </strong>{" "}
+              Bên A có quyền chấm dứt trước hạn nếu Bên B chậm thanh toán quá 10
+              ngày, dùng phòng sai mục đích, vi phạm nghiêm trọng PCCC/ANTT hoặc
+              tự ý cho thuê lại. Bên B có quyền chấm dứt trước hạn và nhận lại
+              toàn bộ cọc nếu Bên A không sửa hư hỏng nặng, tăng giá trái thỏa
+              thuận hoặc cản trở quyền sử dụng hợp pháp.
             </div>
           </div>
-          <div className="clause-item">
-            <strong>
-              7.2. Quyền đơn phương chấm dứt hợp đồng của Bên A (Theo Điều 172
-              Luật Nhà ở năm 2023):
-            </strong>{" "}
-            Bên A có quyền đơn phương chấm dứt hợp đồng trước thời hạn, thu hồi
-            phòng trọ và Bên B phải chịu mất tiền đặt cọc nếu Bên B vi phạm một
-            trong các trường hợp sau: (a) Không thanh toán tiền thuê phòng và
-            chi phí dịch vụ theo thỏa thuận quá 10 (mười) ngày kể từ ngày đến
-            hạn mà không có lý do chính đáng; (b) Sử dụng phòng trọ không đúng
-            mục đích hoặc có hành vi vi phạm pháp luật, vi phạm nghiêm trọng quy
-            định về phòng cháy chữa cháy, an ninh trật tự đã được Bên A nhắc nhở
-            nhưng không khắc phục; (c) Tự ý đục phá, tháo dỡ, làm hư hỏng nghiêm
-            trọng phòng trọ hoặc tự ý chuyển nhượng, cho người khác thuê lại,
-            đưa người không đăng ký vào cư trú trái phép.
-          </div>
-          <div className="clause-item">
-            <strong>
-              7.3. Quyền đơn phương chấm dứt hợp đồng của Bên B (Theo Điều 172
-              Luật Nhà ở năm 2023):
-            </strong>{" "}
-            Bên B có quyền đơn phương chấm dứt hợp đồng trước hạn và được nhận
-            lại toàn bộ tiền đặt cọc khi Bên A: (a) Không sửa chữa phòng trọ khi
-            có hư hỏng nặng làm ảnh hưởng nghiêm trọng đến an toàn sinh hoạt;
-            (b) Tăng giá thuê phòng trái với thỏa thuận trong hợp đồng; (c)
-            Quyền sử dụng phòng trọ bị hạn chế do lợi ích của người thứ ba.
-          </div>
-          <div className="clause-item" style={{ textIndent: "18px" }}>
-            Trường hợp Bên B tự ý chấm dứt hợp đồng trước thời hạn vì lý do cá
-            nhân mà không thuộc các trường hợp nêu trên hoặc không thông báo
-            trước cho Bên A tối thiểu 30 (ba mươi) ngày thì Bên B sẽ không được
-            nhận lại khoản tiền đặt cọc đã giao theo quy định tại Điều 328 Bộ
-            luật Dân sự năm 2015.
-          </div>
+
+          {coQuyetToan && (
+            <div
+              className="avoid-break"
+              style={{
+                border: "1px solid #000",
+                padding: "8px 10px",
+                margin: "10px 0",
+                fontSize: "11pt",
+              }}
+            >
+              <div style={{ fontWeight: "bold", marginBottom: "4px" }}>
+                GHI NHẬN TẤT TOÁN / KẾT THÚC HỢP ĐỒNG:
+              </div>
+              <div>
+                - Trạng thái:{" "}
+                <strong>
+                  {hopDong.TrangThai === "DaThanhLy"
+                    ? "Đã thanh lý"
+                    : hopDong.TrangThai === "DaChuyenPhong"
+                      ? "Đã chuyển phòng"
+                      : hopDong.TrangThai}
+                </strong>{" "}
+                | Ngày kết thúc thực tế:{" "}
+                <strong>{safeNgayVN(hopDong.NgayKetThucThucTe)}</strong>
+              </div>
+              <div>
+                - Tiền hoàn cọc:{" "}
+                <strong>
+                  {dinhDangTienVN(Number(hopDong.SoTienHoanCoc || 0))} đ
+                </strong>{" "}
+                | Tiền khấu trừ cọc:{" "}
+                <strong>
+                  {dinhDangTienVN(Number(hopDong.SoTienKhauTruCoc || 0))} đ
+                </strong>
+              </div>
+              {hopDong.LyDoKetThuc && (
+                <div>- Lý do / Ghi chú: {nfc(hopDong.LyDoKetThuc)}</div>
+              )}
+            </div>
+          )}
 
           {/* ĐIỀU 8 & CHỮ KÝ */}
           <div className="avoid-break">
@@ -1139,24 +1087,9 @@ export function HopDongA4View({
               ĐIỀU 8. ĐIỀU KHOẢN CHUNG VÀ HIỆU LỰC HỢP ĐỒNG
             </div>
             <div className="clause-item">
-              <strong>8.1. Giải quyết tranh chấp:</strong> Trong quá trình thực
-              hiện Hợp đồng, nếu phát sinh vướng mắc hoặc tranh chấp, hai bên
-              chủ động thương lượng, hòa giải trên tinh thần thiện chí và tôn
-              trọng quyền lợi hợp pháp của nhau. Trường hợp không tự thương
-              lượng được, vụ việc sẽ được đưa ra Tòa án nhân dân có thẩm quyền
-              để giải quyết theo quy định của pháp luật Việt Nam.
-            </div>
-            <div className="clause-item">
-              <strong>8.2. Cam kết của các bên:</strong> Hai bên cam kết các
-              thông tin nhân thân, pháp lý đã kê khai trong Hợp đồng là hoàn
-              toàn đúng sự thật; việc giao kết Hợp đồng này là hoàn toàn tự
-              nguyện, không bị lừa dối hay ép buộc.
-            </div>
-            <div className="clause-item">
-              <strong>8.3. Hiệu lực hợp đồng:</strong> Hợp đồng này có hiệu lực
-              kể từ ngày ký và được lập thành 02 (hai) bản chính bằng tiếng Việt
-              có giá trị pháp lý như nhau, Bên A giữ 01 (một) bản, Bên B giữ 01
-              (một) bản để làm căn cứ thực hiện.
+              Hợp đồng này có hiệu lực kể từ ngày ký và được lập thành 02 (hai)
+              bản chính bằng tiếng Việt có giá trị pháp lý như nhau, Bên A giữ
+              01 (một) bản, Bên B giữ 01 (một) bản để làm căn cứ thực hiện.
             </div>
 
             <table
@@ -1338,7 +1271,7 @@ export function HopDongA4View({
                   <td>Thẻ từ kiểm soát ra vào cổng khu trọ</td>
                   <td style={{ textAlign: "center" }}>{tongSoTheTu} thẻ</td>
                   <td>
-                    Mã số thẻ: {danhSachMaTheTu || "........................"}
+                    Mã thẻ: {danhSachMaTheTu || "........................"}
                   </td>
                   <td style={{ textAlign: "center" }}>
                     ............................
@@ -1351,18 +1284,6 @@ export function HopDongA4View({
               <div className="section-title">
                 II. BẢNG GHI NHẬN THAY ĐỔI THÀNH VIÊN LƯU TRÚ TRONG THỜI HẠN HỢP
                 ĐỒNG:
-              </div>
-              <div
-                className="clause-item"
-                style={{
-                  fontStyle: "italic",
-                  fontSize: "11pt",
-                  marginBottom: "4px",
-                }}
-              >
-                (Dùng để ghi nhận trực tiếp khi có thêm thành viên mới vào ở
-                ghép hoặc khi có thành viên chuyển đi trước hạn và xác nhận tình
-                trạng đăng ký/xóa tạm trú tương ứng):
               </div>
             </div>
             <table className="contract-table">
@@ -1383,7 +1304,7 @@ export function HopDongA4View({
                 {Array.from({ length: soDongPhuLucII }, (_, idx) => {
                   const tv = tatCaThanhVien[idx];
                   return (
-                    <tr key={idx}>
+                    <tr key={tv?.MaCTHDT || `pl-${idx}`}>
                       <td style={{ textAlign: "center" }}>
                         {String(idx + 1).padStart(2, "0")}
                       </td>
@@ -1415,7 +1336,7 @@ export function HopDongA4View({
                         {tv
                           ? safeNgayVN(
                               tv.NgayVao || hopDong.NgayBD,
-                              "..../..../20....",
+                              "..../..../20...."
                             )
                           : "..../..../20...."}
                       </td>
@@ -1507,11 +1428,21 @@ export function HopDongA4View({
             }}
           >
             {hd
-              ? `HÓA ĐƠN TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(hopDong.TenPhong)}`
-              : `BẢNG DỰ TÍNH TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(hopDong.TenPhong)}`}
+              ? `HÓA ĐƠN TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(
+                  hopDong.TenPhong
+                )}`
+              : `BẢNG DỰ TÍNH TIỀN THÁNG ${thangHoaDon}/${namHoaDon} - Phòng: ${nfc(
+                  hopDong.TenPhong
+                )}`}
           </div>
           {hd && (
-            <div style={{ fontSize: "10.5pt", fontStyle: "italic", marginBottom: "10px" }}>
+            <div
+              style={{
+                fontSize: "10.5pt",
+                fontStyle: "italic",
+                marginBottom: "10px",
+              }}
+            >
               Mã hóa đơn: #{hd.MaHD} • Ngày lập: {safeNgayVN(hd.NgayTinh)}
             </div>
           )}
@@ -1546,12 +1477,33 @@ export function HopDongA4View({
               <strong>{dinhDangTienVN(tienPhatSinhHD)}</strong> đ
             </div>
           )}
-          <div style={{ fontWeight: "bold", fontSize: "13.5pt", marginTop: "10px" }}>
+          <div
+            style={{
+              fontWeight: "bold",
+              fontSize: "13.5pt",
+              marginTop: "10px",
+            }}
+          >
             TỔNG CỘNG: {dinhDangTienVN(tongCongHoaDon)} đ
           </div>
-          <div style={{ fontStyle: "italic", fontSize: "11pt", marginTop: "2px" }}>
+          <div
+            style={{ fontStyle: "italic", fontSize: "11pt", marginTop: "2px" }}
+          >
             (Bằng chữ: {docSoTienThanhChu(tongCongHoaDon)})
           </div>
+          {hd && hd.TienDaTra !== undefined && (
+            <div style={{ marginTop: "8px", fontSize: "11pt" }}>
+              Đã thanh toán:{" "}
+              <strong>{dinhDangTienVN(Number(hd.TienDaTra || 0))} đ</strong> •
+              Còn nợ:{" "}
+              <strong>
+                {dinhDangTienVN(
+                  Math.max(0, tongCongHoaDon - Number(hd.TienDaTra || 0))
+                )}{" "}
+                đ
+              </strong>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -1578,10 +1530,10 @@ export default function HopDongPdfModal({
   const daTuDongTaiRef = useRef<boolean>(false);
 
   const [tabHienThi, setTabHienThi] = useState<"HOP_DONG" | "HOA_DON">(
-    "HOP_DONG",
+    "HOP_DONG"
   );
   const [cheDoXem, setCheDoXem] = useState<"PDF_EMBED" | "TRUC_TIEP">(
-    "TRUC_TIEP",
+    "TRUC_TIEP"
   );
   const [laManHinhNho, setLaManHinhNho] = useState<boolean>(false);
   const [tyLeScale, setTyLeScale] = useState<number>(1);
@@ -1592,12 +1544,9 @@ export default function HopDongPdfModal({
   const [dangTaiVe, setDangTaiVe] = useState<boolean>(false);
   const [maNDDungTen, setMaNDDungTen] = useState<number | null>(null);
 
-  // Dọn bộ nhớ Blob URL khi đóng modal
   useEffect(() => {
     return () => {
-      if (pdfBlobUrl) {
-        URL.revokeObjectURL(pdfBlobUrl);
-      }
+      if (pdfBlobUrl) URL.revokeObjectURL(pdfBlobUrl);
     };
   }, [pdfBlobUrl]);
 
@@ -1608,7 +1557,10 @@ export default function HopDongPdfModal({
           ? hopDong.DanhSachThanhVien
           : hopDong.ThanhVienCungPhong || [];
       if (ds.length > 0) {
-        const daiDien = ds.find((tv) => tv.VaiTro === "DaiDien") || ds[0];
+        const daiDien =
+          ds.find((tv) => tv.VaiTro === "DaiDien" && !tv.NgayDi) ||
+          ds.find((tv) => tv.VaiTro === "DaiDien") ||
+          ds[0];
         setMaNDDungTen(daiDien.MaND);
       }
     }
@@ -1681,9 +1633,8 @@ export default function HopDongPdfModal({
     try {
       const html2pdfModule = (await import("html2pdf.js")).default;
       const opt = layCauHinhHtml2Pdf(
-        `HopDong_${hopDong.TenPhong}_HD${hopDong.MaHDT}.pdf`,
+        `HopDong_${hopDong.TenPhong}_HD${hopDong.MaHDT}.pdf`
       );
-
       const pdfBlob = await html2pdfModule()
         .set(opt as any)
         .from(contractRef.current)
@@ -1709,6 +1660,7 @@ export default function HopDongPdfModal({
       }, 300);
       return () => clearTimeout(timer);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hopDong, maNDDungTen, tabHienThi, cheDoXem, laManHinhNho]);
 
   const tatCaThanhVien =
@@ -1728,7 +1680,9 @@ export default function HopDongPdfModal({
       const html2pdfModule = (await import("html2pdf.js")).default;
       const tenFile =
         tabHienThi === "HOP_DONG"
-          ? `HopDong_${hopDong.TenPhong}_${nguoiDaiDien?.HoTen || "HD" + hopDong.MaHDT}.pdf`
+          ? `HopDong_${hopDong.TenPhong}_${
+              nguoiDaiDien?.HoTen || "HD" + hopDong.MaHDT
+            }.pdf`
           : `HoaDon_${hopDong.TenPhong}_HD${hopDong.MaHDT}.pdf`;
 
       await html2pdfModule()
@@ -1741,7 +1695,6 @@ export default function HopDongPdfModal({
       }
     } catch (err) {
       console.error("Lỗi khi tải file PDF:", err);
-      alert("Không thể tải file PDF. Vui lòng thử lại.");
     } finally {
       setDangTaiVe(false);
     }
@@ -1755,6 +1708,7 @@ export default function HopDongPdfModal({
       }, 500);
       return () => clearTimeout(timer);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tuDongTaiPdf, tuDongIn, hopDong]);
 
   if (!hopDong) return null;
@@ -1802,7 +1756,7 @@ export default function HopDongPdfModal({
               type="button"
               onClick={() =>
                 setCheDoXem(
-                  cheDoXem === "PDF_EMBED" ? "TRUC_TIEP" : "PDF_EMBED",
+                  cheDoXem === "PDF_EMBED" ? "TRUC_TIEP" : "PDF_EMBED"
                 )
               }
               className="cursor-pointer rounded-xl border border-slate-200 bg-slate-100 px-3 py-2 text-xs font-bold text-slate-700 hover:bg-slate-200"

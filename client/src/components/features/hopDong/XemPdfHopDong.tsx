@@ -1,16 +1,22 @@
-'use client';
+// client/src/components/features/hopDong/XemPdfHopDong.tsx
+"use client";
 
-import React, { useEffect, useState } from 'react';
-import { hopDongService } from '@/services/hopDong.service';
-import { ChiTietHopDongFull } from '@/types/hopDong.type';
-import HopDongPdfModal from '@/components/features/hopDong/HopDongPdf';
+import React, { useEffect, useState } from "react";
+import { hopDongService } from "@/services/hopDong.service";
+import { ChiTietHopDongFull } from "@/types/hopDong.type";
+import HopDongPdfModal from "@/components/features/hopDong/HopDongPdf";
+import { useAlertModal } from "@/components/common/AlertModalProvider";
 
 interface XemPdfHopDongModalProps {
   maHDT: number | null;
   onClose: () => void;
 }
 
-export default function XemPdfHopDongModal({ maHDT, onClose }: XemPdfHopDongModalProps) {
+export default function XemPdfHopDongModal({
+  maHDT,
+  onClose,
+}: XemPdfHopDongModalProps) {
+  const { showError } = useAlertModal();
   const [chiTietPdf, setChiTietPdf] = useState<ChiTietHopDongFull | null>(null);
   const [dangTai, setDangTai] = useState<boolean>(false);
 
@@ -20,16 +26,31 @@ export default function XemPdfHopDongModal({ maHDT, onClose }: XemPdfHopDongModa
       return;
     }
 
+    let cancelled = false;
     setDangTai(true);
     hopDongService
       .xemChiTiet(maHDT)
-      .then((data) => setChiTietPdf(data))
-      .catch((error: any) => {
-        alert(error.message || 'Không thể mở chi tiết hợp đồng PDF');
-        onClose();
+      .then((data) => {
+        if (!cancelled) setChiTietPdf(data);
       })
-      .finally(() => setDangTai(false));
-  }, [maHDT]);
+      .catch((error: unknown) => {
+        if (!cancelled) {
+          showError(
+            error instanceof Error
+              ? error.message
+              : "Không thể mở chi tiết hợp đồng PDF"
+          );
+          onClose();
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setDangTai(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [maHDT, onClose, showError]);
 
   if (!maHDT) return null;
 

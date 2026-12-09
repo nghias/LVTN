@@ -5,12 +5,20 @@ import React, { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import FormPageLayout from "@/components/common/FormPageLayout";
 import HopDongForm, {
+  HopDongFormInitialData,
   ThanhVienForm,
   TrangThaiTamTru,
 } from "@/components/hopDong/HopDongForm";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
-import { PhiDichVuItem } from "@/types/hopDong.type";
+import {
+  GiaDienNuocHopDong,
+  HopDongCuOption,
+  KhachThueOption,
+  PhiDichVuItem,
+  PhongTaoHopDongOption,
+  TaoHopDongPayload,
+} from "@/types/hopDong.type";
 
 const dinhDangNgayLocal = (date: Date = new Date()): string => {
   const nam = date.getFullYear();
@@ -35,19 +43,6 @@ const congThemThang = (ymd: string, soThang: number): string => {
   return dinhDangNgayLocal(dt);
 };
 
-interface InitialHopDongData {
-  maPhong?: number | "";
-  maHDTCu?: number | "";
-  ngayKy?: string;
-  ngayBD?: string;
-  ngayKT?: string;
-  tienCoc?: number;
-  chiSoDienBanGiao?: number;
-  chiSoNuocBanGiao?: number;
-  thanhVienList?: ThanhVienForm[];
-  dichVuList?: Array<{ MaDV?: number; MaPDV?: number; SoLuong?: number }>;
-}
-
 function NoiDungThemHopDong() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -56,15 +51,29 @@ function NoiDungThemHopDong() {
   const maPhongParam = Number(searchParams.get("maPhong") || 0);
   const maHDTCuParam = Number(searchParams.get("maHDTCu") || 0);
   const tienCocParam = Number(searchParams.get("tienCoc") || 0);
+  const maDPParam = Number(searchParams.get("maDP") || 0);
 
-  const [danhSachPhong, setDanhSachPhong] = useState<any[]>([]);
-  const [danhSachKhachThue, setDanhSachKhachThue] = useState<any[]>([]);
+  const [danhSachPhong, setDanhSachPhong] = useState<PhongTaoHopDongOption[]>(
+    []
+  );
+  const [danhSachKhachThue, setDanhSachKhachThue] = useState<KhachThueOption[]>(
+    []
+  );
   const [danhSachPhiDichVu, setDanhSachPhiDichVu] = useState<PhiDichVuItem[]>(
     []
   );
-  const [danhSachHopDongCu, setDanhSachHopDongCu] = useState<any[]>([]);
+  const [danhSachHopDongCu, setDanhSachHopDongCu] = useState<HopDongCuOption[]>(
+    []
+  );
+  const [giaDienNuoc, setGiaDienNuoc] = useState<GiaDienNuocHopDong | null>(
+    null
+  );
+  const [giaDienNuocTheoKhu, setGiaDienNuocTheoKhu] = useState<
+    Record<number, GiaDienNuocHopDong>
+  >({});
+
   const [initialData, setInitialData] = useState<
-    InitialHopDongData | undefined
+    HopDongFormInitialData | undefined
   >(undefined);
   const [dangTaiDuLieu, setDangTaiDuLieu] = useState<boolean>(true);
   const [dangLuu, setDangLuu] = useState<boolean>(false);
@@ -87,31 +96,33 @@ function NoiDungThemHopDong() {
         setDanhSachKhachThue(dsKhach);
         setDanhSachPhiDichVu(dsDichVu);
         setDanhSachHopDongCu(dsHDCu);
+        setGiaDienNuoc(data.giaDienNuoc || null);
+        setGiaDienNuocTheoKhu(data.giaDienNuocTheoKhu || {});
 
         const today = dinhDangNgayLocal();
 
-        // Trường hợp 1: Gia hạn / nối tiếp từ hợp đồng kỳ trước (?maHDTCu=...)
         if (maHDTCuParam > 0) {
           try {
             const hdCu = await hopDongService.xemChiTiet(maHDTCuParam);
             if (!active) return;
 
             const phongCu = dsPhong.find(
-              (p: any) => Number(p.MaPhong) === Number(hdCu?.MaPhong)
+              (p) => Number(p.MaPhong) === Number(hdCu?.MaPhong)
             );
 
-            // Gợi ý ngày bắt đầu nối tiếp: nếu HĐ cũ còn hạn >= hôm nay thì bắt đầu từ NgayKT_Cu + 1 ngày
-            const ngayKTCu = hdCu?.NgayKT ? String(hdCu.NgayKT).slice(0, 10) : "";
+            const ngayKTCu = hdCu?.NgayKT
+              ? String(hdCu.NgayKT).slice(0, 10)
+              : "";
             const ngayBDGoiY =
               ngayKTCu && ngayKTCu >= today ? congThemNgay(ngayKTCu, 1) : today;
             const ngayKTGoiY = congThemThang(ngayBDGoiY, 12);
 
             const dsConO = (hdCu?.DanhSachThanhVien || []).filter(
-              (tv: any) => !tv.NgayDi || String(tv.NgayDi).slice(0, 10) > today
+              (tv) => !tv.NgayDi || String(tv.NgayDi).slice(0, 10) > today
             );
-            const coDaiDienGoc = dsConO.some((tv: any) => tv.VaiTro === "DaiDien");
+            const coDaiDienGoc = dsConO.some((tv) => tv.VaiTro === "DaiDien");
 
-            const tvConO: ThanhVienForm[] = dsConO.map((tv: any, idx: number) => ({
+            const tvConO: ThanhVienForm[] = dsConO.map((tv, idx) => ({
               MaND: Number(tv.MaND),
               VaiTro: coDaiDienGoc
                 ? tv.VaiTro === "DaiDien"
@@ -125,22 +136,39 @@ function NoiDungThemHopDong() {
               NgayDi: "",
             }));
 
-            const dvKeThua = (hdCu?.DanhSachPhiDichVu || []).map((dv: any) => ({
-              MaDV: Number(dv.MaDV ?? dv.MaPDV),
-              MaPDV: Number(dv.MaPDV ?? dv.MaDV),
-              SoLuong: Math.max(1, Number(dv.SoLuong) || 1),
-            }));
+            const dvKeThua = (hdCu?.DanhSachPhiDichVu || [])
+              .filter(
+                (dv) =>
+                  dv.DeletedAtDichVu === null || dv.DeletedAtDichVu === undefined
+              )
+              .map((dv) => ({
+                MaDV: Number(dv.MaDV ?? dv.MaPDV),
+                MaPDV: Number(dv.MaPDV ?? dv.MaDV),
+                SoLuong: Math.max(1, Number(dv.SoLuong) || 1),
+                DonGiaApDung:
+                  dv.DonGiaApDung ?? dv.DonGia ?? dv.Gia ?? undefined,
+                CoCheGia: dv.CoCheGia || "CoDinhTheoHD",
+                GhiChu: dv.GhiChu || null,
+              }));
+
+            const tienCocCu = Number(hdCu?.TienCoc ?? 0);
+            const tienCocMoi =
+              tienCocParam > 0
+                ? tienCocParam
+                : Math.max(tienCocCu, Number(phongCu?.Gia ?? 0));
 
             setInitialData({
               maPhong: Number(hdCu?.MaPhong) || "",
               maHDTCu: maHDTCuParam,
+              loaiLienKet: "GiaHan",
+              giaPhongThoaThuan: Number(
+                hdCu?.GiaPhongThoaThuan ?? phongCu?.Gia ?? 0
+              ),
               ngayKy: today,
               ngayBD: ngayBDGoiY,
               ngayKT: ngayKTGoiY,
-              tienCoc:
-                tienCocParam > 0
-                  ? tienCocParam
-                  : Number(hdCu?.TienCoc ?? phongCu?.Gia ?? 0),
+              tienCoc: tienCocMoi,
+              tienCocChuyenTiep: Math.min(tienCocCu, tienCocMoi),
               chiSoDienBanGiao: Number(
                 phongCu?.ChiSoDienGanNhat ??
                   hdCu?.ChiSoBanGiao?.SoDienMoi ??
@@ -161,14 +189,14 @@ function NoiDungThemHopDong() {
           }
         }
 
-        // Trường hợp 2: Chuyển sang từ Đặt cọc hoặc danh sách Phòng (?maPhong=...)
         if (maPhongParam > 0) {
           const phongChon = dsPhong.find(
-            (p: any) => Number(p.MaPhong) === maPhongParam
+            (p) => Number(p.MaPhong) === maPhongParam
           );
           if (phongChon) {
             setInitialData({
               maPhong: Number(phongChon.MaPhong),
+              giaPhongThoaThuan: Number(phongChon.Gia || 0),
               ngayKy: today,
               ngayBD: today,
               ngayKT: congThemThang(today, 12),
@@ -176,6 +204,7 @@ function NoiDungThemHopDong() {
                 tienCocParam > 0 ? tienCocParam : Number(phongChon.Gia || 0),
               chiSoDienBanGiao: Number(phongChon.ChiSoDienGanNhat || 0),
               chiSoNuocBanGiao: Number(phongChon.ChiSoNuocGanNhat || 0),
+              maDP: maDPParam > 0 ? maDPParam : null,
             });
           }
         }
@@ -192,7 +221,7 @@ function NoiDungThemHopDong() {
     return () => {
       active = false;
     };
-  }, [router, showError, maPhongParam, maHDTCuParam, tienCocParam]);
+  }, [router, showError, maPhongParam, maHDTCuParam, tienCocParam, maDPParam]);
 
   return (
     <FormPageLayout
@@ -200,7 +229,7 @@ function NoiDungThemHopDong() {
       backHref="/chuTro/hopDong"
       backLabel="Quay lại danh sách Hợp đồng"
       title="Lập Hợp Đồng Thuê Phòng Mới"
-      subtitle="Thiết lập thông tin phòng, chỉ số bàn giao, tiền cọc, thời hạn thuê, dịch vụ và danh sách người lưu trú"
+      subtitle="Thiết lập thông tin phòng, giá thuê thỏa thuận, tiền cọc, chỉ số bàn giao, dịch vụ chụp giá và danh sách cư trú"
       maxWidth="max-w-4xl"
       loading={dangTaiDuLieu}
       loadingText="Đang tải danh mục dữ liệu..."
@@ -213,13 +242,17 @@ function NoiDungThemHopDong() {
           danhSachKhachThue={danhSachKhachThue}
           danhSachPhiDichVu={danhSachPhiDichVu}
           danhSachHopDongCu={danhSachHopDongCu}
+          giaDienNuoc={giaDienNuoc}
+          giaDienNuocTheoKhu={giaDienNuocTheoKhu}
           submitting={dangLuu}
           submitLabel="Tạo Hợp Đồng Mới"
           cancelHref="/chuTro/hopDong"
           onSubmit={async (payload) => {
             setDangLuu(true);
             try {
-              const res = await hopDongService.taoHopDong(payload);
+              const res = await hopDongService.taoHopDong(
+                payload as TaoHopDongPayload
+              );
               showSuccess(
                 res.thongBao || "Lập hợp đồng thuê phòng thành công!",
                 "Thành công",

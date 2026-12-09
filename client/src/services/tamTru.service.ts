@@ -1,46 +1,68 @@
 // client/src/services/tamTru.service.ts
-const RAW_API = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api';
-const API_BASE = RAW_API.replace(/\/auth\/?$/, '').replace(/\/+$/, '');
-const TAM_TRU_API = API_BASE.endsWith('/api')
+import {
+  HinhThucTamTru,
+  LoaiLienKetHopDong,
+  TrangThaiHopDong,
+  TrangThaiTamTru,
+} from "../types/hopDong.type";
+import { clearClientAuthToken, getClientAuthToken } from "./auth.service";
+
+export type { HinhThucTamTru, TrangThaiTamTru };
+
+const RAW_API = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const API_BASE = RAW_API.replace(/\/auth\/?$/, "").replace(/\/+$/, "");
+const TAM_TRU_API = API_BASE.endsWith("/api")
   ? `${API_BASE}/tam-tru`
   : `${API_BASE}/api/tam-tru`;
 
-export type TrangThaiTamTru =
-  | 'ChuaDangKy'
-  | 'DangCho'
-  | 'DaDangKy'
-  | 'DaGiaHan'
-  | 'HetHan'
-  | 'DaHuy'
-  | 'DaHuyTamTru';
-
 export type TrangThaiHienThiTamTru =
-  | 'ChuaDangKy'
-  | 'DangCho'
-  | 'DaDangKy'
-  | 'DaGiaHan'
-  | 'SapHetHan'
-  | 'HetHan'
-  | 'CanHuy'
-  | 'CanCapNhat'
-  | 'DaChuyenTiep'
-  | 'DaHuy';
+  | "ChuaDangKy"
+  | "DangCho"
+  | "DaDangKy"
+  | "DaGiaHan"
+  | "SapHetHan"
+  | "HetHan"
+  | "CanXoaTamTru"
+  | "CanHuy"
+  | "CanCapNhat"
+  | "DaChuyenTiep"
+  | "DaHuyTamTru"
+  | "DaHuy"
+  | "DaKetThuc";
 
-export type HinhThucTamTru = 'TuLam' | 'ChuTroLamGiup' | null;
+export interface LichSuHoSoTamTruItem {
+  MaHSTT: number;
+  MaCTHDT: number;
+  TrangThai: TrangThaiTamTru;
+  HinhThuc: HinhThucTamTru;
+  NgayBD: string | null;
+  NgayKT: string | null;
+  GhiChu: string | null;
+  UpdatedAt: string | null;
+  DangMo: boolean;
+}
 
 export interface TamTruItem {
+  MaCTHDT: number;
+  MaHSTT?: number | null;
   MaHDT: number;
   MaND: number;
-  VaiTro: 'DaiDien' | 'ThanhVien' | string;
+  VaiTro: "DaiDien" | "ThanhVien" | string;
   TamTru: TrangThaiTamTru;
+  TrangThaiTamTru?: TrangThaiTamTru;
   HinhThucTamTru: HinhThucTamTru;
+  HinhThuc?: HinhThucTamTru;
   NgayVao: string | null;
   NgayDi: string | null;
   NgayBDTamTru: string | null;
   NgayKTTamTru: string | null;
+  GhiChuTamTru?: string | null;
+  NgayCapNhatTamTru?: string | null;
+  SoDotTamTru?: number;
   MaPhong: number;
   MaHDTCu?: number | null;
   MaHDTKeTiep?: number | null;
+  LoaiLienKet?: LoaiLienKetHopDong;
   CoTamTruKyTruoc?: boolean;
   DaDoiDaiDien?: boolean;
   TenPhong: string;
@@ -48,7 +70,8 @@ export interface TamTruItem {
   NgayKyHopDong?: string | null;
   NgayBDHopDong: string;
   NgayKTHopDong: string;
-  TrangThaiHopDong: 'ConHieuLuc' | 'HetHan' | 'DaHuy' | string;
+  NgayKetThucThucTe?: string | null;
+  TrangThaiHopDong: TrangThaiHopDong | string;
   MaKhu: number;
   TenKhu: string;
   DiaChiKhu: string;
@@ -63,7 +86,9 @@ export interface TamTruItem {
   TenQuanLy?: string;
   SDTQuanLy?: string;
   DaChuyenTiep: boolean;
+  DaKetThuc?: boolean;
   CanHuyTamTru: boolean;
+  CanXoaTamTru?: boolean;
   DaHetHanTamTru: boolean;
   SapHetHanTamTru: boolean;
   CanGiaHanTamTru: boolean;
@@ -83,6 +108,7 @@ export interface ThongTinChuTroTamTru {
 export interface TamTruThongKe {
   tong: number;
   canHuy: number;
+  canCapNhat: number;
   dangCho: number;
   chuaDangKy: number;
   daDangKy: number;
@@ -90,39 +116,43 @@ export interface TamTruThongKe {
   hetHan: number;
   daChuyenTiep: number;
   daHuy: number;
+  daKetThuc: number;
 }
 
-async function requestJson<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+async function requestJson<T>(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<T> {
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    "Content-Type": "application/json",
     ...((options.headers as Record<string, string>) || {}),
   };
 
-  if (typeof window !== 'undefined') {
-    const token =
-      localStorage.getItem('token') ||
-      localStorage.getItem('accessToken') ||
-      localStorage.getItem('jwt');
-    if (token && !headers['Authorization']) {
-      headers['Authorization'] = `Bearer ${token}`;
-    }
+  const token = getClientAuthToken();
+  if (token && !headers["Authorization"]) {
+    headers["Authorization"] = `Bearer ${token}`;
   }
 
   const res = await fetch(`${TAM_TRU_API}${endpoint}`, {
     ...options,
-    credentials: 'include',
+    credentials: "include",
     headers,
-    cache: 'no-store',
+    cache: "no-store",
   });
+
+  if (res.status === 401) {
+    clearClientAuthToken();
+  }
+
   const json = await res.json().catch(() => ({}));
   if (!res.ok || json.success === false) {
-    throw new Error(json.message || 'Thao tác thất bại!');
+    throw new Error(json.message || "Thao tác thất bại!");
   }
   return json;
 }
 
 export const tamTruService = {
-  // Người thuê
+  // 1. Người thuê xem trạng thái tạm trú của bản thân
   getCuaToi: () =>
     requestJson<{
       success: boolean;
@@ -130,21 +160,62 @@ export const tamTruService = {
         danhSach: TamTruItem[];
         thongTinChuTro: ThongTinChuTroTamTru | null;
       };
-    }>('/cua-toi'),
+    }>("/cua-toi"),
 
-  chonHinhThuc: (maHDT: number, hinhThuc: 'TuLam' | 'ChuTroLamGiup') =>
-    requestJson<{ success: boolean; message: string }>('/chon-hinh-thuc', {
-      method: 'POST',
-      body: JSON.stringify({ maHDT, hinhThuc }),
-    }),
+  // 2. Xem toàn bộ lịch sử nhiều đợt HoSoTamTru của 1 MaCTHDT
+  getLichSuHoSo: (maCTHDT: number) =>
+    requestJson<{
+      success: boolean;
+      data: {
+        thongTinCuTru: TamTruItem;
+        lichSu: LichSuHoSoTamTruItem[];
+      };
+    }>(`/lich-su/${maCTHDT}`),
 
-  // Chủ trọ / Quản lý
-  getDanhSachQuanLy: (params?: { maKhu?: string; trangThai?: string; keyword?: string }) => {
+  // 3. Người thuê chọn hình thức làm tạm trú / gia hạn / cập nhật CT01
+  chonHinhThuc: (
+    maHDTOrPayload:
+      | number
+      | {
+          maCTHDT?: number;
+          maHDT?: number;
+          hinhThuc: "TuLam" | "ChuTroLamGiup";
+          ghiChu?: string;
+        },
+    hinhThucLegacy?: "TuLam" | "ChuTroLamGiup",
+    options?: { maCTHDT?: number; ghiChu?: string }
+  ) => {
+    const body =
+      typeof maHDTOrPayload === "object"
+        ? maHDTOrPayload
+        : {
+            maHDT: maHDTOrPayload,
+            maCTHDT: options?.maCTHDT,
+            hinhThuc: hinhThucLegacy,
+            ghiChu: options?.ghiChu,
+          };
+
+    return requestJson<{ success: boolean; message: string }>(
+      "/chon-hinh-thuc",
+      {
+        method: "POST",
+        body: JSON.stringify(body),
+      }
+    );
+  },
+
+  // 4. Chủ trọ / Quản lý lấy danh sách & thống kê tạm trú
+  getDanhSachQuanLy: (params?: {
+    maKhu?: string;
+    trangThai?: string;
+    keyword?: string;
+  }) => {
     const query = new URLSearchParams();
-    if (params?.maKhu) query.set('maKhu', params.maKhu);
-    if (params?.trangThai) query.set('trangThai', params.trangThai);
-    if (params?.keyword) query.set('keyword', params.keyword);
-    const qs = query.toString() ? `?${query.toString()}` : '';
+    if (params?.maKhu) query.set("maKhu", params.maKhu);
+    if (params?.trangThai) query.set("trangThai", params.trangThai);
+    if (params?.keyword) query.set("keyword", params.keyword);
+    const qs = query.toString() ? `?${query.toString()}` : "";
+
     return requestJson<{
       success: boolean;
       data: {
@@ -155,21 +226,55 @@ export const tamTruService = {
     }>(`/danh-sach${qs}`);
   },
 
+  // 5. Chủ trọ / Quản lý xác nhận hoàn tất đăng ký / gia hạn / cập nhật CT01
   xacNhanDaTamTru: (payload: {
-    maHDT: number;
-    maND: number;
+    maCTHDT?: number;
+    maHDT?: number;
+    maND?: number;
     ngayBDTamTru: string;
     ngayKTTamTru: string;
-    hinhThuc?: 'TuLam' | 'ChuTroLamGiup';
+    hinhThuc?: "TuLam" | "ChuTroLamGiup";
+    ghiChu?: string;
   }) =>
-    requestJson<{ success: boolean; message: string }>('/xac-nhan', {
-      method: 'PATCH',
+    requestJson<{
+      success: boolean;
+      message: string;
+      data?: {
+        updated: boolean;
+        trangThaiDaLuu: TrangThaiTamTru | null;
+        maHSTT: number | null;
+      };
+    }>("/xac-nhan", {
+      method: "PATCH",
       body: JSON.stringify(payload),
     }),
 
-  xacNhanDaHuy: (maHDT: number, maND: number) =>
-    requestJson<{ success: boolean; message: string }>('/huy', {
-      method: 'PATCH',
-      body: JSON.stringify({ maHDT, maND }),
-    }),
+  // 6. Chủ trọ / Quản lý xác nhận đã xóa tạm trú (-> DaHuyTamTru)
+  xacNhanDaHuy: (
+    maHDTOrPayload:
+      | number
+      | {
+          maCTHDT?: number;
+          maHDT?: number;
+          maND?: number;
+          ghiChu?: string;
+        },
+    maNDLegacy?: number,
+    options?: { maCTHDT?: number; ghiChu?: string }
+  ) => {
+    const body =
+      typeof maHDTOrPayload === "object"
+        ? maHDTOrPayload
+        : {
+            maHDT: maHDTOrPayload,
+            maND: maNDLegacy,
+            maCTHDT: options?.maCTHDT,
+            ghiChu: options?.ghiChu,
+          };
+
+    return requestJson<{ success: boolean; message: string }>("/huy", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  },
 };
