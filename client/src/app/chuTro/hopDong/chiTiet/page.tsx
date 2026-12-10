@@ -9,7 +9,12 @@ import React, {
   useState,
 } from "react";
 import Link from "next/link";
-import { useParams, useRouter, useSearchParams } from "next/navigation";
+import {
+  useParams,
+  usePathname,
+  useRouter,
+  useSearchParams,
+} from "next/navigation";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
@@ -20,25 +25,17 @@ import {
   TrangThaiHopDong,
 } from "@/types/hopDong.type";
 import { HopDongA4View } from "@/components/features/hopDong/HopDongPdf";
-import HopDongNghiepVuModal, {
-  TabNghiepVuHopDong,
-} from "@/components/features/hopDong/HopDongNghiepVuModal";
 import { dinhDangNgayVN, dinhDangTienVN } from "@/utils/soThanhChu.util";
 
-const CLOSED_STATUSES: TrangThaiHopDong[] = [
-  "HetHan",
-  "DaThanhLy",
-  "DaChuyenPhong",
-  "DaHuy",
-];
-
-const VALID_ACTIONS: TabNghiepVuHopDong[] = [
+const VALID_ACTIONS = [
   "THANH_VIEN",
   "GIA_HAN",
   "DOI_DAI_DIEN",
   "CHUYEN_PHONG",
   "THANH_LY",
-];
+] as const;
+
+type TabNghiepVuHopDong = (typeof VALID_ACTIONS)[number];
 
 const nfc = (val?: string | number | null, fallback = ""): string => {
   if (val === null || val === undefined || val === "") return fallback;
@@ -96,9 +93,14 @@ const getLoaiLienKetText = (loai?: LoaiLienKetHopDong) => {
 
 function NoiDungChiTietHopDong() {
   const router = useRouter();
+  const pathname = usePathname();
   const params = useParams();
   const searchParams = useSearchParams();
   const { showError } = useAlertModal();
+
+  const basePath = pathname?.startsWith("/quanLy/")
+    ? "/quanLy/hopDong"
+    : "/chuTro/hopDong";
 
   const rawId =
     searchParams.get("id") ||
@@ -132,9 +134,6 @@ function NoiDungChiTietHopDong() {
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [dangTaoPdf, setDangTaoPdf] = useState<boolean>(false);
   const [dangTaiVe, setDangTaiVe] = useState<boolean>(false);
-  const [nghiepVuTab, setNghiepVuTab] = useState<TabNghiepVuHopDong | null>(
-    null
-  );
 
   useEffect(() => {
     return () => {
@@ -142,10 +141,17 @@ function NoiDungChiTietHopDong() {
     };
   }, [pdfBlobUrl]);
 
+  // Tự chuyển hướng các link cũ có ?action=... sang trang Nghiệp vụ mới
+  useEffect(() => {
+    if (maHDT && actionParam && VALID_ACTIONS.includes(actionParam)) {
+      router.replace(`${basePath}/nghiepVu/${maHDT}?tab=${actionParam}`);
+    }
+  }, [maHDT, actionParam, basePath, router]);
+
   const taiChiTietHopDong = useCallback(async () => {
     if (!maHDT) {
       showError("Không tìm thấy mã hợp đồng cần xem!");
-      router.push("/chuTro/hopDong");
+      router.push(basePath);
       return;
     }
 
@@ -159,26 +165,15 @@ function NoiDungChiTietHopDong() {
           ? error.message
           : "Không thể tải chi tiết hợp đồng"
       );
-      router.push("/chuTro/hopDong");
+      router.push(basePath);
     } finally {
       setDangTaiDuLieu(false);
     }
-  }, [maHDT, router, showError]);
+  }, [maHDT, basePath, router, showError]);
 
   useEffect(() => {
     taiChiTietHopDong();
   }, [taiChiTietHopDong]);
-
-  useEffect(() => {
-    if (
-      hopDong &&
-      actionParam &&
-      VALID_ACTIONS.includes(actionParam) &&
-      !CLOSED_STATUSES.includes(hopDong.TrangThai)
-    ) {
-      setNghiepVuTab(actionParam);
-    }
-  }, [hopDong, actionParam]);
 
   useEffect(() => {
     const capNhatKichThuocManHinh = () => {
@@ -337,7 +332,6 @@ function NoiDungChiTietHopDong() {
   };
 
   const statusBadge = hopDong ? getTrangThaiBadge(hopDong.TrangThai) : null;
-  const daDong = hopDong ? CLOSED_STATUSES.includes(hopDong.TrangThai) : false;
   const conHieuLuc = hopDong?.TrangThai === "ConHieuLuc";
   const choHieuLuc = hopDong?.TrangThai === "ChoHieuLuc";
   const coTheGiaHan =
@@ -362,7 +356,7 @@ function NoiDungChiTietHopDong() {
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
                   <button
                     type="button"
-                    onClick={() => router.push("/chuTro/hopDong")}
+                    onClick={() => router.push(basePath)}
                     className="inline-flex w-fit cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
                   >
                     ← Danh sách HĐ
@@ -470,13 +464,13 @@ function NoiDungChiTietHopDong() {
                 )}
               </div>
 
-              {/* Dải liên kết chuỗi HĐ & Cụm nút nghiệp vụ V2 */}
+              {/* Dải liên kết chuỗi HĐ & Cụm nút chuyển sang trang Nghiệp vụ */}
               {hopDong && (
                 <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-100 pt-3">
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     {hopDong.MaHDTCu && (
                       <Link
-                        href={`/chuTro/hopDong/chiTiet?id=${hopDong.MaHDTCu}`}
+                        href={`${basePath}/chiTiet?id=${hopDong.MaHDTCu}`}
                         className="rounded-full border border-teal-200 bg-teal-50 px-3 py-1 font-semibold text-teal-800 no-underline hover:bg-teal-100"
                       >
                         ← {getLoaiLienKetText(hopDong.LoaiLienKet)} từ HĐ #
@@ -485,7 +479,7 @@ function NoiDungChiTietHopDong() {
                     )}
                     {hopDong.HopDongKeTiep && (
                       <Link
-                        href={`/chuTro/hopDong/chiTiet?id=${hopDong.HopDongKeTiep.MaHDT}`}
+                        href={`${basePath}/chiTiet?id=${hopDong.HopDongKeTiep.MaHDT}`}
                         className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1 font-semibold text-indigo-800 no-underline hover:bg-indigo-100"
                       >
                         Đã nối tiếp sang HĐ #{hopDong.HopDongKeTiep.MaHDT} (
@@ -496,58 +490,45 @@ function NoiDungChiTietHopDong() {
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(conHieuLuc || choHieuLuc) && (
-                      <button
-                        type="button"
-                        onClick={() => setNghiepVuTab("THANH_VIEN")}
-                        className="cursor-pointer rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                      <Link
+                        href={`${basePath}/nghiepVu/${hopDong.MaHDT}?tab=THANH_VIEN`}
+                        className="rounded-full border border-teal-300 bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-900 no-underline hover:bg-teal-100"
                       >
                         + / - Người ở ghép
-                      </button>
+                      </Link>
                     )}
                     {coTheGiaHan && (
-                      <button
-                        type="button"
-                        onClick={() => setNghiepVuTab("GIA_HAN")}
-                        className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-3 py-1.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8]"
+                      <Link
+                        href={`${basePath}/nghiepVu/${hopDong.MaHDT}?tab=GIA_HAN`}
+                        className="rounded-full border border-teal-300 bg-[#00FFCC] px-3 py-1.5 text-xs font-bold text-slate-900 no-underline hover:bg-[#00e6b8]"
                       >
                         Gia hạn HĐ
-                      </button>
+                      </Link>
                     )}
                     {conHieuLuc && (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => setNghiepVuTab("DOI_DAI_DIEN")}
-                          className="cursor-pointer rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-800 hover:bg-orange-100"
+                        <Link
+                          href={`${basePath}/nghiepVu/${hopDong.MaHDT}?tab=DOI_DAI_DIEN`}
+                          className="rounded-full border border-orange-200 bg-orange-50 px-3 py-1.5 text-xs font-bold text-orange-800 no-underline hover:bg-orange-100"
                         >
                           Đổi đại diện
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setNghiepVuTab("CHUYEN_PHONG")}
-                          className="cursor-pointer rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 hover:bg-indigo-100"
+                        </Link>
+                        <Link
+                          href={`${basePath}/nghiepVu/${hopDong.MaHDT}?tab=CHUYEN_PHONG`}
+                          className="rounded-full border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-bold text-indigo-800 no-underline hover:bg-indigo-100"
                         >
                           Chuyển phòng
-                        </button>
+                        </Link>
                       </>
                     )}
                     {(conHieuLuc ||
                       choHieuLuc ||
                       hopDong.TrangThai === "HetHan") && (
-                      <button
-                        type="button"
-                        onClick={() => setNghiepVuTab("THANH_LY")}
-                        className="cursor-pointer rounded-full bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
+                      <Link
+                        href={`${basePath}/nghiepVu/${hopDong.MaHDT}?tab=THANH_LY`}
+                        className="rounded-full bg-rose-600 px-3 py-1.5 text-xs font-bold text-white no-underline hover:bg-rose-700"
                       >
                         Thanh lý & Cọc
-                      </button>
-                    )}
-                    {!daDong && (
-                      <Link
-                        href={`/chuTro/hopDong/sua/${hopDong.MaHDT}`}
-                        className="rounded-full bg-amber-100 px-3 py-1.5 text-xs font-bold text-amber-800 no-underline hover:bg-amber-200"
-                      >
-                        Sửa HĐ
                       </Link>
                     )}
                   </div>
@@ -655,14 +636,6 @@ function NoiDungChiTietHopDong() {
               </div>
             )}
           </main>
-
-          {/* Modal Nghiệp vụ V2 dùng chung */}
-          <HopDongNghiepVuModal
-            maHDT={nghiepVuTab && hopDong ? hopDong.MaHDT : null}
-            initialTab={nghiepVuTab || "THANH_VIEN"}
-            onClose={() => setNghiepVuTab(null)}
-            onSuccess={taiChiTietHopDong}
-          />
         </div>
       )}
     </ProtectedRoute>

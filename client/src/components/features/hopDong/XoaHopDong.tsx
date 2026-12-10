@@ -2,7 +2,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { HopDongApiError, hopDongService } from "@/services/hopDong.service";
 import {
   HopDongDeleteConflictDetails,
@@ -29,6 +29,7 @@ export default function XoaHopDongModal({
   onSuccess,
 }: XoaHopDongModalProps) {
   const router = useRouter();
+  const pathname = usePathname();
   const { showSuccess, showError } = useAlertModal();
   const [dangXoa, setDangXoa] = useState<boolean>(false);
   const [dangChuyenTrangThai, setDangChuyenTrangThai] =
@@ -36,6 +37,10 @@ export default function XoaHopDongModal({
   const [conflictState, setConflictState] = useState<ConflictState | null>(
     null
   );
+
+  const basePath = pathname?.startsWith("/quanLy/")
+    ? "/quanLy/hopDong"
+    : "/chuTro/hopDong";
 
   useEffect(() => {
     setConflictState(null);
@@ -131,7 +136,7 @@ export default function XoaHopDongModal({
   const xuLyDiToiThanhLy = () => {
     const id = hopDongCanXoa.MaHDT;
     onClose();
-    router.push(`/chuTro/hopDong/chiTiet?id=${id}&action=THANH_LY`);
+    router.push(`${basePath}/nghiepVu/${id}?tab=THANH_LY`);
   };
 
   return (

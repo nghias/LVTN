@@ -17,16 +17,6 @@ import { useAlertModal } from "@/components/common/AlertModalProvider";
 
 import XoaHopDongModal from "@/components/features/hopDong/XoaHopDong";
 import XuatBanCungModal from "@/components/features/hopDong/XuatBanCung";
-import HopDongNghiepVuModal, {
-  TabNghiepVuHopDong,
-} from "@/components/features/hopDong/HopDongNghiepVuModal";
-
-const CLOSED_STATUSES: TrangThaiHopDong[] = [
-  "HetHan",
-  "DaThanhLy",
-  "DaChuyenPhong",
-  "DaHuy",
-];
 
 const getTrangThaiBadge = (status: TrangThaiHopDong) => {
   switch (status) {
@@ -90,10 +80,6 @@ export default function QuanLyHopDongPage() {
 
   const [hopDongCanXoa, setHopDongCanXoa] = useState<HopDongItem | null>(null);
   const [maHDTXuatBanCung, setMaHDTXuatBanCung] = useState<number | null>(null);
-  const [nghiepVuModal, setNghiepVuModal] = useState<{
-    maHDT: number;
-    tab: TabNghiepVuHopDong;
-  } | null>(null);
 
   const taiDanhSachHopDong = useCallback(
     async (customFilter?: {
@@ -243,8 +229,10 @@ export default function QuanLyHopDongPage() {
   );
 
   const moFormTaoMoi = () => router.push(`${pathname}/them`);
-  const chuyenTrangSua = (maHDT: number) =>
-    router.push(`${pathname}/sua/${maHDT}`);
+  const chuyenTrangNghiepVu = (maHDT: number, tab?: string) => {
+    const query = tab ? `?tab=${tab}` : "";
+    router.push(`${pathname}/nghiepVu/${maHDT}${query}`);
+  };
   const chuyenTrangChiTiet = (maHDT: number) =>
     router.push(`${pathname}/chiTiet?id=${maHDT}`);
 
@@ -523,7 +511,6 @@ export default function QuanLyHopDongPage() {
                       danhSachHopDong.map((hd) => {
                         const badgeTT = getTrangThaiBadge(hd.TrangThai);
                         const badgeLK = getLoaiLienKetBadge(hd.LoaiLienKet);
-                        const daDong = CLOSED_STATUSES.includes(hd.TrangThai);
                         const giaThoaThuan = Number(
                           hd.GiaPhongThoaThuan ?? hd.GiaPhong ?? 0
                         );
@@ -666,13 +653,12 @@ export default function QuanLyHopDongPage() {
                                   <button
                                     type="button"
                                     onClick={() =>
-                                      setNghiepVuModal({
-                                        maHDT: hd.MaHDT,
-                                        tab:
-                                          hd.TrangThai === "HetHan"
-                                            ? "GIA_HAN"
-                                            : "THANH_VIEN",
-                                      })
+                                      chuyenTrangNghiepVu(
+                                        hd.MaHDT,
+                                        hd.TrangThai === "HetHan"
+                                          ? "GIA_HAN"
+                                          : "THANH_VIEN"
+                                      )
                                     }
                                     className="cursor-pointer whitespace-nowrap rounded-full border border-teal-300 bg-teal-50 px-2.5 py-1 text-[11px] font-bold text-teal-900 transition hover:bg-teal-100"
                                   >
@@ -686,15 +672,6 @@ export default function QuanLyHopDongPage() {
                                 >
                                   PDF
                                 </button>
-                                {!daDong && (
-                                  <button
-                                    type="button"
-                                    onClick={() => chuyenTrangSua(hd.MaHDT)}
-                                    className="cursor-pointer whitespace-nowrap rounded-full bg-amber-100 px-2.5 py-1 text-[11px] font-bold text-amber-800 transition hover:bg-amber-200"
-                                  >
-                                    Sửa
-                                  </button>
-                                )}
                                 <button
                                   type="button"
                                   onClick={() => setHopDongCanXoa(hd)}
@@ -713,13 +690,6 @@ export default function QuanLyHopDongPage() {
               </div>
             </div>
           </main>
-
-          <HopDongNghiepVuModal
-            maHDT={nghiepVuModal?.maHDT ?? null}
-            initialTab={nghiepVuModal?.tab ?? "THANH_VIEN"}
-            onClose={() => setNghiepVuModal(null)}
-            onSuccess={lamMoiDuLieu}
-          />
 
           <XoaHopDongModal
             hopDongCanXoa={hopDongCanXoa}
