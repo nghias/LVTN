@@ -1,20 +1,47 @@
 // server/src/app/models/giaoDichDatCoc.model.js
 const db = require("../../database/db");
 
+const normalizePhuongThuc = (value, fallback = "ChuyenKhoan") => {
+  const raw = String(value || "").trim();
+  if (["TienMat", "ChuyenKhoan", "ViDienTu"].includes(raw)) return raw;
+  const lower = raw.toLowerCase();
+  if (lower.includes("tienmat") || lower.includes("tiền mặt")) return "TienMat";
+  if (lower.includes("vi") || lower.includes("momo") || lower.includes("zalo")) {
+    return "ViDienTu";
+  }
+  return fallback;
+};
+
+const normalizeTrangThai = (value, fallback = "ChoThanhToan") => {
+  const raw = String(value || "").trim();
+  if (
+    ["ChoThanhToan", "ThanhCong", "HetHan", "DaHuy", "ThatBai"].includes(raw)
+  ) {
+    return raw;
+  }
+  if (raw === "ChoXacNhan") return "ChoThanhToan";
+  if (raw === "TuChoi") return "DaHuy";
+  return fallback;
+};
+
 const SELECT_GD_SQL = `
   SELECT
     gd.MaGD,
     gd.MaDP,
-    gd.LoaiGiaoDich,
+    gd.LoaiGD,
+    gd.LoaiGD AS LoaiGiaoDich,
     gd.PhuongThuc,
     gd.SoTien,
     gd.OrderCode,
-    DATE_FORMAT(gd.ThoiGianGiaoDich, '%Y-%m-%d %H:%i:%s') AS ThoiGianGiaoDich,
+    DATE_FORMAT(gd.ThoiGianTao, '%Y-%m-%d %H:%i:%s') AS ThoiGianTao,
+    DATE_FORMAT(gd.ThoiGianHetHanQR, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanQR,
+    DATE_FORMAT(gd.ThoiGianHoanTat, '%Y-%m-%d %H:%i:%s') AS ThoiGianHoanTat,
+    DATE_FORMAT(COALESCE(gd.ThoiGianHoanTat, gd.ThoiGianTao), '%Y-%m-%d %H:%i:%s') AS ThoiGianGiaoDich,
     gd.TrangThai,
     gd.GhiChu,
     gd.NguoiXuLy,
     CASE
-      WHEN gd.NguoiXuLy IS NULL AND gd.PhuongThuc = 'PayOS' THEN 'Hệ thống PayOS'
+      WHEN gd.NguoiXuLy IS NULL AND gd.OrderCode IS NOT NULL THEN 'Hệ thống PayOS'
       ELSE COALESCE(tt.HoTen, nd.TenTK, 'Hệ thống')
     END AS TenNguoiXuLy
   FROM GiaoDichDatCoc gd
@@ -37,7 +64,7 @@ const GiaoDichDatCocModel = {
     const [rows] = await conn.execute(
       `${SELECT_GD_SQL}
        WHERE gd.MaDP = ?
-       ORDER BY gd.ThoiGianGiaoDich DESC, gd.MaGD DESC`,
+       ORDER BY COALESCE(gd.ThoiGianHoanTat, gd.ThoiGianTao) DESC, gd.MaGD DESC`,
       [Number(maDP)],
     );
     return rows;
@@ -57,7 +84,7 @@ const GiaoDichDatCocModel = {
     const [rows] = await conn.execute(
       `${SELECT_GD_SQL}
        WHERE gd.MaDP IN (${placeholders})
-       ORDER BY gd.ThoiGianGiaoDich DESC, gd.MaGD DESC`,
+       ORDER BY COALESCE(gd.ThoiGianHoanTat, gd.ThoiGianTao) DESC, gd.MaGD DESC`,
       ids,
     );
     return rows;
@@ -76,29 +103,42 @@ const GiaoDichDatCocModel = {
   create: async (
     {
       MaDP,
+      LoaiGD,
       LoaiGiaoDich,
-      PhuongThuc,
+      PhuongThuc = "ChuyenKhoan",
       SoTien,
       OrderCode = null,
-      TrangThai = "ChoXacNhan",
+      ThoiGianHetHanQR = null,
+      TrangThai = "ChoThanhToan",
       GhiChu = null,
       NguoiXuLy = null,
     },
     conn = db,
   ) => {
+    const resolvedLoaiGD =
+      (LoaiGD || LoaiGiaoDich) === "HoanCoc" ? "HoanCoc" : "ThuCoc";
+    const resolvedPhuongThuc = normalizePhuongThuc(PhuongThuc, "ChuyenKhoan");
+    const resolvedTrangThai = normalizeTrangThai(TrangThai, "ChoThanhToan");
+
     const [result] = await conn.execute(
       `INSERT INTO GiaoDichDatCoc (
-         MaDP, LoaiGiaoDich, PhuongThuc, SoTien, OrderCode,
-         ThoiGianGiaoDich, TrangThai, GhiChu, NguoiXuLy
+         MaDP, LoaiGD, OrderCode, SoTien, PhuongThuc,
+         ThoiGianTao, ThoiGianHetHanQR, ThoiGianHoanTat,
+         TrangThai, GhiChu, NguoiXuLy
        )
-       VALUES (?, ?, ?, ?, ?, NOW(), ?, ?, ?)`,
+       VALUES (
+         ?, ?, ?, ?, ?,
+         NOW(), ?, ${resolvedTrangThai === "ThanhCong" ? "NOW()" : "NULL"},
+         ?, ?, ?
+       )`,
       [
         Number(MaDP),
-        LoaiGiaoDich,
-        PhuongThuc,
-        Number(SoTien) || 0,
+        resolvedLoaiGD,
         OrderCode !== null && OrderCode !== undefined ? Number(OrderCode) : null,
-        TrangThai,
+        Number(SoTien) || 0,
+        resolvedPhuongThuc,
+        ThoiGianHetHanQR || null,
+        resolvedTrangThai,
         GhiChu ? String(GhiChu).trim() : null,
         NguoiXuLy !== null && NguoiXuLy !== undefined ? Number(NguoiXuLy) : null,
       ],
@@ -107,7 +147,7 @@ const GiaoDichDatCocModel = {
   },
 
   // 6. Xóa an toàn giao dịch (Safe Referential-Check Delete -> 409 Conflict)
-  // Chỉ cho phép xóa bản ghi đã bị từ chối/hủy ('TuChoi')
+  // Chỉ cho phép xóa bản ghi chưa thành công đã kết thúc ('HetHan', 'DaHuy', 'ThatBai')
   deleteSafe: async (maGD) => {
     const id = Number(maGD);
     const conn = await db.getConnection();
@@ -115,7 +155,8 @@ const GiaoDichDatCocModel = {
       await conn.beginTransaction();
 
       const [rows] = await conn.execute(
-        `SELECT gd.MaGD, gd.MaDP, gd.LoaiGiaoDich, gd.PhuongThuc, gd.TrangThai, dp.MaPhong
+        `SELECT gd.MaGD, gd.MaDP, gd.LoaiGD, gd.LoaiGD AS LoaiGiaoDich,
+                gd.PhuongThuc, gd.TrangThai, dp.MaPhong
          FROM GiaoDichDatCoc gd
          INNER JOIN DatPhong dp ON gd.MaDP = dp.MaDP
          WHERE gd.MaGD = ?
@@ -144,7 +185,7 @@ const GiaoDichDatCocModel = {
         };
       }
 
-      if (gd.TrangThai === "ChoXacNhan") {
+      if (gd.TrangThai === "ChoThanhToan") {
         await conn.rollback();
         return {
           deleted: false,
@@ -156,7 +197,8 @@ const GiaoDichDatCocModel = {
       }
 
       const [delRes] = await conn.execute(
-        `DELETE FROM GiaoDichDatCoc WHERE MaGD = ? AND TrangThai = 'TuChoi'`,
+        `DELETE FROM GiaoDichDatCoc
+         WHERE MaGD = ? AND TrangThai IN ('HetHan', 'DaHuy', 'ThatBai')`,
         [id],
       );
 

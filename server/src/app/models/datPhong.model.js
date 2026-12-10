@@ -27,8 +27,20 @@ const decryptBookingContacts = (row) => {
   };
 };
 
-// Truy vấn chi tiết đơn đặt phòng, tổng hợp thông tin ThuCoc & HoanCoc từ GiaoDichDatCoc
-// để tương thích 100% với Frontend/Email/PayOS hiện có mà không lặp cột ở bảng DatPhong
+// Chuẩn hóa PhuongThuc về đúng ENUM('TienMat','ChuyenKhoan','ViDienTu') trên TiDB
+const normalizePhuongThuc = (value, fallback = "ChuyenKhoan") => {
+  const raw = String(value || "").trim();
+  if (["TienMat", "ChuyenKhoan", "ViDienTu"].includes(raw)) return raw;
+  const lower = raw.toLowerCase();
+  if (lower.includes("tienmat") || lower.includes("tiền mặt")) return "TienMat";
+  if (lower.includes("vi") || lower.includes("momo") || lower.includes("zalo")) {
+    return "ViDienTu";
+  }
+  return fallback;
+};
+
+// Truy vấn chi tiết đơn đặt phòng, tổng hợp ThuCoc & HoanCoc từ GiaoDichDatCoc
+// Dùng ROW_NUMBER() trong derived table để tránh subquery lồng trong JOIN ... ON trên TiDB Cloud
 const SELECT_BOOKING_DETAIL_SQL = `
   SELECT
     dp.MaDP,
@@ -41,10 +53,11 @@ const SELECT_BOOKING_DETAIL_SQL = `
     dp.Email,
     DATE_FORMAT(dp.NgayHenXem, '%Y-%m-%d %H:%i:%s') AS NgayHenXem,
     dp.GhiChu,
-    dp.SoTienCoc,
+    dp.SoTienCocYeuCau AS SoTienCoc,
+    dp.SoTienCocYeuCau,
     DATE_FORMAT(dp.ThoiGianTao, '%Y-%m-%d %H:%i:%s') AS ThoiGianTao,
-    DATE_FORMAT(dp.ThoiGianHetHanQR, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanQR,
-    TIMESTAMPDIFF(SECOND, NOW(), dp.ThoiGianHetHanQR) AS SecondsRemainingQR,
+    DATE_FORMAT(gd_thu.ThoiGianHetHanQR, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanQR,
+    TIMESTAMPDIFF(SECOND, NOW(), gd_thu.ThoiGianHetHanQR) AS SecondsRemainingQR,
     DATE_FORMAT(dp.ThoiGianHetHanGiu, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanGiu,
     dp.TrangThai,
 
@@ -54,14 +67,14 @@ const SELECT_BOOKING_DETAIL_SQL = `
     gd_thu.TrangThai AS TrangThaiThuCoc,
     CASE
       WHEN gd_thu.TrangThai = 'ThanhCong'
-      THEN DATE_FORMAT(gd_thu.ThoiGianGiaoDich, '%Y-%m-%d %H:%i:%s')
+      THEN DATE_FORMAT(COALESCE(gd_thu.ThoiGianHoanTat, gd_thu.ThoiGianTao), '%Y-%m-%d %H:%i:%s')
       ELSE NULL
     END AS ThoiGianThanhToan,
 
     gd_hoan.MaGD AS MaGDHoanCoc,
     gd_hoan.PhuongThuc AS PhuongThucHoan,
     COALESCE(gd_hoan.SoTien, 0) AS SoTienHoan,
-    DATE_FORMAT(gd_hoan.ThoiGianGiaoDich, '%Y-%m-%d %H:%i:%s') AS ThoiGianHoanCoc,
+    DATE_FORMAT(COALESCE(gd_hoan.ThoiGianHoanTat, gd_hoan.ThoiGianTao), '%Y-%m-%d %H:%i:%s') AS ThoiGianHoanCoc,
     COALESCE(gd_hoan.GhiChu, gd_thu.GhiChu) AS GhiChuHoanCoc,
     gd_hoan.NguoiXuLy AS NguoiXuLy,
     CASE
@@ -91,24 +104,44 @@ const SELECT_BOOKING_DETAIL_SQL = `
   FROM DatPhong dp
   INNER JOIN Phong p ON dp.MaPhong = p.MaPhong
   INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
-  LEFT JOIN GiaoDichDatCoc gd_thu
-    ON gd_thu.MaGD = (
-      SELECT g1.MaGD
-      FROM GiaoDichDatCoc g1
-      WHERE g1.MaDP = dp.MaDP AND g1.LoaiGiaoDich = 'ThuCoc'
-      ORDER BY (g1.TrangThai = 'ThanhCong') DESC, g1.MaGD DESC
-      LIMIT 1
-    )
-  LEFT JOIN GiaoDichDatCoc gd_hoan
-    ON gd_hoan.MaGD = (
-      SELECT g2.MaGD
-      FROM GiaoDichDatCoc g2
-      WHERE g2.MaDP = dp.MaDP
-        AND g2.LoaiGiaoDich = 'HoanCoc'
-        AND g2.TrangThai = 'ThanhCong'
-      ORDER BY g2.MaGD DESC
-      LIMIT 1
-    )
+  LEFT JOIN (
+    SELECT
+      MaGD,
+      MaDP,
+      OrderCode,
+      SoTien,
+      PhuongThuc,
+      ThoiGianTao,
+      ThoiGianHetHanQR,
+      ThoiGianHoanTat,
+      TrangThai,
+      GhiChu,
+      NguoiXuLy,
+      ROW_NUMBER() OVER (
+        PARTITION BY MaDP
+        ORDER BY (TrangThai = 'ThanhCong') DESC, MaGD DESC
+      ) AS rn
+    FROM GiaoDichDatCoc
+    WHERE LoaiGD = 'ThuCoc'
+  ) gd_thu ON gd_thu.MaDP = dp.MaDP AND gd_thu.rn = 1
+  LEFT JOIN (
+    SELECT
+      MaGD,
+      MaDP,
+      PhuongThuc,
+      SoTien,
+      ThoiGianTao,
+      ThoiGianHoanTat,
+      TrangThai,
+      GhiChu,
+      NguoiXuLy,
+      ROW_NUMBER() OVER (
+        PARTITION BY MaDP
+        ORDER BY MaGD DESC
+      ) AS rn
+    FROM GiaoDichDatCoc
+    WHERE LoaiGD = 'HoanCoc' AND TrangThai = 'ThanhCong'
+  ) gd_hoan ON gd_hoan.MaDP = dp.MaDP AND gd_hoan.rn = 1
   LEFT JOIN NguoiDung ql_nd ON k.MaND = ql_nd.MaND
   LEFT JOIN ThongTinCaNhan ql_tt ON k.MaND = ql_tt.MaND
   LEFT JOIN NguoiDung xl_nd ON gd_hoan.NguoiXuLy = xl_nd.MaND
@@ -211,7 +244,7 @@ const DatPhongModel = {
     };
   },
 
-  // 3. Tạo mới đơn DatPhong + giao dịch ThuCoc ban đầu (ChoXacNhan) trong cùng Transaction
+  // 3. Tạo mới đơn DatPhong + giao dịch ThuCoc ban đầu (ChoThanhToan) trong cùng Transaction
   // KHÔNG khóa phòng ở bước tạo QR
   create: async ({
     MaTraCuu,
@@ -233,13 +266,13 @@ const DatPhongModel = {
       const [dpRes] = await conn.execute(
         `INSERT INTO DatPhong (
            MaTraCuu, TokenTraCuu, MaPhong, MaHDT, HoTenKhach, SDT, Email,
-           NgayHenXem, GhiChu, SoTienCoc,
-           ThoiGianTao, ThoiGianHetHanQR, ThoiGianHetHanGiu, TrangThai
+           NgayHenXem, GhiChu, SoTienCocYeuCau,
+           ThoiGianTao, ThoiGianHetHanGiu, TrangThai
          )
          VALUES (
            ?, ?, ?, NULL, ?, ?, ?,
            ?, ?, ?,
-           NOW(), DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL, 'ChoThanhToan'
+           NOW(), NULL, 'ChoThanhToan'
          )`,
         [
           MaTraCuu,
@@ -251,7 +284,6 @@ const DatPhongModel = {
           NgayHenXem,
           GhiChu,
           Number(SoTienCoc),
-          Number(QrExpireMinutes),
         ],
       );
 
@@ -259,14 +291,20 @@ const DatPhongModel = {
 
       await conn.execute(
         `INSERT INTO GiaoDichDatCoc (
-           MaDP, LoaiGiaoDich, PhuongThuc, SoTien, OrderCode,
-           ThoiGianGiaoDich, TrangThai, GhiChu, NguoiXuLy
+           MaDP, LoaiGD, OrderCode, SoTien, PhuongThuc,
+           ThoiGianTao, ThoiGianHetHanQR, ThoiGianHoanTat,
+           TrangThai, GhiChu, NguoiXuLy
          )
-         VALUES (?, 'ThuCoc', 'PayOS', ?, ?, NOW(), 'ChoXacNhan', ?, NULL)`,
+         VALUES (
+           ?, 'ThuCoc', ?, ?, 'ChuyenKhoan',
+           NOW(), DATE_ADD(NOW(), INTERVAL ? MINUTE), NULL,
+           'ChoThanhToan', ?, NULL
+         )`,
         [
           maDP,
-          Number(SoTienCoc),
           Number(OrderCode),
+          Number(SoTienCoc),
+          Number(QrExpireMinutes),
           `Khởi tạo yêu cầu thu cọc PayOS cho đơn ${MaTraCuu}`,
         ],
       );
@@ -308,7 +346,7 @@ const DatPhongModel = {
     return rows[0] ? decryptBookingContacts(rows[0]) : null;
   },
 
-  // 7. Hủy đơn ChoThanhToan (khi gọi PayOS lỗi hoặc quá hạn QR) + đánh dấu giao dịch ThuCoc là TuChoi
+  // 7. Hủy đơn ChoThanhToan (khi gọi PayOS lỗi hoặc hủy thủ công) + đánh dấu giao dịch ThuCoc là DaHuy
   markAsCancelled: async (maDP, ghiChu = null) => {
     const id = Number(maDP);
     const conn = await db.getConnection();
@@ -325,11 +363,12 @@ const DatPhongModel = {
       if (result.affectedRows > 0) {
         await conn.execute(
           `UPDATE GiaoDichDatCoc
-           SET TrangThai = 'TuChoi',
+           SET TrangThai = 'DaHuy',
+               ThoiGianHoanTat = NOW(),
                GhiChu = COALESCE(?, GhiChu)
            WHERE MaDP = ?
-             AND LoaiGiaoDich = 'ThuCoc'
-             AND TrangThai = 'ChoXacNhan'`,
+             AND LoaiGD = 'ThuCoc'
+             AND TrangThai = 'ChoThanhToan'`,
           [ghiChu ? String(ghiChu).trim() : null, id],
         );
       }
@@ -357,7 +396,7 @@ const DatPhongModel = {
       const [gdRows] = await conn.execute(
         `SELECT MaGD, MaDP, SoTien, TrangThai
          FROM GiaoDichDatCoc
-         WHERE OrderCode = ? AND LoaiGiaoDich = 'ThuCoc'
+         WHERE OrderCode = ? AND LoaiGD = 'ThuCoc'
          FOR UPDATE`,
         [Number(orderCode)],
       );
@@ -433,7 +472,7 @@ const DatPhongModel = {
       const finalPaidAmount =
         paidAmount !== null && paidAmount !== undefined && Number(paidAmount) > 0
           ? Math.round(Number(paidAmount))
-          : Number(booking.SoTienCoc);
+          : Number(booking.SoTienCocYeuCau ?? booking.SoTienCoc ?? 0);
 
       let outcome = "DaDatCoc";
 
@@ -475,7 +514,7 @@ const DatPhongModel = {
         await conn.execute(
           `UPDATE GiaoDichDatCoc
            SET SoTien = ?,
-               ThoiGianGiaoDich = NOW(),
+               ThoiGianHoanTat = NOW(),
                TrangThai = 'ThanhCong',
                GhiChu = ?
            WHERE MaGD = ?`,
@@ -514,7 +553,7 @@ const DatPhongModel = {
         await conn.execute(
           `UPDATE GiaoDichDatCoc
            SET SoTien = ?,
-               ThoiGianGiaoDich = NOW(),
+               ThoiGianHoanTat = NOW(),
                TrangThai = 'ThanhCong',
                GhiChu = ?
            WHERE MaGD = ?`,
@@ -540,7 +579,7 @@ const DatPhongModel = {
   },
 
   // 9. TRANSACTION XÁC NHẬN HOÀN CỌC (ChotThue | KhongThue | TrungLap)
-  // Ghi nhận dòng tiền hoàn vào GiaoDichDatCoc (LoaiGiaoDich = 'HoanCoc', TrangThai = 'ThanhCong')
+  // Ghi nhận dòng tiền hoàn vào GiaoDichDatCoc (LoaiGD = 'HoanCoc', TrangThai = 'ThanhCong')
   confirmRefundTransaction: async ({
     maDP,
     ketQua,
@@ -607,7 +646,7 @@ const DatPhongModel = {
       // Chống hoàn cọc trùng 2 lần
       const [existingRefund] = await conn.execute(
         `SELECT MaGD FROM GiaoDichDatCoc
-         WHERE MaDP = ? AND LoaiGiaoDich = 'HoanCoc' AND TrangThai = 'ThanhCong'
+         WHERE MaDP = ? AND LoaiGD = 'HoanCoc' AND TrangThai = 'ThanhCong'
          LIMIT 1`,
         [Number(maDP)],
       );
@@ -631,7 +670,8 @@ const DatPhongModel = {
           await conn.rollback();
           return {
             error: "INVALID_CONTRACT",
-            message: "Hợp đồng thuê liên kết không tồn tại hoặc không thuộc phòng này.",
+            message:
+              "Hợp đồng thuê liên kết không tồn tại hoặc không thuộc phòng này.",
           };
         }
         resolvedMaHDT = Number(hdRows[0].MaHDT);
@@ -640,7 +680,7 @@ const DatPhongModel = {
       // Lấy số tiền thực thu từ GiaoDichDatCoc (ưu tiên hoàn đúng số tiền đã nhận kể cả chuyển thừa)
       const [thuRows] = await conn.execute(
         `SELECT SoTien FROM GiaoDichDatCoc
-         WHERE MaDP = ? AND LoaiGiaoDich = 'ThuCoc' AND TrangThai = 'ThanhCong'
+         WHERE MaDP = ? AND LoaiGD = 'ThuCoc' AND TrangThai = 'ThanhCong'
          ORDER BY MaGD DESC
          LIMIT 1`,
         [Number(maDP)],
@@ -648,7 +688,7 @@ const DatPhongModel = {
       const refundAmount =
         thuRows[0] && Number(thuRows[0].SoTien) > 0
           ? Number(thuRows[0].SoTien)
-          : Number(booking.SoTienCoc);
+          : Number(booking.SoTienCocYeuCau ?? booking.SoTienCoc ?? 0);
 
       await conn.execute(
         `UPDATE DatPhong
@@ -660,14 +700,15 @@ const DatPhongModel = {
 
       await conn.execute(
         `INSERT INTO GiaoDichDatCoc (
-           MaDP, LoaiGiaoDich, PhuongThuc, SoTien, OrderCode,
-           ThoiGianGiaoDich, TrangThai, GhiChu, NguoiXuLy
+           MaDP, LoaiGD, OrderCode, SoTien, PhuongThuc,
+           ThoiGianTao, ThoiGianHetHanQR, ThoiGianHoanTat,
+           TrangThai, GhiChu, NguoiXuLy
          )
-         VALUES (?, 'HoanCoc', ?, ?, NULL, NOW(), 'ThanhCong', ?, ?)`,
+         VALUES (?, 'HoanCoc', NULL, ?, ?, NOW(), NULL, NOW(), 'ThanhCong', ?, ?)`,
         [
           Number(maDP),
-          phuongThucHoan,
           refundAmount,
+          normalizePhuongThuc(phuongThucHoan, "ChuyenKhoan"),
           ghiChuHoanCoc || null,
           Number(nguoiXuLy),
         ],
@@ -793,7 +834,6 @@ const DatPhongModel = {
     let decrypted = rows.map(decryptBookingContacts);
 
     // Lọc từ khóa sau khi giải mã để hỗ trợ tìm đúng cả SĐT/Email đã mã hóa AES
-    // (không tìm theo MaDP nội bộ, chỉ tìm theo MaTraCuu công khai và thông tin khách/phòng)
     if (keyword && String(keyword).trim() !== "") {
       const kw = String(keyword).trim().toLowerCase();
       decrypted = decrypted.filter(
@@ -867,7 +907,7 @@ const DatPhongModel = {
         `SELECT dp.MaDP, dp.MaPhong, dp.TrangThai, gd.MaGD
          FROM GiaoDichDatCoc gd
          INNER JOIN DatPhong dp ON gd.MaDP = dp.MaDP
-         WHERE gd.OrderCode = ? AND gd.LoaiGiaoDich = 'ThuCoc'
+         WHERE gd.OrderCode = ? AND gd.LoaiGD = 'ThuCoc'
          FOR UPDATE`,
         [Number(orderCode)],
       );
@@ -891,8 +931,10 @@ const DatPhongModel = {
       );
       await conn.execute(
         `UPDATE GiaoDichDatCoc
-         SET TrangThai = 'TuChoi', GhiChu = ?
-         WHERE MaGD = ? AND TrangThai = 'ChoXacNhan'`,
+         SET TrangThai = 'HetHan',
+             ThoiGianHoanTat = NOW(),
+             GhiChu = ?
+         WHERE MaGD = ? AND TrangThai = 'ChoThanhToan'`,
         [reason, Number(row.MaGD)],
       );
 
@@ -906,41 +948,57 @@ const DatPhongModel = {
     }
   },
 
-  // 14. Cron Job xử lý hàng loạt: hủy đơn QR quá 15 phút + đánh dấu quá hạn giữ 48h
-  // Phòng tự động trở về trạng thái khả dụng theo truy vấn dẫn xuất, không cần ghi Phong.TrangThai
+  // 14. Cron Job xử lý hàng loạt: hủy đơn QR quá 15 phút (lấy ThoiGianHetHanQR từ GiaoDichDatCoc)
+  // + đánh dấu quá hạn giữ 48h
   processExpiredBookings: async () => {
     const conn = await db.getConnection();
     try {
       await conn.beginTransaction();
 
       const [expiredQrRows] = await conn.execute(
-        `SELECT MaDP, MaPhong
-         FROM DatPhong
-         WHERE TrangThai = 'ChoThanhToan'
-           AND ThoiGianHetHanQR IS NOT NULL
-           AND ThoiGianHetHanQR <= NOW()
+        `SELECT dp.MaDP, dp.MaPhong, gd.MaGD
+         FROM DatPhong dp
+         INNER JOIN GiaoDichDatCoc gd
+           ON gd.MaDP = dp.MaDP
+          AND gd.LoaiGD = 'ThuCoc'
+          AND gd.TrangThai = 'ChoThanhToan'
+         WHERE dp.TrangThai = 'ChoThanhToan'
+           AND gd.ThoiGianHetHanQR IS NOT NULL
+           AND gd.ThoiGianHetHanQR <= NOW()
          FOR UPDATE`,
       );
 
       const qrReason = "Tự động hủy do quá 15 phút chưa hoàn tất thanh toán";
+      const processedDpIds = new Set();
       let cancelledQrCount = 0;
 
       for (const row of expiredQrRows) {
         await conn.execute(
-          `UPDATE DatPhong SET TrangThai = 'DaHuy' WHERE MaDP = ?`,
-          [Number(row.MaDP)],
-        );
-        await conn.execute(
           `UPDATE GiaoDichDatCoc
-           SET TrangThai = 'TuChoi', GhiChu = ?
-           WHERE MaDP = ? AND LoaiGiaoDich = 'ThuCoc' AND TrangThai = 'ChoXacNhan'`,
-          [qrReason, Number(row.MaDP)],
+           SET TrangThai = 'HetHan',
+               ThoiGianHoanTat = NOW(),
+               GhiChu = ?
+           WHERE MaGD = ? AND TrangThai = 'ChoThanhToan'`,
+          [qrReason, Number(row.MaGD)],
         );
-        cancelledQrCount++;
+
+        const maDP = Number(row.MaDP);
+        if (!processedDpIds.has(maDP)) {
+          processedDpIds.add(maDP);
+          await conn.execute(
+            `UPDATE DatPhong
+             SET TrangThai = 'DaHuy'
+             WHERE MaDP = ? AND TrangThai = 'ChoThanhToan'`,
+            [maDP],
+          );
+          cancelledQrCount++;
+        }
       }
 
       const [expiredHoldRows] = await conn.execute(
-        `SELECT dp.MaDP, dp.MaTraCuu, dp.MaPhong, dp.HoTenKhach, dp.SDT, dp.Email, dp.SoTienCoc,
+        `SELECT dp.MaDP, dp.MaTraCuu, dp.MaPhong, dp.HoTenKhach, dp.SDT, dp.Email,
+                dp.SoTienCocYeuCau AS SoTienCoc,
+                dp.SoTienCocYeuCau,
                 DATE_FORMAT(dp.ThoiGianHetHanGiu, '%Y-%m-%d %H:%i:%s') AS ThoiGianHetHanGiu,
                 p.TenPhong, k.TenKhu, k.MaND AS MaQuanLyKhu
          FROM DatPhong dp
@@ -1051,7 +1109,7 @@ const DatPhongModel = {
         };
       }
 
-      // Xóa các bản ghi GiaoDichDatCoc chưa thành công (TuChoi/ChoXacNhan) trước khi xóa DatPhong
+      // Xóa các bản ghi GiaoDichDatCoc chưa thành công trước khi xóa DatPhong
       await conn.execute(`DELETE FROM GiaoDichDatCoc WHERE MaDP = ?`, [id]);
       const [delRes] = await conn.execute(
         `DELETE FROM DatPhong WHERE MaDP = ? AND TrangThai = 'DaHuy'`,
