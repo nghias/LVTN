@@ -1,12 +1,14 @@
+// client/src/app/chuTro/dienNuoc/giaDienNuoc/page.tsx
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo, FormEvent } from 'react';
-import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
+import BackButton from '@/components/common/BackButton';
 import CurrencyInput from '@/components/common/CurrencyInput';
 import { FormField } from '@/components/common/FormPrimitives';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { useSessionState } from '@/hooks/useSessionState';
 import {
   dienNuocService,
   DienNuocKhuOption,
@@ -55,7 +57,10 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
   const { showSuccess, showError, showConfirm } = useAlertModal();
   const isChuTro = userRole === 'ChuTro';
 
-  const [filterMaKhu, setFilterMaKhu] = useState<string>('ALL');
+  const [filterMaKhu, setFilterMaKhu, isFilterReady] = useSessionState<string>(
+    'filterMaKhu',
+    'ALL'
+  );
   const [khuTroList, setKhuTroList] = useState<DienNuocKhuOption[]>([]);
   const [giaHienTai, setGiaHienTai] = useState<GiaDienNuocItem | null>(null);
   const [lichSuGia, setLichSuGia] = useState<GiaDienNuocItem[]>([]);
@@ -139,8 +144,9 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
   }, [filterMaKhu, isChuTro, editingId, showError]);
 
   useEffect(() => {
+    if (!isFilterReady) return;
     fetchGia();
-  }, [fetchGia]);
+  }, [isFilterReady, fetchGia]);
 
   // Xác định MaGia đang hiệu lực thực tế theo từng phạm vi (Toàn hệ thống / từng cơ sở)
   const effectiveIdByScope = useMemo(() => {
@@ -304,12 +310,11 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
   return (
     <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10">
       <div className="mb-6">
-        <Link
-          href="/chuTro/dienNuoc"
-          className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
-        >
-          ← Quay lại Quản lý Chỉ số điện nước
-        </Link>
+        <BackButton
+          fallbackHref="/chuTro/dienNuoc"
+          label="← Quay lại Quản lý Chỉ số điện nước"
+          className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer bg-transparent border-0 p-0"
+        />
         <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-2 tracking-tight">
           Đơn Giá Điện Nước Đa Cơ Sở
         </h1>

@@ -1,7 +1,7 @@
 // client/src/app/chuTro/khachThue/sua/[maND]/page.tsx
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import KhachThueForm, {
@@ -24,6 +24,14 @@ export default function SuaKhachThuePage() {
   const [initialData, setInitialData] = useState<Partial<KhachThueFormState>>(
     {}
   );
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/khachThue');
+    }
+  }, [router]);
 
   useEffect(() => {
     if (!maND) return;
@@ -52,13 +60,13 @@ export default function SuaKhachThuePage() {
             ? err.message
             : 'Không thể tải thông tin khách thuê'
         );
-        router.push('/chuTro/khachThue');
+        navigateBack();
       } finally {
         setLoading(false);
       }
     };
     fetchDetail();
-  }, [maND, router, showError]);
+  }, [maND, navigateBack, showError]);
 
   return (
     <FormPageLayout
@@ -88,7 +96,7 @@ export default function SuaKhachThuePage() {
                 'Thành công',
                 1.5,
                 () => {
-                  router.push('/chuTro/khachThue');
+                  navigateBack();
                 }
               );
             } catch (err: unknown) {

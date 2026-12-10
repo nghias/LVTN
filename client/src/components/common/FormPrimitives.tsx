@@ -2,7 +2,7 @@
 'use client';
 
 import React, { ReactNode } from 'react';
-import Link from 'next/link';
+import BackButton from './BackButton';
 import { FormError } from '@/utils/formValidation';
 
 interface FormFieldProps {
@@ -51,12 +51,11 @@ export function FormActions({
 }: FormActionsProps) {
   return (
     <div className="pt-4 border-t border-slate-100 flex flex-col-reverse sm:flex-row items-center justify-end gap-3">
-      <Link
-        href={cancelHref}
-        className="w-full sm:w-auto text-center px-6 py-3 rounded-full border border-slate-300 text-slate-700 text-xs font-bold no-underline hover:bg-slate-100 transition"
-      >
-        Hủy
-      </Link>
+      <BackButton
+        fallbackHref={cancelHref}
+        label="Hủy"
+        className="w-full sm:w-auto text-center px-6 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 transition cursor-pointer"
+      />
       <button
         type="submit"
         disabled={submitting}

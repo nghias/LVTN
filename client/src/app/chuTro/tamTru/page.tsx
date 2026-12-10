@@ -6,6 +6,7 @@ import Link from "next/link";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
+import ToKhaiCT01Modal from "@/components/features/tamTru/ToKhaiCT01Modal";
 import {
   tamTruService,
   TamTruItem,
@@ -64,6 +65,7 @@ export default function ChuTroTamTruPage() {
   const [trangThai, setTrangThai] = useState("");
   const [keyword, setKeyword] = useState("");
   const [loading, setLoading] = useState(true);
+  const [itemXuatCT01, setItemXuatCT01] = useState<TamTruItem | null>(null);
 
   const loadData = useCallback(async () => {
     try {
@@ -254,9 +256,9 @@ export default function ChuTroTamTruPage() {
                   Quản Lý Hồ Sơ Tạm Trú (VNeID / CT01)
                 </h1>
                 <p className="mt-1 text-xs text-slate-500">
-                  Quản lý hồ sơ tạm trú nhiều đợt, theo dõi hậu kiểm xóa tạm trú
-                  sau khi thanh lý/chuyển cơ sở và cập nhật chủ hộ khi đổi đại
-                  diện.
+                  Quản lý hồ sơ tạm trú nhiều đợt, xuất Tờ khai CT01, theo dõi
+                  hậu kiểm xóa tạm trú sau khi thanh lý/chuyển cơ sở và cập nhật
+                  chủ hộ khi đổi đại diện.
                 </p>
               </div>
 
@@ -534,6 +536,13 @@ export default function ChuTroTamTruPage() {
                                     Xác nhận đã xóa
                                   </button>
                                 )}
+                                <button
+                                  type="button"
+                                  onClick={() => setItemXuatCT01(item)}
+                                  className="cursor-pointer rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                                >
+                                  CT01
+                                </button>
                                 <Link
                                   href={`/chuTro/tamTru/${item.MaCTHDT}`}
                                   className={`rounded-xl px-3.5 py-1.5 text-xs font-bold no-underline transition ${
@@ -565,6 +574,12 @@ export default function ChuTroTamTruPage() {
               )}
             </div>
           </main>
+
+          <ToKhaiCT01Modal
+            open={Boolean(itemXuatCT01)}
+            thongTin={itemXuatCT01}
+            onClose={() => setItemXuatCT01(null)}
+          />
         </div>
       )}
     </ProtectedRoute>

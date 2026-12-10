@@ -6,6 +6,7 @@ import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { useSessionState } from '@/hooks/useSessionState';
 import { datPhongService } from '@/services/datPhong.service';
 import { DatPhongXoaModal, canDeleteBooking } from './xoa/page';
 
@@ -115,11 +116,18 @@ export default function QuanLyDatPhongPage() {
     daHuy: 0,
   });
 
-  // Bộ lọc
-  const [maKhuFilter, setMaKhuFilter] = useState<string>('ALL');
-  const [trangThaiFilter, setTrangThaiFilter] = useState<string>('ALL');
-  const [keyword, setKeyword] = useState<string>('');
+  // Bộ lọc (lưu tự động theo phiên làm việc)
+  const [maKhuFilter, setMaKhuFilter] = useSessionState<string>(
+    'maKhuFilter',
+    'ALL'
+  );
+  const [trangThaiFilter, setTrangThaiFilter] = useSessionState<string>(
+    'trangThaiFilter',
+    'ALL'
+  );
+  const [keyword, setKeyword, isReady] = useSessionState<string>('keyword', '');
   const [debouncedKeyword, setDebouncedKeyword] = useState<string>('');
+  const [keywordSynced, setKeywordSynced] = useState<boolean>(false);
 
   // Modal xác nhận hoàn cọc
   const [refundTarget, setRefundTarget] = useState<{
@@ -139,9 +147,15 @@ export default function QuanLyDatPhongPage() {
   const [deleteTarget, setDeleteTarget] = useState<DatPhongItem | null>(null);
 
   useEffect(() => {
+    if (!isReady) return;
+    if (!keywordSynced) {
+      setDebouncedKeyword(keyword.trim());
+      setKeywordSynced(true);
+      return;
+    }
     const timer = setTimeout(() => setDebouncedKeyword(keyword.trim()), 300);
     return () => clearTimeout(timer);
-  }, [keyword]);
+  }, [keyword, isReady, keywordSynced]);
 
   const loadData = useCallback(async () => {
     try {
@@ -168,8 +182,9 @@ export default function QuanLyDatPhongPage() {
   }, [maKhuFilter, trangThaiFilter, debouncedKeyword, showError]);
 
   useEffect(() => {
+    if (!isReady || !keywordSynced) return;
     loadData();
-  }, [loadData]);
+  }, [isReady, keywordSynced, loadData]);
 
   const getActualRefundAmount = (item: DatPhongItem) =>
     item.SoTienThucThu && item.SoTienThucThu > 0

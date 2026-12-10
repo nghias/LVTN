@@ -1,3 +1,4 @@
+// client/src/app/chuTro/hopDong/nghiepVu/[maHDT]/page.tsx
 "use client";
 
 import React, { Suspense, useCallback, useEffect, useMemo, useState } from "react";
@@ -9,6 +10,7 @@ import {
   useSearchParams,
 } from "next/navigation";
 import FormPageLayout from "@/components/common/FormPageLayout";
+import BackButton from "@/components/common/BackButton";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { HopDongApiError, hopDongService } from "@/services/hopDong.service";
 import {
@@ -126,6 +128,14 @@ function NoiDungNghiepVuHopDong() {
     searchParams.get("tab") || searchParams.get("action")
   );
   const today = useMemo(() => getTodayYMD(), []);
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(listHref);
+    }
+  }, [router, listHref]);
 
   const [activeTab, setActiveTab] = useState<TabNghiepVuHopDong>(tabFromUrl);
   const [loading, setLoading] = useState<boolean>(true);
@@ -252,7 +262,7 @@ function NoiDungNghiepVuHopDong() {
   const loadData = useCallback(async () => {
     if (!Number.isInteger(maHDT) || maHDT <= 0) {
       showError("Mã hợp đồng không hợp lệ.");
-      router.push(listHref);
+      navigateBack();
       return;
     }
 
@@ -271,11 +281,11 @@ function NoiDungNghiepVuHopDong() {
           ? error.message
           : "Không thể tải thông tin hợp đồng."
       );
-      router.push(listHref);
+      navigateBack();
     } finally {
       setLoading(false);
     }
-  }, [maHDT, initFormFromDetail, showError, router, listHref]);
+  }, [maHDT, initFormFromDetail, showError, navigateBack]);
 
   useEffect(() => {
     loadData();
@@ -481,7 +491,7 @@ function NoiDungNghiepVuHopDong() {
         res.thongBao || "Đã thanh lý hợp đồng và giải phóng phòng thành công!",
         "Thanh lý thành công",
         1.5,
-        () => router.push(listHref)
+        () => navigateBack()
       );
     } catch (error: unknown) {
       if (
@@ -532,7 +542,7 @@ function NoiDungNghiepVuHopDong() {
         res.thongBao || "Gia hạn hợp đồng thành công!",
         "Thành công",
         1.5,
-        () => router.push(listHref)
+        () => navigateBack()
       );
     } catch (error: unknown) {
       showError(
@@ -568,7 +578,7 @@ function NoiDungNghiepVuHopDong() {
         res.thongBao || "Đổi Người đại diện thành công!",
         "Thành công",
         1.5,
-        () => router.push(listHref)
+        () => navigateBack()
       );
     } catch (error: unknown) {
       showError(
@@ -612,7 +622,7 @@ function NoiDungNghiepVuHopDong() {
         res.thongBao || "Chuyển phòng thành công!",
         "Chuyển phòng thành công",
         1.5,
-        () => router.push(listHref)
+        () => navigateBack()
       );
     } catch (error: unknown) {
       showError(
@@ -669,14 +679,14 @@ function NoiDungNghiepVuHopDong() {
                     {dinhDangNgayVN(chiTiet.NgayBD)} →{" "}
                     {dinhDangNgayVN(chiTiet.NgayKT)}
                   </strong>{" "}
-                  • Giá thỏa thuận:{" "}
+                  - Giá thỏa thuận:{" "}
                   <strong className="text-emerald-700">
                     {dinhDangTienVN(
                       chiTiet.GiaPhongThoaThuan ?? chiTiet.GiaPhong
                     )}
                     đ
                   </strong>{" "}
-                  • Tiền cọc:{" "}
+                  - Tiền cọc:{" "}
                   <strong>{dinhDangTienVN(chiTiet.TienCoc)}đ</strong> • Đang ở:{" "}
                   <strong>
                     {thanhVienDangO.length}/{sucChuaToiDa} người
@@ -705,12 +715,11 @@ function NoiDungNghiepVuHopDong() {
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Link
-                    href={listHref}
-                    className="rounded-full border border-teal-300 bg-[#00FFCC] px-5 py-2 text-xs font-bold text-slate-900 no-underline transition hover:bg-[#00e6b8]"
-                  >
-                    Quay lại danh sách Hợp đồng
-                  </Link>
+                  <BackButton
+                    fallbackHref={listHref}
+                    label="Quay lại danh sách Hợp đồng"
+                    className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-5 py-2 text-xs font-bold text-slate-900 transition hover:bg-[#00e6b8]"
+                  />
                   <Link
                     href={`${listHref}/chiTiet?id=${chiTiet.MaHDT}`}
                     className="rounded-full border border-slate-300 bg-white px-5 py-2 text-xs font-bold text-slate-700 no-underline transition hover:bg-slate-100"

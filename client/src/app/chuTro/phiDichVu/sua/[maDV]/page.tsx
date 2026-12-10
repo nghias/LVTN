@@ -1,6 +1,7 @@
+// client/src/app/chuTro/phiDichVu/sua/[maDV]/page.tsx
 'use client';
 
-import React, { useEffect, useState, useMemo, FormEvent } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, FormEvent } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
@@ -41,6 +42,14 @@ export default function SuaPhiDichVuPage() {
   const router = useRouter();
   const maDV = Number(params?.maDV);
   const { showSuccess, showError } = useAlertModal();
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/phiDichVu');
+    }
+  }, [router]);
 
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
   const [scopeValue, setScopeValue] = useState<string>('GLOBAL');
@@ -107,7 +116,7 @@ export default function SuaPhiDichVuPage() {
               'Không có quyền',
               2
             );
-            router.replace('/chuTro/phiDichVu');
+            navigateBack();
             return;
           }
 
@@ -123,7 +132,7 @@ export default function SuaPhiDichVuPage() {
           setTongHopDongLichSu(Number(dv.TongHopDongLichSu) || 0);
         } else {
           showError(detailRes.message || 'Không tìm thấy phí dịch vụ cần sửa');
-          router.replace('/chuTro/phiDichVu');
+          navigateBack();
         }
       } catch {
         showError('Lỗi kết nối khi tải thông tin phí dịch vụ');
@@ -133,7 +142,7 @@ export default function SuaPhiDichVuPage() {
     };
 
     fetchDetail();
-  }, [maDV, router, showError]);
+  }, [maDV, navigateBack, showError]);
 
   const isScopeLocked = tongHopDongLichSu > 0;
 
@@ -163,7 +172,7 @@ export default function SuaPhiDichVuPage() {
           'Thành công',
           1.5,
           () => {
-            router.push('/chuTro/phiDichVu');
+            navigateBack();
           }
         );
       } else {

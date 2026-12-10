@@ -6,11 +6,13 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
+import BackButton from '@/components/common/BackButton';
 import PhatSinhRowsEditor, {
   PhatSinhDraftItem,
   validatePhatSinhRow,
 } from '@/components/hoaDon/PhatSinhRowsEditor';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { useSessionState } from '@/hooks/useSessionState';
 import { FormError, inputErrorClass } from '@/utils/formValidation';
 import {
   hoaDonService,
@@ -39,7 +41,8 @@ function TaoHoaDonThangContent() {
   const [globalError, setGlobalError] = useState<string | null>(null);
   const [attemptedSubmit, setAttemptedSubmit] = useState<boolean>(false);
 
-  const [selectedMaKhu, setSelectedMaKhu] = useState<number>(0);
+  const [selectedMaKhu, setSelectedMaKhu, isFilterReady] =
+    useSessionState<number>('selectedMaKhu', 0);
 
   const [khuTroList, setKhuTroList] = useState<KhuTroOption[]>([]);
   const [danhSachPhong, setDanhSachPhong] = useState<PhongTinhHoaDonPreview[]>(
@@ -59,6 +62,14 @@ function TaoHoaDonThangContent() {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
+
+  const navigateBack = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/hoaDon');
+    }
+  };
 
   const formatVND = (val: number | string) => {
     const num = Math.round(Number(val) || 0);
@@ -100,8 +111,9 @@ function TaoHoaDonThangContent() {
   );
 
   useEffect(() => {
+    if (!isFilterReady) return;
     fetchPreview(thangNam, selectedMaKhu);
-  }, [thangNam, selectedMaKhu, fetchPreview]);
+  }, [thangNam, selectedMaKhu, isFilterReady, fetchPreview]);
 
   const toggleSelectRoom = (maPhong: number) => {
     setGlobalError(null);
@@ -284,7 +296,7 @@ function TaoHoaDonThangContent() {
             if (singleRoomId) {
               fetchPreview(thangNam, selectedMaKhu);
             } else {
-              router.push(`/chuTro/hoaDon?thangNam=${thangNam}`);
+              navigateBack();
             }
           }
         );
@@ -319,12 +331,11 @@ function TaoHoaDonThangContent() {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
-                <Link
-                  href="/chuTro/hoaDon"
-                  className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
-                >
-                  ← Quay lại danh sách Hóa đơn
-                </Link>
+                <BackButton
+                  fallbackHref="/chuTro/hoaDon"
+                  label="← Quay lại danh sách Hóa đơn"
+                  className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer bg-transparent border-0 p-0"
+                />
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-2 tracking-tight">
                   Tạo Hóa Đơn Hàng Tháng Tự Động
                 </h1>

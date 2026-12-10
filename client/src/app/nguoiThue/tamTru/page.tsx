@@ -5,6 +5,7 @@ import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import ToKhaiCT01Modal from '@/components/features/tamTru/ToKhaiCT01Modal';
 import {
   LichSuHoSoTamTruItem,
   tamTruService,
@@ -89,6 +90,9 @@ export default function NguoiThueTamTruPage() {
     Record<number, LichSuHoSoTamTruItem[]>
   >({});
 
+  const [ct01Item, setCt01Item] = useState<TamTruItem | null>(null);
+  const [loadingCt01Id, setLoadingCt01Id] = useState<number | null>(null);
+
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
@@ -130,6 +134,24 @@ export default function NguoiThueTamTruPage() {
     if (!value) return;
     navigator.clipboard.writeText(value);
     showSuccess(`Đã sao chép ${label}: ${value}`, 'Đã sao chép', 1.2);
+  };
+
+  const handleOpenCT01 = async (item: TamTruItem) => {
+    try {
+      setLoadingCt01Id(item.MaCTHDT);
+      const res = await tamTruService.getLichSuHoSo(item.MaCTHDT);
+      if (res.data?.lichSu) {
+        setHistoryMap((prev) => ({
+          ...prev,
+          [item.MaCTHDT]: res.data.lichSu || [],
+        }));
+      }
+      setCt01Item(res.data?.thongTinCuTru || item);
+    } catch {
+      setCt01Item(item);
+    } finally {
+      setLoadingCt01Id(null);
+    }
   };
 
   const toggleLichSuDot = async (maCTHDT: number) => {
@@ -334,7 +356,7 @@ export default function NguoiThueTamTruPage() {
           </p>
           <p className="mt-1 text-xs text-slate-600">
             Hiển thị thông tin địa chỉ & CCCD Chủ trọ để bạn tự gửi hồ sơ trên
-            ứng dụng VNeID.
+            ứng dụng VNeID hoặc xuất Tờ khai CT01.
           </p>
         </button>
       </div>
@@ -584,13 +606,14 @@ export default function NguoiThueTamTruPage() {
                     <b>Tạo mới yêu cầu</b>.
                   </li>
                   <li>
-                    Điền địa chỉ, thời hạn đến ngày{' '}
-                    <b>{formatDateVN(item.NgayKTHopDong)}</b> và thông tin Chủ
-                    trọ ở trên.
+                    Điền địa chỉ tạm trú và thông tin Chủ trọ ở trên (thời hạn
+                    tạm trú tối đa <b>24 tháng</b> — theo hạn hợp đồng hoặc mặc
+                    định <b>2 năm</b> theo Mẫu CT01; nếu trả phòng sớm cần làm
+                    thủ tục xóa/hủy tạm trú).
                   </li>
                   <li>
                     Chọn xác nhận qua VNeID của chủ sở hữu hoặc đính kèm Hợp
-                    đồng thuê phòng → Gửi hồ sơ.
+                    đồng thuê phòng / Tờ khai CT01 → Gửi hồ sơ.
                   </li>
                 </ol>
               </div>
@@ -598,19 +621,32 @@ export default function NguoiThueTamTruPage() {
           </div>
         )}
 
-        {/* Xem lịch sử các đợt tạm trú của lượt cư trú này */}
-        <div className="border-t border-slate-100 pt-2">
-          <button
-            type="button"
-            onClick={() => toggleLichSuDot(item.MaCTHDT)}
-            className="cursor-pointer text-xs font-bold text-teal-700 hover:text-teal-900"
-          >
-            {openHistoryId === item.MaCTHDT
-              ? 'Ẩn lịch sử các đợt tạm trú ▲'
-              : `Xem lịch sử các đợt hồ sơ tạm trú (${
-                  item.SoDotTamTru || 1
-                } đợt) ▼`}
-          </button>
+        {/* Thanh cuối thẻ: Lịch sử các đợt & Xuất Tờ khai CT01 */}
+        <div className="border-t border-slate-100 pt-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => toggleLichSuDot(item.MaCTHDT)}
+              className="cursor-pointer text-xs font-bold text-teal-700 hover:text-teal-900"
+            >
+              {openHistoryId === item.MaCTHDT
+                ? 'Ẩn lịch sử các đợt tạm trú ▲'
+                : `Xem lịch sử các đợt hồ sơ tạm trú (${
+                    item.SoDotTamTru || 1
+                  } đợt) ▼`}
+            </button>
+
+            <button
+              type="button"
+              disabled={loadingCt01Id === item.MaCTHDT}
+              onClick={() => handleOpenCT01(item)}
+              className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8] disabled:opacity-60"
+            >
+              {loadingCt01Id === item.MaCTHDT
+                ? 'Đang tải mẫu CT01...'
+                : 'Xuất Tờ khai CT01'}
+            </button>
+          </div>
 
           {openHistoryId === item.MaCTHDT && (
             <div className="mt-3 space-y-2">
@@ -675,8 +711,8 @@ export default function NguoiThueTamTruPage() {
               </h1>
               <p className="mt-1 text-xs text-slate-500 sm:text-sm">
                 Chọn hình thức nhờ Chủ trọ khai báo hộ hoặc tự thực hiện trên
-                ứng dụng VNeID và theo dõi đầy đủ lịch sử các đợt tạm trú của
-                bạn.
+                ứng dụng VNeID, xuất Tờ khai CT01 và theo dõi đầy đủ lịch sử các
+                đợt tạm trú của bạn.
               </p>
             </div>
 
@@ -728,6 +764,12 @@ export default function NguoiThueTamTruPage() {
               </div>
             )}
           </main>
+
+          <ToKhaiCT01Modal
+            open={Boolean(ct01Item)}
+            thongTin={ct01Item}
+            onClose={() => setCt01Item(null)}
+          />
         </div>
       )}
     </ProtectedRoute>

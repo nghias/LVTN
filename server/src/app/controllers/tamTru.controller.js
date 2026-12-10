@@ -63,6 +63,16 @@ const sanitizeNote = (val, maxLen = 255) => {
   return clean || null;
 };
 
+// Cộng tròn 24 tháng (2 năm) theo lịch thuần YYYY-MM-DD (xử lý an toàn ngày 29/02 năm nhuận)
+const add24MonthsVN = (ngayBD) => {
+  const [y, m, d] = String(ngayBD).slice(0, 10).split('-').map(Number);
+  const target = new Date(Date.UTC(y + 2, m - 1, d));
+  if (target.getUTCMonth() !== m - 1) {
+    target.setUTCDate(0);
+  }
+  return target.toISOString().slice(0, 10);
+};
+
 const getPriorityRank = (item) => {
   if (item.CanHuyTamTru) return 0;
   if (item.TamTru === 'DangCho' || item.CanCapNhatChuHo) return 1;
@@ -87,7 +97,12 @@ async function resolveRecord({ maCTHDT = null, maHDT = null, maND = null }) {
   }
   const idHDT = Number(maHDT);
   const idND = Number(maND);
-  if (Number.isInteger(idHDT) && idHDT > 0 && Number.isInteger(idND) && idND > 0) {
+  if (
+    Number.isInteger(idHDT) &&
+    idHDT > 0 &&
+    Number.isInteger(idND) &&
+    idND > 0
+  ) {
     return TamTruModel.getOne(idHDT, idND);
   }
   return null;
@@ -117,6 +132,11 @@ const TamTruController = {
         ...row,
         CoTamTruKyTruoc: Boolean(row.CoTamTruKyTruoc),
         DaDoiDaiDien: Boolean(row.DaDoiDaiDien),
+        CCCD: safeDecrypt(row.CCCD),
+        SDT: safeDecrypt(row.SDT),
+        Email: safeDecrypt(row.Email),
+        NoiCap: safeDecrypt(row.NoiCap),
+        DiaChiThuongTru: safeDecrypt(row.DiaChiThuongTru),
         SDTQuanLy: safeDecrypt(row.SDTQuanLy),
         ...computeTamTruDerived(row, todayVN),
       }));
@@ -159,7 +179,7 @@ const TamTruController = {
     }
   },
 
-  // 2. [GET] /api/tam-tru/lich-su/:maCTHDT (Xem trọn bộ lịch sử nhiều đợt HoSoTamTru của 1 lượt cư trú)
+  // 2. [GET] /api/tam-tru/lich-su/:maCTHDT (Xem trọn bộ lịch sử nhiều đợt HoSoTamTru & thành viên cùng phòng cho CT01)
   getLichSuHoSo: async (req, res) => {
     try {
       const { maND: currentMaND, quyen } = extractAuthUser(req);
@@ -217,7 +237,18 @@ const TamTruController = {
       }
 
       const todayVN = getTodayVN();
-      const lichSu = await TamTruModel.getLichSuByMaCTHDT(maCTHDT);
+      const [lichSu, thanhVienRaw] = await Promise.all([
+        TamTruModel.getLichSuByMaCTHDT(maCTHDT),
+        TamTruModel.getThanhVienCungPhong(record.MaHDT),
+      ]);
+
+      const thanhVienCungPhong = (thanhVienRaw || []).map((tv) => ({
+        ...tv,
+        CCCD: safeDecrypt(tv.CCCD),
+        SDT: safeDecrypt(tv.SDT),
+        Email: safeDecrypt(tv.Email),
+        DiaChiThuongTru: safeDecrypt(tv.DiaChiThuongTru),
+      }));
 
       return res.status(200).json({
         success: true,
@@ -226,11 +257,13 @@ const TamTruController = {
             ...record,
             CCCD: safeDecrypt(record.CCCD),
             SDT: safeDecrypt(record.SDT),
+            Email: safeDecrypt(record.Email),
             NoiCap: safeDecrypt(record.NoiCap),
             DiaChiThuongTru: safeDecrypt(record.DiaChiThuongTru),
             ...computeTamTruDerived(record, todayVN),
           },
           lichSu,
+          thanhVienCungPhong,
         },
       });
     } catch (error) {
@@ -424,6 +457,7 @@ const TamTruController = {
           DaDoiDaiDien: Boolean(row.DaDoiDaiDien),
           CCCD: safeDecrypt(row.CCCD),
           SDT: safeDecrypt(row.SDT),
+          Email: safeDecrypt(row.Email),
           NoiCap: safeDecrypt(row.NoiCap),
           DiaChiThuongTru: safeDecrypt(row.DiaChiThuongTru),
           ...computeTamTruDerived(row, todayVN),
@@ -525,7 +559,8 @@ const TamTruController = {
     }
   },
 
-  // 5. [PATCH] /api/tam-tru/xac-nhan (Chủ trọ / Quản lý xác nhận hoàn tất tạm trú / gia hạn / cập nhật CT01)
+  // 5. [PATCH] /api/tam-tru/xac-nhan
+  // Thời hạn linh động: chấp nhận ngày kết thúc <= 24 tháng (VD: 1 năm theo hợp đồng); nếu bỏ trống tự tính mặc định 2 năm (CT01)
   xacNhanDaTamTru: async (req, res) => {
     try {
       const { maND: currentMaND, quyen } = extractAuthUser(req);
@@ -548,29 +583,45 @@ const TamTruController = {
           Number.isInteger(maND) &&
           maND > 0);
 
-      if (!hasValidKey || !ngayBDTamTru || !ngayKTTamTru) {
+      if (!hasValidKey || !ngayBDTamTru) {
         return res.status(400).json({
           success: false,
-          message:
-            'Vui lòng nhập đầy đủ thông tin, ngày bắt đầu và ngày kết thúc tạm trú.',
+          message: 'Vui lòng nhập đầy đủ thông tin và ngày bắt đầu tạm trú.',
         });
       }
 
-      if (!isValidDateStr(ngayBDTamTru) || !isValidDateStr(ngayKTTamTru)) {
+      if (!isValidDateStr(ngayBDTamTru)) {
         return res.status(400).json({
           success: false,
-          message: 'Định dạng ngày tạm trú không hợp lệ (YYYY-MM-DD).',
+          message: 'Định dạng ngày bắt đầu tạm trú không hợp lệ (YYYY-MM-DD).',
         });
       }
 
-      if (ngayKTTamTru <= ngayBDTamTru) {
+      // Linh động: nếu không truyền ngày kết thúc -> mặc định tròn 2 năm (24 tháng) theo tờ khai CT01
+      const hasExplicitEnd =
+        ngayKTTamTru !== undefined &&
+        ngayKTTamTru !== null &&
+        String(ngayKTTamTru).trim() !== '';
+
+      const resolvedNgayKTTamTru = hasExplicitEnd
+        ? String(ngayKTTamTru).trim()
+        : add24MonthsVN(ngayBDTamTru);
+
+      if (!isValidDateStr(resolvedNgayKTTamTru)) {
+        return res.status(400).json({
+          success: false,
+          message: 'Định dạng ngày hết hạn tạm trú không hợp lệ (YYYY-MM-DD).',
+        });
+      }
+
+      if (resolvedNgayKTTamTru <= ngayBDTamTru) {
         return res.status(400).json({
           success: false,
           message: 'Ngày hết hạn tạm trú phải lớn hơn ngày bắt đầu.',
         });
       }
 
-      if (vuotQua24Thang(ngayBDTamTru, ngayKTTamTru)) {
+      if (vuotQua24Thang(ngayBDTamTru, resolvedNgayKTTamTru)) {
         return res.status(400).json({
           success: false,
           message:
@@ -579,7 +630,7 @@ const TamTruController = {
       }
 
       const todayVN = getTodayVN();
-      if (ngayKTTamTru < todayVN) {
+      if (resolvedNgayKTTamTru < todayVN) {
         return res.status(400).json({
           success: false,
           message: 'Ngày hết hạn tạm trú không được nhỏ hơn ngày hiện tại.',
@@ -662,7 +713,7 @@ const TamTruController = {
         record.MaHDT,
         record.MaND,
         ngayBDTamTru,
-        ngayKTTamTru,
+        resolvedNgayKTTamTru,
         hinhThuc || null,
         laGiaHan,
         {
@@ -682,7 +733,7 @@ const TamTruController = {
           ndGui: currentMaND,
           dsNdNhan: [record.MaND],
           tieuDe: `[Tạm trú] Đã hoàn tất ${nhan} phòng ${record.TenPhong}`,
-          noiDung: `Hồ sơ ${nhan} của bạn tại phòng ${record.TenPhong} (${record.TenKhu}, HĐ #${record.MaHDT}) đã được xác nhận thành công, có hiệu lực từ ${ngayBDTamTru} đến ${ngayKTTamTru}.`,
+          noiDung: `Hồ sơ ${nhan} của bạn tại phòng ${record.TenPhong} (${record.TenKhu}, HĐ #${record.MaHDT}) đã được xác nhận thành công, có hiệu lực từ ${ngayBDTamTru} đến ${resolvedNgayKTTamTru}.`,
         });
         if (notiRes) {
           emitThongBaoMoi(notiRes.dsNguoiNhan, notiRes.thongBao);

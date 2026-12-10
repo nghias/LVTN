@@ -1,6 +1,7 @@
+// client/src/app/chuTro/khuTro/them/page.tsx
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import KhuTroForm from '@/components/phongTro/khuTro/KhuTroForm';
@@ -13,6 +14,14 @@ export default function ThemKhuTroPage() {
   const { showSuccess, showError } = useAlertModal();
   const [quanLyList, setQuanLyList] = useState<QuanLyUserItem[]>([]);
   const [submitting, setSubmitting] = useState(false);
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/khuTro');
+    }
+  }, [router]);
 
   useEffect(() => {
     KhuTroService.getDanhSachQuanLy()
@@ -50,7 +59,7 @@ export default function ThemKhuTroPage() {
                 'Thành công',
                 1.5,
                 () => {
-                  router.push('/chuTro/khuTro');
+                  navigateBack();
                 }
               );
             } catch (err: unknown) {

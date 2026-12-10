@@ -48,6 +48,14 @@ export default function SuaHoaDonPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+  const navigateBack = (fallback = '/chuTro/hoaDon') => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(fallback);
+    }
+  };
+
   const soDienCu = Number(detail?.SoDienCu) || 0;
   const soNuocCu = Number(detail?.SoNuocCu) || 0;
   const giaDien = Math.round(Number(detail?.GiaDien) || 0);
@@ -119,7 +127,7 @@ export default function SuaHoaDonPage() {
           );
         } else {
           showError(res.message || 'Không tìm thấy thông tin hóa đơn cần sửa.');
-          router.push('/chuTro/hoaDon');
+          navigateBack();
         }
       } catch {
         if (isMounted) showError('Không thể tải dữ liệu hóa đơn.');
@@ -227,7 +235,7 @@ export default function SuaHoaDonPage() {
           'Thành công',
           1.5,
           () => {
-            router.push(`/chuTro/hoaDon/chiTiet/${maHD}`);
+            navigateBack(`/chuTro/hoaDon/chiTiet/${maHD}`);
           }
         );
       } else if (res.status === 409) {

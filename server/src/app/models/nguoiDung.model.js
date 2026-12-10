@@ -25,9 +25,10 @@ const buildEncryptedPiiParams = (data = {}) => {
   return {
     HoTen: data.HoTen ? String(data.HoTen).trim() : '',
     GioiTinh: normalizedGender,
-    NamSinh: data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
-      ? Number(data.NamSinh)
-      : null,
+    NamSinh:
+      data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
+        ? Number(data.NamSinh)
+        : null,
     CCCD: cleanCCCD ? encryptAES(cleanCCCD) : null,
     CCCDHash: hashPII(cleanCCCD, 'cccd'),
     NgayCap: data.NgayCap || null,
@@ -41,38 +42,41 @@ const buildEncryptedPiiParams = (data = {}) => {
   };
 };
 
-// Đếm số lượng bản ghi đang tham chiếu tới NguoiDung trên đủ 7 bảng nghiệp vụ
+// Chỉ đếm các dữ liệu QUAN TRỌNG cần bảo toàn đối soát (Hợp đồng, Cơ sở, Tài chính, Thẻ RFID đang dùng / có lịch sử quẹt)
+// Thông báo và dữ liệu phụ sẽ được dọn tự động trong safeDeleteUser
 const countLinkedReferencesWithExecutor = async (maND, executor = db) => {
   const id = Number(maND);
   const sql = `
     SELECT
       (SELECT COUNT(*) FROM KhuTro WHERE MaND = ?) AS khuTro,
       (SELECT COUNT(*) FROM ChiTietHopDongThue WHERE MaND = ?) AS hopDongThue,
-      (SELECT COUNT(*) FROM TheRaVao WHERE MaND = ?) AS theRaVao,
-      (SELECT COUNT(*) FROM ThongBao WHERE NDGui = ?) AS thongBaoGui,
-      (SELECT COUNT(*) FROM NhanThongBao WHERE NDNhan = ?) AS thongBaoNhan,
+      (
+        SELECT COUNT(*)
+        FROM TheRaVao t
+        WHERE t.MaND = ?
+          AND (
+            t.TrangThai = 'HoatDong'
+            OR EXISTS (SELECT 1 FROM LichSuThe ls WHERE ls.MaThe = t.MaThe)
+          )
+      ) AS theRaVao,
       (SELECT COUNT(*) FROM GiaoDichDatCoc WHERE NguoiXuLy = ?) AS giaoDichDatCoc,
       (SELECT COUNT(*) FROM ThanhToan WHERE NguoiXacNhan = ?) AS thanhToanXacNhan
   `;
-  const [rows] = await executor.execute(sql, [id, id, id, id, id, id, id]);
+  const [rows] = await executor.execute(sql, [id, id, id, id, id]);
   const row = rows[0] || {};
 
   const counts = {
     khuTro: Number(row.khuTro || 0),
     hopDongThue: Number(row.hopDongThue || 0),
     theRaVao: Number(row.theRaVao || 0),
-    thongBaoGui: Number(row.thongBaoGui || 0),
-    thongBaoNhan: Number(row.thongBaoNhan || 0),
     giaoDichDatCoc: Number(row.giaoDichDatCoc || 0),
     thanhToanXacNhan: Number(row.thanhToanXacNhan || 0),
   };
 
   const labelMap = [
-    ['khuTro', 'cơ sở/khu trọ đang phụ trách'],
     ['hopDongThue', 'hợp đồng thuê phòng'],
-    ['theRaVao', 'thẻ ra vào'],
-    ['thongBaoGui', 'thông báo đã gửi'],
-    ['thongBaoNhan', 'thông báo đã nhận'],
+    ['khuTro', 'cơ sở/khu trọ đang phụ trách'],
+    ['theRaVao', 'thẻ ra vào RFID đang hoạt động hoặc đã có lịch sử quẹt thẻ'],
     ['giaoDichDatCoc', 'giao dịch đặt cọc đã xử lý'],
     ['thanhToanXacNhan', 'giao dịch thanh toán đã xác nhận'],
   ];
@@ -388,7 +392,12 @@ const NguoiDungModel = {
       );
 
       await conn.commit();
-      return { MaND: newMaND, TenTK: generatedTenTK, Quyen: roleToSave, TrangThai: statusToSave };
+      return {
+        MaND: newMaND,
+        TenTK: generatedTenTK,
+        Quyen: roleToSave,
+        TrangThai: statusToSave,
+      };
     } catch (err) {
       await conn.rollback();
       throw err;
@@ -526,7 +535,7 @@ const NguoiDungModel = {
     return rows.length > 0;
   },
 
-  // 12. Đếm dữ liệu liên quan trên 7 bảng nghiệp vụ (phục vụ kiểm tra trước khi xóa)
+  // 12. Đếm dữ liệu QUAN TRỌNG đang liên kết tới tài khoản (phục vụ kiểm tra trước khi xóa)
   countLinkedReferences: async (maND, conn = null) => {
     return countLinkedReferencesWithExecutor(maND, conn || db);
   },
@@ -554,10 +563,11 @@ const NguoiDungModel = {
     return result.affectedRows > 0;
   },
 
-  // 15. XÓA AN TOÀN CÓ KIỂM TRA RÀNG BUỘC (Safe Referential-Check Delete)
-  // Khóa dòng bằng SELECT ... FOR UPDATE trong Transaction, kiểm tra đủ 7 bảng liên quan:
-  // - Dính >= 1 bảng -> rollback & trả thông tin để Controller phản hồi 409 Conflict
-  // - Sạch ràng buộc -> xóa ThongTinThanhToan (nếu có) -> ThongTinCaNhan -> NguoiDung trong cùng Transaction
+  // 15. XÓA AN TOÀN CÓ PHÂN LOẠI RÀNG BUỘC (Safe Referential-Check Delete)
+  // - Dính dữ liệu QUAN TRỌNG (Hợp đồng, Cơ sở quản lý, Thanh toán/Cọc đối soát, Thẻ RFID đang dùng hoặc có lịch sử quẹt)
+  //   -> rollback & trả conflict (409) gợi ý chuyển sang NgungHoatDong
+  // - Không dính dữ liệu quan trọng -> tự động dọn sạch dữ liệu phụ (Thông báo gửi/nhận, thông báo mồ côi, thẻ RFID chưa dùng,
+  //   ThongTinThanhToan, ThongTinCaNhan) rồi xóa NguoiDung trong cùng Transaction
   safeDeleteUser: async (maND, { allowedRoles = ['KhachThue', 'QuanLy'] } = {}) => {
     const id = Number(maND);
     const conn = await db.getConnection();
@@ -595,7 +605,8 @@ const NguoiDungModel = {
         };
       }
 
-      const { hasLinks, counts, linkedItems } = await countLinkedReferencesWithExecutor(id, conn);
+      const { hasLinks, counts, linkedItems } =
+        await countLinkedReferencesWithExecutor(id, conn);
 
       if (hasLinks) {
         await conn.rollback();
@@ -605,20 +616,111 @@ const NguoiDungModel = {
           user: targetUser,
           counts,
           linkedItems,
-          message: `Không thể xóa tài khoản vì đang liên kết với dữ liệu nghiệp vụ (${linkedItems.join(', ')}). Vui lòng chuyển trạng thái tài khoản sang Bị khóa hoặc Ngừng hoạt động thay vì xóa.`,
+          message: `Không thể xóa vĩnh viễn tài khoản vì đã phát sinh dữ liệu quan trọng (${linkedItems.join(', ')}). Vui lòng chuyển trạng thái tài khoản sang Ngừng hoạt động thay vì xóa.`,
         };
       }
 
-      // Sạch toàn bộ 7 bảng liên quan -> xóa tuần tự bảng phụ thuộc 1-1 rồi xóa NguoiDung
+      // Tự động dọn sạch các bảng phụ không quan trọng (Thông báo gửi/nhận, thông báo mồ côi, thẻ nháp chưa dùng)
+      const [[sentTbRows], [receivedTbRows]] = await Promise.all([
+        conn.execute(`SELECT MaTB FROM ThongBao WHERE NDGui = ?`, [id]),
+        conn.execute(
+          `SELECT DISTINCT MaTB FROM NhanThongBao WHERE NDNhan = ?`,
+          [id]
+        ),
+      ]);
+
+      const sentTbIds = sentTbRows
+        .map((r) => Number(r.MaTB))
+        .filter((n) => Number.isInteger(n) && n > 0);
+      const receivedTbIds = receivedTbRows
+        .map((r) => Number(r.MaTB))
+        .filter((n) => Number.isInteger(n) && n > 0);
+
+      // 1) Xóa lượt nhận thông báo của tài khoản này
+      const [delNhanRes] = await conn.execute(
+        `DELETE FROM NhanThongBao WHERE NDNhan = ?`,
+        [id]
+      );
+
+      // 2) Xóa thông báo do tài khoản này gửi (gỡ MaTBGoc và NhanThongBao trước để không lỗi FK)
+      if (sentTbIds.length > 0) {
+        const sentPlaceholders = sentTbIds.map(() => '?').join(',');
+        await conn.execute(
+          `UPDATE ThongBao SET MaTBGoc = NULL WHERE MaTBGoc IN (${sentPlaceholders})`,
+          sentTbIds
+        );
+        await conn.execute(
+          `DELETE FROM NhanThongBao WHERE MaTB IN (${sentPlaceholders})`,
+          sentTbIds
+        );
+        await conn.execute(
+          `DELETE FROM ThongBao WHERE MaTB IN (${sentPlaceholders})`,
+          sentTbIds
+        );
+      }
+
+      // 3) Dọn các thông báo bị mồ côi (0 người nhận còn lại sau khi xóa NhanThongBao của tài khoản này)
+      const sentSet = new Set(sentTbIds);
+      const candidateOrphanIds = receivedTbIds.filter(
+        (tbId) => !sentSet.has(tbId)
+      );
+      let orphanDeletedCount = 0;
+
+      if (candidateOrphanIds.length > 0) {
+        const candPlaceholders = candidateOrphanIds.map(() => '?').join(',');
+        const [orphanRows] = await conn.execute(
+          `SELECT tb.MaTB
+           FROM ThongBao tb
+           LEFT JOIN NhanThongBao ntb ON tb.MaTB = ntb.MaTB
+           WHERE tb.MaTB IN (${candPlaceholders})
+           GROUP BY tb.MaTB
+           HAVING COUNT(ntb.NDNhan) = 0`,
+          candidateOrphanIds
+        );
+
+        const orphanIds = orphanRows
+          .map((r) => Number(r.MaTB))
+          .filter((n) => Number.isInteger(n) && n > 0);
+
+        if (orphanIds.length > 0) {
+          const orphanPlaceholders = orphanIds.map(() => '?').join(',');
+          await conn.execute(
+            `UPDATE ThongBao SET MaTBGoc = NULL WHERE MaTBGoc IN (${orphanPlaceholders})`,
+            orphanIds
+          );
+          const [delOrphanRes] = await conn.execute(
+            `DELETE FROM ThongBao WHERE MaTB IN (${orphanPlaceholders})`,
+            orphanIds
+          );
+          orphanDeletedCount = delOrphanRes.affectedRows || 0;
+        }
+      }
+
+      // 4) Xóa thẻ RFID chưa từng quẹt & đã khóa/ngừng hoạt động (nếu có)
+      const [delTheRes] = await conn.execute(
+        `DELETE FROM TheRaVao WHERE MaND = ?`,
+        [id]
+      );
+
+      // 5) Xóa các bảng phụ thuộc 1-1 rồi xóa NguoiDung
       await conn.execute(`DELETE FROM ThongTinThanhToan WHERE MaND = ?`, [id]);
       await conn.execute(`DELETE FROM ThongTinCaNhan WHERE MaND = ?`, [id]);
-      const [deleteRes] = await conn.execute(`DELETE FROM NguoiDung WHERE MaND = ?`, [id]);
+      const [deleteRes] = await conn.execute(
+        `DELETE FROM NguoiDung WHERE MaND = ?`,
+        [id]
+      );
 
       await conn.commit();
 
       return {
         deleted: deleteRes.affectedRows > 0,
         user: targetUser,
+        cleaned: {
+          nhanThongBao: delNhanRes.affectedRows || 0,
+          thongBaoGui: sentTbIds.length,
+          thongBaoMoCoi: orphanDeletedCount,
+          theRaVaoKhongDung: delTheRes.affectedRows || 0,
+        },
       };
     } catch (err) {
       await conn.rollback();

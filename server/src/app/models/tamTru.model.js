@@ -29,7 +29,14 @@ const safeDecrypt = (value) => {
 const decryptTamTruRow = (row) => {
   if (!row || typeof row !== 'object') return row;
   const out = { ...row };
-  for (const field of ['CCCD', 'NoiCap', 'SDT', 'DiaChiThuongTru', 'SDTQuanLy']) {
+  for (const field of [
+    'CCCD',
+    'NoiCap',
+    'SDT',
+    'Email',
+    'DiaChiThuongTru',
+    'SDTQuanLy',
+  ]) {
     if (field in out && out[field]) {
       out[field] = safeDecrypt(out[field]);
     }
@@ -157,7 +164,38 @@ const TamTruModel = {
     return rows.map((r) => ({ ...r, DangMo: Boolean(r.DangMo) }));
   },
 
-  // 0b. Lấy hồ sơ đang mở hiện tại (HoSoMoKey IS NOT NULL) của 1 MaCTHDT
+  // 0b. Lấy danh sách thành viên cùng hợp đồng (phục vụ tự điền Mục 11-13 Chủ hộ và Mục 15 Tờ khai CT01)
+  getThanhVienCungPhong: async (maHDT, conn = db) => {
+    const [rows] = await conn.execute(
+      `SELECT
+         ct.MaCTHDT,
+         ct.MaHDT,
+         ct.MaND,
+         ct.VaiTro,
+         DATE_FORMAT(ct.NgayVao, '%Y-%m-%d') AS NgayVao,
+         DATE_FORMAT(ct.NgayDi, '%Y-%m-%d') AS NgayDi,
+         COALESCE(tt.HoTen, nd.TenTK) AS HoTen,
+         tt.GioiTinh,
+         tt.NamSinh,
+         tt.CCCD,
+         tt.SDT,
+         tt.Email,
+         tt.DiaChi AS DiaChiThuongTru,
+         tt.NgheNghiep
+       FROM ChiTietHopDongThue ct
+       INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
+       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+       WHERE ct.MaHDT = ?
+       ORDER BY
+         CASE WHEN ct.VaiTro = 'DaiDien' THEN 0 ELSE 1 END ASC,
+         (ct.NgayDi IS NULL) DESC,
+         ct.MaCTHDT ASC`,
+      [Number(maHDT)]
+    );
+    return rows.map(decryptTamTruRow);
+  },
+
+  // 0c. Lấy hồ sơ đang mở hiện tại (HoSoMoKey IS NOT NULL) của 1 MaCTHDT
   getOpenByMaCTHDT: async (maCTHDT, conn = db, { forUpdate = false } = {}) => {
     const lockSql = forUpdate ? 'FOR UPDATE' : '';
     const [rows] = await conn.execute(
@@ -178,7 +216,7 @@ const TamTruModel = {
     return rows[0] || null;
   },
 
-  // 0c. Tạo hồ sơ tạm trú mới cho 1 MaCTHDT
+  // 0d. Tạo hồ sơ tạm trú mới cho 1 MaCTHDT
   createHoSo: async (
     {
       MaCTHDT,
@@ -205,7 +243,7 @@ const TamTruModel = {
     return result.insertId;
   },
 
-  // 0d. Đóng hồ sơ đang mở của MaCTHDT sang trạng thái đóng (DaChuyenTiep | DaHuyTamTru | DaKetThuc)
+  // 0e. Đóng hồ sơ đang mở của MaCTHDT sang trạng thái đóng (DaChuyenTiep | DaHuyTamTru | DaKetThuc)
   dongHoSoMoByMaCTHDT: async (
     maCTHDT,
     closedStatus = 'DaKetThuc',
@@ -222,7 +260,7 @@ const TamTruModel = {
     return result.affectedRows;
   },
 
-  // 0e. Quy tắc V2 "Đóng HĐ TRƯỚC -> Theo dõi Xóa Tạm trú SAU":
+  // 0f. Quy tắc V2 "Đóng HĐ TRƯỚC -> Theo dõi Xóa Tạm trú SAU":
   // Gọi sau khi thành viên rời phòng / thanh lý HĐ / chuyển sang cơ sở khác
   xuLySauKhiRoiPhong: async (
     maCTHDT,
@@ -299,7 +337,7 @@ const TamTruModel = {
     };
   },
 
-  // 0f. Kế thừa / chuyển tiếp HoSoTamTru khi nối chuỗi hợp đồng (GiaHan | DoiDaiDien | ChuyenPhong)
+  // 0g. Kế thừa / chuyển tiếp HoSoTamTru khi nối chuỗi hợp đồng (GiaHan | DoiDaiDien | ChuyenPhong)
   keThuaHoSoKhiNoiChuoi: async (
     {
       oldMaCTHDT,
@@ -469,7 +507,9 @@ const TamTruModel = {
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap,
         tt.SDT,
-        tt.DiaChi AS DiaChiThuongTru
+        tt.Email,
+        tt.DiaChi AS DiaChiThuongTru,
+        tt.NgheNghiep
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hd ON ct.MaHDT = hd.MaHDT
       INNER JOIN Phong p ON hd.MaPhong = p.MaPhong
@@ -507,7 +547,7 @@ const TamTruModel = {
     return rows.map(decryptTamTruRow);
   },
 
-  // 2. Lấy danh sách tạm trú của bản thân Người thuê
+  // 2. Lấy danh sách tạm trú của bản thân Người thuê (kèm thông tin cá nhân để tự xuất Tờ khai CT01)
   getCuaNguoiThue: async (maND) => {
     const sql = `
       SELECT
@@ -541,11 +581,23 @@ const TamTruModel = {
         k.DiaChi AS DiaChiKhu,
         k.MaND AS MaQuanLyKhu,
         COALESCE(ttql.HoTen, ndql.TenTK) AS TenQuanLy,
-        ttql.SDT AS SDTQuanLy
+        ttql.SDT AS SDTQuanLy,
+        COALESCE(tt.HoTen, nd.TenTK) AS HoTen,
+        tt.GioiTinh,
+        tt.NamSinh,
+        tt.CCCD,
+        DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
+        tt.NoiCap,
+        tt.SDT,
+        tt.Email,
+        tt.DiaChi AS DiaChiThuongTru,
+        tt.NgheNghiep
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hd ON ct.MaHDT = hd.MaHDT
       INNER JOIN Phong p ON hd.MaPhong = p.MaPhong
       INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
+      INNER JOIN NguoiDung nd ON ct.MaND = nd.MaND
+      LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
       LEFT JOIN NguoiDung ndql ON k.MaND = ndql.MaND
       LEFT JOIN ThongTinCaNhan ttql ON k.MaND = ttql.MaND
       ${LATEST_HSTT_SUBQUERY}
@@ -602,7 +654,9 @@ const TamTruModel = {
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap,
         tt.SDT,
-        tt.DiaChi AS DiaChiThuongTru
+        tt.Email,
+        tt.DiaChi AS DiaChiThuongTru,
+        tt.NgheNghiep
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hd ON ct.MaHDT = hd.MaHDT
       INNER JOIN Phong p ON hd.MaPhong = p.MaPhong

@@ -1,3 +1,4 @@
+// client/src/app/chuTro/khuTro/page.tsx
 'use client';
 
 import { useEffect, useState, useCallback } from 'react';
@@ -5,6 +6,7 @@ import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { useSessionState } from '@/hooks/useSessionState';
 import {
   KhuTroService,
   SafeDeleteConflictError,
@@ -21,9 +23,12 @@ type StatusFilter = 'ALL' | KhuTroStatus;
 export default function QuanLyKhuTroPage() {
   const { showSuccess, showError, showConfirm } = useAlertModal();
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  // Bộ lọc lưu tự động theo phiên làm việc
+  const [statusFilter, setStatusFilter, isReady] =
+    useSessionState<StatusFilter>('statusFilter', 'ALL');
+  const [keyword, setKeyword] = useSessionState<string>('keyword', '');
+
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
-  const [keyword, setKeyword] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
 
   const [editingPassMaKhu, setEditingPassMaKhu] = useState<number | null>(null);
@@ -51,10 +56,11 @@ export default function QuanLyKhuTroPage() {
   }, [statusFilter, showError]);
 
   useEffect(() => {
+    if (!isReady) return;
     setEditingPassMaKhu(null);
     setNewPassword('');
     fetchKhuTroList();
-  }, [fetchKhuTroList]);
+  }, [isReady, fetchKhuTroList]);
 
   const filteredList = khuTroList.filter((k) => {
     if (!keyword.trim()) return true;

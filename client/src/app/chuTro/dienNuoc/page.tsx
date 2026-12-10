@@ -2,10 +2,15 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import {
+  useSessionState,
+  hasPageSessionFilters,
+  clearPageSessionFilters,
+} from '@/hooks/useSessionState';
 import {
   dienNuocService,
   DienNuocKhuOption,
@@ -61,6 +66,7 @@ const getLoaiChiSoMeta = (loai?: LoaiChiSo | string) => {
 
 export default function QuanLyDienNuocPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const { showConfirm, showSuccess, showError } = useAlertModal();
 
   const [danhSach, setDanhSach] = useState<ChiSoDienNuocItem[]>([]);
@@ -70,13 +76,28 @@ export default function QuanLyDienNuocPage() {
   const [giaHienTai, setGiaHienTai] =
     useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
-  const [selectedMaKhu, setSelectedMaKhu] = useState<string>('');
-  const [selectedMaPhong, setSelectedMaPhong] = useState<string>('');
-  const [selectedLoaiChiSo, setSelectedLoaiChiSo] = useState<string>('');
-  const [thangNam, setThangNam] = useState<string>(() =>
+  // Bộ lọc lưu theo phiên làm việc
+  const [selectedMaKhu, setSelectedMaKhu] = useSessionState<string>(
+    'selectedMaKhu',
+    ''
+  );
+  const [selectedMaPhong, setSelectedMaPhong] = useSessionState<string>(
+    'selectedMaPhong',
+    ''
+  );
+  const [selectedLoaiChiSo, setSelectedLoaiChiSo] = useSessionState<string>(
+    'selectedLoaiChiSo',
+    ''
+  );
+  const [thangNam, setThangNam] = useSessionState<string>(
+    'thangNam',
     getCurrentMonthLocal()
   );
-  const [search, setSearch] = useState<string>('');
+  const [search, setSearch] = useSessionState<string>('search', '');
+  const [isViewAll, setIsViewAll, isReady] = useSessionState<boolean>(
+    'isViewAll',
+    false
+  );
   const [loading, setLoading] = useState<boolean>(true);
 
   const formatVND = (val: number | string) => {
@@ -104,7 +125,12 @@ export default function QuanLyDienNuocPage() {
       const res = await dienNuocService.getList({
         maKhu: filters?.maKhu ?? selectedMaKhu,
         maPhong: filters?.maPhong ?? selectedMaPhong,
-        thangNam: filters?.thangNam ?? thangNam,
+        thangNam:
+          filters?.thangNam !== undefined
+            ? filters.thangNam
+            : isViewAll
+              ? ''
+              : thangNam,
         loaiChiSo: filters?.loaiChiSo ?? selectedLoaiChiSo,
         search: filters?.search ?? search,
       });
@@ -124,7 +150,7 @@ export default function QuanLyDienNuocPage() {
     }
   };
 
-  // Khi mới vào trang: Tự động lấy tháng mới nhất có dữ liệu và lọc theo tháng đó
+  // Khi mới vào trang (chưa có lọc cũ): Tự động lấy tháng mới nhất có dữ liệu và lọc theo tháng đó
   const initLatestMonthData = async (maKhuFilter = '') => {
     try {
       setLoading(true);
@@ -168,9 +194,20 @@ export default function QuanLyDienNuocPage() {
   };
 
   useEffect(() => {
-    initLatestMonthData('');
+    if (!isReady) return;
+    if (hasPageSessionFilters(pathname)) {
+      fetchDanhSach({
+        maKhu: selectedMaKhu,
+        maPhong: selectedMaPhong,
+        thangNam: isViewAll ? '' : thangNam,
+        loaiChiSo: selectedLoaiChiSo,
+        search,
+      });
+    } else {
+      initLatestMonthData('');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isReady]);
 
   const handleSelectKhu = (maKhu: string) => {
     setSelectedMaKhu(maKhu);
@@ -178,7 +215,7 @@ export default function QuanLyDienNuocPage() {
     fetchDanhSach({
       maKhu,
       maPhong: '',
-      thangNam,
+      thangNam: isViewAll ? '' : thangNam,
       loaiChiSo: selectedLoaiChiSo,
       search,
     });
@@ -189,7 +226,7 @@ export default function QuanLyDienNuocPage() {
     fetchDanhSach({
       maKhu: selectedMaKhu,
       maPhong: selectedMaPhong,
-      thangNam,
+      thangNam: isViewAll ? '' : thangNam,
       loaiChiSo: selectedLoaiChiSo,
       search,
     });
@@ -201,6 +238,8 @@ export default function QuanLyDienNuocPage() {
     setSelectedMaPhong('');
     setSelectedLoaiChiSo('');
     setSearch('');
+    setIsViewAll(false);
+    clearPageSessionFilters(pathname);
     initLatestMonthData('');
   };
 
@@ -210,6 +249,7 @@ export default function QuanLyDienNuocPage() {
     setSelectedMaPhong('');
     setSelectedLoaiChiSo('');
     setSearch('');
+    setIsViewAll(true);
     fetchDanhSach({
       maKhu: '',
       maPhong: '',
@@ -393,7 +433,7 @@ export default function QuanLyDienNuocPage() {
                       fetchDanhSach({
                         maKhu: selectedMaKhu,
                         maPhong: e.target.value,
-                        thangNam,
+                        thangNam: isViewAll ? '' : thangNam,
                         loaiChiSo: selectedLoaiChiSo,
                         search,
                       });
@@ -421,6 +461,7 @@ export default function QuanLyDienNuocPage() {
                       const val = e.target.value;
                       const safeMonth =
                         val || latestMonthFromDB || getCurrentMonthLocal();
+                      setIsViewAll(false);
                       setThangNam(safeMonth);
                       fetchDanhSach({
                         maKhu: selectedMaKhu,
@@ -445,7 +486,7 @@ export default function QuanLyDienNuocPage() {
                       fetchDanhSach({
                         maKhu: selectedMaKhu,
                         maPhong: selectedMaPhong,
-                        thangNam,
+                        thangNam: isViewAll ? '' : thangNam,
                         loaiChiSo: e.target.value,
                         search,
                       });

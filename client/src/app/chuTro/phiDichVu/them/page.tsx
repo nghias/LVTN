@@ -1,6 +1,7 @@
+// client/src/app/chuTro/phiDichVu/them/page.tsx
 'use client';
 
-import React, { useState, useEffect, useMemo, FormEvent } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import { FormField, FormActions } from '@/components/common/FormPrimitives';
@@ -34,6 +35,14 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
   const router = useRouter();
   const { showSuccess, showError } = useAlertModal();
   const isChuTro = userRole === 'ChuTro';
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/phiDichVu');
+    }
+  }, [router]);
 
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
   const [loadingKhus, setLoadingKhus] = useState<boolean>(true);
@@ -127,7 +136,7 @@ function ThemPhiDichVuForm({ userRole }: { userRole: string }) {
           'Thành công',
           1.5,
           () => {
-            router.push('/chuTro/phiDichVu');
+            navigateBack();
           }
         );
       } else {

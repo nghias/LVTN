@@ -17,6 +17,7 @@ import {
 } from "next/navigation";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
+import BackButton from "@/components/common/BackButton";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 import { hopDongService } from "@/services/hopDong.service";
 import {
@@ -102,6 +103,14 @@ function NoiDungChiTietHopDong() {
     ? "/quanLy/hopDong"
     : "/chuTro/hopDong";
 
+  const navigateBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(basePath);
+    }
+  }, [router, basePath]);
+
   const rawId =
     searchParams.get("id") ||
     searchParams.get("maHDT") ||
@@ -151,7 +160,7 @@ function NoiDungChiTietHopDong() {
   const taiChiTietHopDong = useCallback(async () => {
     if (!maHDT) {
       showError("Không tìm thấy mã hợp đồng cần xem!");
-      router.push(basePath);
+      navigateBack();
       return;
     }
 
@@ -165,11 +174,11 @@ function NoiDungChiTietHopDong() {
           ? error.message
           : "Không thể tải chi tiết hợp đồng"
       );
-      router.push(basePath);
+      navigateBack();
     } finally {
       setDangTaiDuLieu(false);
     }
-  }, [maHDT, basePath, router, showError]);
+  }, [maHDT, navigateBack, showError]);
 
   useEffect(() => {
     taiChiTietHopDong();
@@ -354,13 +363,11 @@ function NoiDungChiTietHopDong() {
             <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs sm:p-4">
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
                 <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-3">
-                  <button
-                    type="button"
-                    onClick={() => router.push(basePath)}
+                  <BackButton
+                    fallbackHref={basePath}
+                    label="← Danh sách HĐ"
                     className="inline-flex w-fit cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
-                  >
-                    ← Danh sách HĐ
-                  </button>
+                  />
 
                   {hopDong && (
                     <div className="flex flex-wrap items-center gap-2">

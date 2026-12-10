@@ -1,7 +1,7 @@
 // client/src/app/chuTro/hopDong/them/page.tsx
 "use client";
 
-import React, { Suspense, useEffect, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import FormPageLayout from "@/components/common/FormPageLayout";
 import HopDongForm, {
@@ -77,6 +77,14 @@ function NoiDungThemHopDong() {
   >(undefined);
   const [dangTaiDuLieu, setDangTaiDuLieu] = useState<boolean>(true);
   const [dangLuu, setDangLuu] = useState<boolean>(false);
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push("/chuTro/hopDong");
+    }
+  }, [router]);
 
   useEffect(() => {
     let active = true;
@@ -211,7 +219,7 @@ function NoiDungThemHopDong() {
       } catch (error: any) {
         if (!active) return;
         showError(error?.message || "Không thể tải dữ liệu để tạo hợp đồng");
-        router.push("/chuTro/hopDong");
+        navigateBack();
       } finally {
         if (active) setDangTaiDuLieu(false);
       }
@@ -221,7 +229,14 @@ function NoiDungThemHopDong() {
     return () => {
       active = false;
     };
-  }, [router, showError, maPhongParam, maHDTCuParam, tienCocParam, maDPParam]);
+  }, [
+    navigateBack,
+    showError,
+    maPhongParam,
+    maHDTCuParam,
+    tienCocParam,
+    maDPParam,
+  ]);
 
   return (
     <FormPageLayout
@@ -258,7 +273,7 @@ function NoiDungThemHopDong() {
                 "Thành công",
                 1.5,
                 () => {
-                  router.push("/chuTro/hopDong");
+                  navigateBack();
                 }
               );
             } catch (error: any) {

@@ -1,10 +1,15 @@
+// client/src/app/chuTro/phiDichVu/page.tsx
 'use client';
 
 import React, { useEffect, useState, useCallback } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import {
+  useSessionState,
+  clearPageSessionFilters,
+} from '@/hooks/useSessionState';
 import {
   dichVuService,
   DichVuItem,
@@ -26,17 +31,32 @@ const CACH_TINH_LABEL_MAP: Record<CachTinhDichVu, string> = Object.fromEntries(
 
 export default function QuanLyPhiDichVuPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const { showConfirm, showSuccess, showError } = useAlertModal();
 
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('ALL');
+  // Bộ lọc lưu tự động theo phiên làm việc
+  const [statusFilter, setStatusFilter] = useSessionState<StatusFilter>(
+    'statusFilter',
+    'ALL'
+  );
+  const [search, setSearch] = useSessionState<string>('search', '');
+  const [submittedSearch, setSubmittedSearch] = useSessionState<string>(
+    'submittedSearch',
+    ''
+  );
+  const [selectedMaKhu, setSelectedMaKhu] = useSessionState<string>(
+    'selectedMaKhu',
+    'ALL'
+  );
+  const [selectedNhom, setSelectedNhom] = useSessionState<string>(
+    'selectedNhom',
+    'ALL'
+  );
+  const [selectedCachTinh, setSelectedCachTinh, isReady] =
+    useSessionState<string>('selectedCachTinh', 'ALL');
+
   const [danhSach, setDanhSach] = useState<DichVuItem[]>([]);
   const [khuTroList, setKhuTroList] = useState<DichVuKhuOption[]>([]);
-
-  const [search, setSearch] = useState<string>('');
-  const [submittedSearch, setSubmittedSearch] = useState<string>('');
-  const [selectedMaKhu, setSelectedMaKhu] = useState<string>('ALL');
-  const [selectedNhom, setSelectedNhom] = useState<string>('ALL');
-  const [selectedCachTinh, setSelectedCachTinh] = useState<string>('ALL');
 
   const [loading, setLoading] = useState<boolean>(true);
   const [togglingId, setTogglingId] = useState<number | null>(null);
@@ -84,8 +104,9 @@ export default function QuanLyPhiDichVuPage() {
   ]);
 
   useEffect(() => {
+    if (!isReady) return;
     fetchDichVu();
-  }, [fetchDichVu]);
+  }, [isReady, fetchDichVu]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,6 +120,7 @@ export default function QuanLyPhiDichVuPage() {
     setSelectedNhom('ALL');
     setSelectedCachTinh('ALL');
     setStatusFilter('ALL');
+    clearPageSessionFilters(pathname);
   };
 
   const handleUpdateTrangThai = async (

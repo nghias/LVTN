@@ -2,10 +2,15 @@
 'use client';
 
 import React, { useEffect, useState, useRef } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
+import BackButton from '@/components/common/BackButton';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import {
+  useSessionState,
+  hasPageSessionFilters,
+} from '@/hooks/useSessionState';
 import { FormError, inputErrorClass } from '@/utils/formValidation';
 import {
   dienNuocService,
@@ -68,6 +73,7 @@ const DEFAULT_GIA_HIEN_TAI: GiaDienNuocItem = {
 
 export default function ThemChiSoDienNuocPage() {
   const router = useRouter();
+  const pathname = usePathname();
   const { showSuccess, showError } = useAlertModal();
 
   const ngayGhiHomNay = getTodayLocalYMD();
@@ -78,13 +84,25 @@ export default function ThemChiSoDienNuocPage() {
   const [giaHienTai, setGiaHienTai] =
     useState<GiaDienNuocItem>(DEFAULT_GIA_HIEN_TAI);
 
-  const [selectedMaKhu, setSelectedMaKhu] = useState<string>('');
-  const [thangNam, setThangNam] = useState<string>(thangHienTai);
-  const [loaiChiSoDot, setLoaiChiSoDot] = useState<LoaiChiSo>('DinhKy');
-  const [filterMode, setFilterMode] = useState<
+  const [selectedMaKhu, setSelectedMaKhu] = useSessionState<string>(
+    'selectedMaKhu',
+    ''
+  );
+  const [thangNam, setThangNam] = useSessionState<string>(
+    'thangNam',
+    thangHienTai
+  );
+  const [loaiChiSoDot, setLoaiChiSoDot] = useSessionState<LoaiChiSo>(
+    'loaiChiSoDot',
+    'DinhKy'
+  );
+  const [filterMode, setFilterMode] = useSessionState<
     'CHUA_GHI' | 'DANG_THUE' | 'TAT_CA'
-  >('CHUA_GHI');
-  const [searchRoom, setSearchRoom] = useState<string>('');
+  >('filterMode', 'CHUA_GHI');
+  const [searchRoom, setSearchRoom, isFilterReady] = useSessionState<string>(
+    'searchRoom',
+    ''
+  );
 
   const [inputsByRoom, setInputsByRoom] = useState<
     Record<number, RoomInputState>
@@ -98,6 +116,7 @@ export default function ThemChiSoDienNuocPage() {
   const laThangHienTai = thangNam === thangHienTai;
 
   useEffect(() => {
+    if (!isFilterReady) return;
     let isMounted = true;
 
     const loadOptions = async () => {
@@ -113,10 +132,14 @@ export default function ThemChiSoDienNuocPage() {
           setPhongList(phongs);
           if (res.data.giaHienTai) setGiaHienTai(res.data.giaHienTai);
 
-          if (!initializedKhuRef.current && khus.length > 0) {
+          if (
+            !initializedKhuRef.current &&
+            !hasPageSessionFilters(pathname) &&
+            khus.length > 0
+          ) {
             setSelectedMaKhu(String(khus[0].MaKhu));
-            initializedKhuRef.current = true;
           }
+          initializedKhuRef.current = true;
         } else {
           showError(res.message || 'Không thể tải danh sách phòng trọ');
         }
@@ -133,7 +156,7 @@ export default function ThemChiSoDienNuocPage() {
       isMounted = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thangNam]);
+  }, [thangNam, isFilterReady]);
 
   const handleChangeMonth = (rawMonth: string) => {
     const safeMonth = rawMonth || thangHienTai;
@@ -144,7 +167,11 @@ export default function ThemChiSoDienNuocPage() {
   };
 
   const handleBackToList = () => {
-    router.push('/chuTro/dienNuoc');
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/dienNuoc');
+    }
   };
 
   const handleInputChange = (
@@ -314,7 +341,7 @@ export default function ThemChiSoDienNuocPage() {
           'Thành công',
           1.5,
           () => {
-            router.push('/chuTro/dienNuoc');
+            handleBackToList();
           }
         );
       } else {
@@ -341,13 +368,11 @@ export default function ThemChiSoDienNuocPage() {
             {/* Header */}
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-slate-200">
               <div>
-                <button
-                  type="button"
-                  onClick={handleBackToList}
+                <BackButton
+                  fallbackHref="/chuTro/dienNuoc"
+                  label="← Quay lại danh sách Chỉ số điện nước"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 hover:text-slate-900 transition cursor-pointer bg-transparent border-0 p-0"
-                >
-                  <span>← Quay lại danh sách Chỉ số điện nước</span>
-                </button>
+                />
                 <div className="flex flex-wrap items-center gap-2.5 mt-1.5">
                   <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
                     Bảng Ghi Chỉ Số Điện Nước Nhanh
@@ -902,7 +927,7 @@ export default function ThemChiSoDienNuocPage() {
                     <strong className="text-slate-900">
                       {formatDateVN(ngayGhiHomNay)}
                     </strong>{' '}
-                    • Đã nhập hoàn tất:{' '}
+                    - Đã nhập hoàn tất:{' '}
                     <strong className="text-slate-900">
                       {filledRoomEntries.length} phòng
                     </strong>{' '}
@@ -911,13 +936,11 @@ export default function ThemChiSoDienNuocPage() {
                   </div>
 
                   <div className="flex items-center gap-3 w-full sm:w-auto justify-end">
-                    <button
-                      type="button"
-                      onClick={handleBackToList}
+                    <BackButton
+                      fallbackHref="/chuTro/dienNuoc"
+                      label="Hủy"
                       className="px-6 py-3 rounded-full border border-slate-300 bg-white text-slate-700 text-xs font-bold hover:bg-slate-100 transition cursor-pointer"
-                    >
-                      Hủy
-                    </button>
+                    />
                     <button
                       type="submit"
                       disabled={submitting || !laThangHienTai}

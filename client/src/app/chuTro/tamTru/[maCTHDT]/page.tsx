@@ -7,9 +7,11 @@ import { useParams, useRouter } from "next/navigation";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
+import ToKhaiCT01Modal from "@/components/features/tamTru/ToKhaiCT01Modal";
 import {
   LichSuHoSoTamTruItem,
   TamTruItem,
+  ThanhVienTamTruCT01,
   tamTruService,
 } from "@/services/tamTru.service";
 
@@ -108,8 +110,12 @@ export default function ChiTietTamTruPage() {
 
   const [thongTin, setThongTin] = useState<TamTruItem | null>(null);
   const [lichSu, setLichSu] = useState<LichSuHoSoTamTruItem[]>([]);
+  const [thanhVienCungPhong, setThanhVienCungPhong] = useState<
+    ThanhVienTamTruCT01[]
+  >([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [openCT01, setOpenCT01] = useState(false);
 
   const [ngayBD, setNgayBD] = useState("");
   const [ngayKT, setNgayKT] = useState("");
@@ -126,22 +132,23 @@ export default function ChiTietTamTruPage() {
         ? item.NgayKyHopDong
         : item.NgayBDHopDong;
 
-    const defaultBD =
+    const defaultBD = (
       item.NgayBDTamTru && !item.DaHetHanTamTru && !item.CanGiaHanTamTru
         ? item.NgayBDTamTru
         : today >= (mocSomNhat || "")
           ? today
-          : item.NgayBDHopDong || today;
+          : item.NgayBDHopDong || today
+    ).slice(0, 10);
 
     const max24 = addMonthsYMD(defaultBD, 24);
     let defaultKT =
       item.NgayKTTamTru &&
       item.NgayKTTamTru >= today &&
       !item.CanGiaHanTamTru
-        ? item.NgayKTTamTru
+        ? item.NgayKTTamTru.slice(0, 10)
         : item.NgayKTHopDong && item.NgayKTHopDong > defaultBD
-          ? item.NgayKTHopDong
-          : addMonthsYMD(defaultBD, 12);
+          ? item.NgayKTHopDong.slice(0, 10)
+          : max24;
     if (defaultKT > max24) defaultKT = max24;
 
     setNgayBD(defaultBD);
@@ -162,6 +169,7 @@ export default function ChiTietTamTruPage() {
       const res = await tamTruService.getLichSuHoSo(maCTHDT);
       setThongTin(res.data.thongTinCuTru);
       setLichSu(res.data.lichSu || []);
+      setThanhVienCungPhong(res.data.thanhVienCungPhong || []);
       initForm(res.data.thongTinCuTru);
     } catch (err: unknown) {
       showError(
@@ -185,22 +193,36 @@ export default function ChiTietTamTruPage() {
     showSuccess(`Đã copy ${label}: ${val}`, "Đã sao chép", 1.1);
   };
 
+  const handleChangeNgayBD = (nextBD: string) => {
+    setNgayBD(nextBD);
+    if (!nextBD) return;
+    const max24 = addMonthsYMD(nextBD, 24);
+    if (!ngayKT || ngayKT <= nextBD || ngayKT > max24) {
+      setNgayKT(max24);
+    }
+  };
+
   const handleSaveXacNhan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!thongTin) return;
 
     const today = getTodayLocalYMD();
     const max24 = addMonthsYMD(ngayBD, 24);
+    const resolvedKT = ngayKT || max24;
 
-    if (ngayKT <= ngayBD) {
+    if (!ngayBD) {
+      showError("Vui lòng chọn ngày bắt đầu tạm trú.");
+      return;
+    }
+    if (resolvedKT <= ngayBD) {
       showError("Ngày hết hạn tạm trú phải lớn hơn ngày bắt đầu.");
       return;
     }
-    if (ngayKT < today) {
+    if (resolvedKT < today) {
       showError("Ngày hết hạn tạm trú không được nhỏ hơn ngày hôm nay.");
       return;
     }
-    if (ngayKT > max24) {
+    if (resolvedKT > max24) {
       showError(
         `Thời hạn tạm trú tối đa là 24 tháng (đến ${formatDateVN(
           max24
@@ -216,7 +238,7 @@ export default function ChiTietTamTruPage() {
         maHDT: thongTin.MaHDT,
         maND: thongTin.MaND,
         ngayBDTamTru: ngayBD,
-        ngayKTTamTru: ngayKT,
+        ngayKTTamTru: resolvedKT,
         hinhThuc,
         ghiChu: ghiChu.trim() || undefined,
       });
@@ -275,6 +297,13 @@ export default function ChiTietTamTruPage() {
       (thongTin.CanHuyTamTru || (dangCoTamTru && !thongTin.DaHetHanTamTru))
   );
 
+  const max24FromBD = ngayBD ? addMonthsYMD(ngayBD, 24) : "";
+  const hanHopDongHopLe =
+    thongTin?.NgayKTHopDong &&
+    ngayBD &&
+    thongTin.NgayKTHopDong > ngayBD &&
+    (!max24FromBD || thongTin.NgayKTHopDong <= max24FromBD);
+
   return (
     <ProtectedRoute allowedRoles={["ChuTro", "QuanLy"]}>
       {(user) => (
@@ -282,7 +311,7 @@ export default function ChiTietTamTruPage() {
           <QuanLyHeader user={user} />
 
           <main className="mx-auto max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
-            {/* Thanh quay lại */}
+            {/* Thanh quay lại & nút xuất CT01 */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <Link
                 href="/chuTro/tamTru"
@@ -291,12 +320,21 @@ export default function ChiTietTamTruPage() {
                 ← Quay lại Quản lý Tạm trú
               </Link>
               {thongTin && (
-                <Link
-                  href={`/chuTro/hopDong/chiTiet?id=${thongTin.MaHDT}`}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800 no-underline hover:bg-teal-100"
-                >
-                  Xem Hợp đồng #{thongTin.MaHDT} →
-                </Link>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setOpenCT01(true)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-300 bg-[#00FFCC] px-4 py-2 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
+                  >
+                    Xuất Tờ khai CT01
+                  </button>
+                  <Link
+                    href={`/chuTro/hopDong/chiTiet?id=${thongTin.MaHDT}`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800 no-underline hover:bg-teal-100"
+                  >
+                    Xem Hợp đồng #{thongTin.MaHDT} →
+                  </Link>
+                </div>
               )}
             </div>
 
@@ -437,7 +475,7 @@ export default function ChiTietTamTruPage() {
                                   : thongTin.NgayBDHopDong
                               }
                               value={ngayBD}
-                              onChange={(e) => setNgayBD(e.target.value)}
+                              onChange={(e) => handleChangeNgayBD(e.target.value)}
                               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
                             />
                           </div>
@@ -450,9 +488,7 @@ export default function ChiTietTamTruPage() {
                               type="date"
                               required
                               min={ngayBD || getTodayLocalYMD()}
-                              max={
-                                ngayBD ? addMonthsYMD(ngayBD, 24) : undefined
-                              }
+                              max={max24FromBD || undefined}
                               value={ngayKT}
                               onChange={(e) => setNgayKT(e.target.value)}
                               className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm"
@@ -461,10 +497,28 @@ export default function ChiTietTamTruPage() {
                         </div>
 
                         <div className="flex flex-wrap gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setNgayKT(addMonthsYMD(ngayBD, 24))}
+                            className="cursor-pointer rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-900 hover:bg-teal-100"
+                          >
+                            Mặc định 2 năm (CT01)
+                          </button>
+                          {hanHopDongHopLe && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setNgayKT(thongTin.NgayKTHopDong.slice(0, 10))
+                              }
+                              className="cursor-pointer rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                            >
+                              Theo hạn HĐ ({formatDateVN(thongTin.NgayKTHopDong)}
+                              )
+                            </button>
+                          )}
                           {[
-                            { label: "+6 tháng", m: 6 },
                             { label: "+1 năm", m: 12 },
-                            { label: "+2 năm", m: 24 },
+                            { label: "+6 tháng", m: 6 },
                           ].map((opt) => (
                             <button
                               key={opt.m}
@@ -477,18 +531,15 @@ export default function ChiTietTamTruPage() {
                               {opt.label}
                             </button>
                           ))}
-                          {thongTin.NgayKTHopDong && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setNgayKT(thongTin.NgayKTHopDong)
-                              }
-                              className="cursor-pointer rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1 text-xs font-bold text-teal-800 hover:bg-teal-100"
-                            >
-                              Theo hạn HĐ ({formatDateVN(thongTin.NgayKTHopDong)}
-                              )
-                            </button>
-                          )}
+                        </div>
+
+                        <div className="rounded-2xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-[11px] leading-relaxed text-slate-600">
+                          Thời hạn tạm trú linh hoạt tối đa{" "}
+                          <strong>2 năm (24 tháng)</strong>: có thể ghi khớp
+                          thời hạn hợp đồng (VD: 1 năm) hoặc để mặc định 2 năm
+                          theo tờ khai CT01. Nếu khách trả phòng sớm hơn ngày
+                          hết hạn tạm trú, cần làm thủ tục{" "}
+                          <strong>xóa/hủy tạm trú</strong>.
                         </div>
 
                         <div>
@@ -543,9 +594,9 @@ export default function ChiTietTamTruPage() {
                           Xác nhận đã xóa đăng ký tạm trú
                         </h2>
                         <p className="text-xs text-slate-600">
-                          Sau khi đã xóa tạm trú của khách trên VNeID/Cổng dịch
-                          vụ công, bấm xác nhận bên dưới để chốt hồ sơ sang{" "}
-                          <strong>Đã xóa tạm trú</strong>.
+                          Sau khi đã làm thủ tục xóa tạm trú sớm của khách trên
+                          VNeID/Cổng dịch vụ công, bấm xác nhận bên dưới để chốt
+                          hồ sơ sang <strong>Đã xóa tạm trú</strong>.
                         </p>
                         <input
                           type="text"
@@ -575,7 +626,7 @@ export default function ChiTietTamTruPage() {
                           {getHoSoStatusBadge(thongTin.TamTru).text}
                         </strong>
                         ). Bạn có thể đối chiếu đầy đủ lịch sử từng đợt ở cột
-                        bên cạnh.
+                        bên cạnh hoặc xuất lại Tờ khai CT01 khi cần.
                       </div>
                     )}
                   </div>
@@ -663,6 +714,13 @@ export default function ChiTietTamTruPage() {
               </>
             )}
           </main>
+
+          <ToKhaiCT01Modal
+            open={openCT01}
+            thongTin={thongTin}
+            thanhVienCungPhong={thanhVienCungPhong}
+            onClose={() => setOpenCT01(false)}
+          />
         </div>
       )}
     </ProtectedRoute>

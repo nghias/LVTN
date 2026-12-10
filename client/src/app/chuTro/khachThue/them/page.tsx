@@ -1,9 +1,10 @@
 // client/src/app/chuTro/khachThue/them/page.tsx
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
+import BackButton from '@/components/common/BackButton';
 import KhachThueForm from '@/components/khachThue/KhachThueForm';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
 import { KhachThueService } from '@/services/khachThue.service';
@@ -22,6 +23,14 @@ export default function ThemKhachThuePage() {
   const [formKey, setFormKey] = useState(0);
   const [createdAccount, setCreatedAccount] =
     useState<CreatedAccountInfo | null>(null);
+
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/khachThue');
+    }
+  }, [router]);
 
   const handleCopy = async (label: string, text: string) => {
     try {
@@ -133,13 +142,11 @@ export default function ThemKhachThuePage() {
                 >
                   + Thêm khách khác
                 </button>
-                <button
-                  type="button"
-                  onClick={() => router.push('/chuTro/khachThue')}
+                <BackButton
+                  fallbackHref="/chuTro/khachThue"
+                  label="Về danh sách Khách thuê"
                   className="px-6 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 text-slate-900 text-xs font-bold shadow-xs cursor-pointer"
-                >
-                  Về danh sách Khách thuê
-                </button>
+                />
               </div>
             </div>
           </div>
@@ -170,7 +177,7 @@ export default function ThemKhachThuePage() {
                       'Tạo tài khoản và hồ sơ khách thuê thành công!',
                     'Thành công',
                     1.5,
-                    () => router.push('/chuTro/khachThue')
+                    () => navigateBack()
                   );
                 }
               } catch (err: unknown) {

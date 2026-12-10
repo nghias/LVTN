@@ -6,6 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
+import BackButton from '@/components/common/BackButton';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
 import { hoaDonService, HoaDonChiTiet } from '@/services/hoaDon.service';
 
@@ -17,6 +18,14 @@ export default function ChiTietHoaDonPage() {
 
   const [detail, setDetail] = useState<HoaDonChiTiet | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+
+  const navigateBack = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/hoaDon');
+    }
+  };
 
   const formatVND = (val: number | string) => {
     const num = Math.round(Number(val) || 0);
@@ -44,7 +53,7 @@ export default function ChiTietHoaDonPage() {
           setDetail(res.data);
         } else {
           showError(res.message || 'Không tìm thấy chi tiết hóa đơn.');
-          router.push('/chuTro/hoaDon');
+          navigateBack();
         }
       } catch {
         if (isMounted) showError('Không thể tải chi tiết hóa đơn.');
@@ -69,12 +78,11 @@ export default function ChiTietHoaDonPage() {
           <main className="flex-1 max-w-4xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-10 space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <Link
-                  href="/chuTro/hoaDon"
-                  className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline"
-                >
-                  ← Quay lại danh sách Hóa đơn
-                </Link>
+                <BackButton
+                  fallbackHref="/chuTro/hoaDon"
+                  label="← Quay lại danh sách Hóa đơn"
+                  className="text-xs font-bold text-slate-600 hover:text-slate-900 cursor-pointer bg-transparent border-0 p-0"
+                />
                 <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
                   Chi Tiết Hóa Đơn
                 </h1>

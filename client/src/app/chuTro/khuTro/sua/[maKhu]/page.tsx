@@ -1,6 +1,7 @@
+// client/src/app/chuTro/khuTro/sua/[maKhu]/page.tsx
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import FormPageLayout from '@/components/common/FormPageLayout';
 import KhuTroForm, {
@@ -27,6 +28,14 @@ export default function SuaKhuTroPage() {
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
 
+  const navigateBack = useCallback(() => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/khuTro');
+    }
+  }, [router]);
+
   useEffect(() => {
     const loadData = async () => {
       try {
@@ -49,13 +58,13 @@ export default function SuaKhuTroPage() {
         if (err instanceof Error) {
           showError(err.message, 'Không có quyền truy cập', 2);
         }
-        router.replace('/chuTro/khuTro');
+        navigateBack();
       } finally {
         setLoading(false);
       }
     };
     if (maKhu) loadData();
-  }, [maKhu, router, showError]);
+  }, [maKhu, navigateBack, showError]);
 
   return (
     <FormPageLayout
@@ -84,7 +93,7 @@ export default function SuaKhuTroPage() {
                 'Thành công',
                 1.5,
                 () => {
-                  router.push('/chuTro/khuTro');
+                  navigateBack();
                 }
               );
             } catch (err: unknown) {

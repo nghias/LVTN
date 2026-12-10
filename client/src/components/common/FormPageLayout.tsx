@@ -2,8 +2,8 @@
 'use client';
 
 import React, { ReactNode } from 'react';
-import Link from 'next/link';
 import ProtectedRoute from './ProtectedRoute';
+import BackButton from './BackButton';
 import QuanLyHeader from '../layout/QuanLyHeader';
 import NguoiThueHeader from '../layout/NguoiThueHeader';
 import { UserProfile } from '@/types/auth.type';
@@ -43,12 +43,10 @@ export default function FormPageLayout({
 
           <main className={`flex-1 ${maxWidth} w-full mx-auto px-4 py-6 sm:py-10`}>
             <div className="mb-6">
-              <Link
-                href={backHref}
-                className="text-xs font-bold text-slate-600 hover:text-slate-900 no-underline inline-flex items-center gap-1"
-              >
-                ← {backLabel}
-              </Link>
+              <BackButton
+                fallbackHref={backHref}
+                className="text-xs font-bold text-slate-600 hover:text-slate-900 inline-flex items-center gap-1 cursor-pointer bg-transparent border-0 p-0"
+              />
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 mt-2">
                 {title}
               </h1>

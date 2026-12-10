@@ -14,6 +14,10 @@ import {
 import { dinhDangNgayVN, dinhDangTienVN } from "@/utils/soThanhChu.util";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
+import {
+  useSessionState,
+  clearPageSessionFilters,
+} from "@/hooks/useSessionState";
 
 import XoaHopDongModal from "@/components/features/hopDong/XoaHopDong";
 import XuatBanCungModal from "@/components/features/hopDong/XuatBanCung";
@@ -68,11 +72,21 @@ export default function QuanLyHopDongPage() {
   );
   const [dangTai, setDangTai] = useState<boolean>(true);
 
-  const [tuKhoa, setTuKhoa] = useState<string>("");
-  const [trangThaiLoc, setTrangThaiLoc] = useState<string>("");
-  const [loaiLienKetLoc, setLoaiLienKetLoc] = useState<string>("");
-  const [maKhuLoc, setMaKhuLoc] = useState<string>("");
-  const [maPhongLoc, setMaPhongLoc] = useState<string>("");
+  // Bộ lọc lưu tự động theo phiên làm việc
+  const [tuKhoa, setTuKhoa] = useSessionState<string>("tuKhoa", "");
+  const [trangThaiLoc, setTrangThaiLoc] = useSessionState<string>(
+    "trangThaiLoc",
+    ""
+  );
+  const [loaiLienKetLoc, setLoaiLienKetLoc] = useSessionState<string>(
+    "loaiLienKetLoc",
+    ""
+  );
+  const [maKhuLoc, setMaKhuLoc] = useSessionState<string>("maKhuLoc", "");
+  const [maPhongLoc, setMaPhongLoc, isReady] = useSessionState<string>(
+    "maPhongLoc",
+    ""
+  );
 
   const [danhSachPhong, setDanhSachPhong] = useState<PhongTaoHopDongOption[]>(
     []
@@ -134,10 +148,11 @@ export default function QuanLyHopDongPage() {
   }, []);
 
   useEffect(() => {
+    if (!isReady) return;
     taiDanhSachHopDong();
     taiDuLieuDanhMuc();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [isReady]);
 
   const danhSachKhu = useMemo(() => {
     const map = new Map<number, string>();
@@ -216,6 +231,7 @@ export default function QuanLyHopDongPage() {
     setLoaiLienKetLoc("");
     setMaKhuLoc("");
     setMaPhongLoc("");
+    clearPageSessionFilters(pathname);
     taiDanhSachHopDong({
       tuKhoa: "",
       maKhu: "",

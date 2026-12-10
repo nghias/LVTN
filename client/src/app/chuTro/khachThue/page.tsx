@@ -6,6 +6,7 @@ import Link from 'next/link';
 import QuanLyHeader from '@/components/layout/QuanLyHeader';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
+import { useSessionState } from '@/hooks/useSessionState';
 import {
   KhachThueAccountStatus,
   KhachThueItem,
@@ -49,9 +50,14 @@ export default function QuanLyKhachThuePage() {
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
 
-  const [selectedFilter, setSelectedFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<KhachThueStatusFilter>('all');
-  const [searchTerm, setSearchTerm] = useState<string>('');
+  // Bộ lọc lưu tự động theo phiên làm việc
+  const [selectedFilter, setSelectedFilter] = useSessionState<string>(
+    'selectedFilter',
+    'ALL'
+  );
+  const [statusFilter, setStatusFilter] =
+    useSessionState<KhachThueStatusFilter>('statusFilter', 'all');
+  const [searchTerm, setSearchTerm] = useSessionState<string>('searchTerm', '');
 
   // Modal cấp lại mật khẩu
   const [resetModalUser, setResetModalUser] = useState<KhachThueItem | null>(
@@ -116,6 +122,7 @@ export default function QuanLyKhachThuePage() {
 
   useEffect(() => {
     fetchAllData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const filteredList = useMemo(() => {

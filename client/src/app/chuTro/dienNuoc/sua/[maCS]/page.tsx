@@ -38,6 +38,14 @@ export default function SuaChiSoDienNuocPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [submitting, setSubmitting] = useState<boolean>(false);
 
+  const navigateBack = () => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push('/chuTro/dienNuoc');
+    }
+  };
+
   const validationRules = useMemo(
     () => ({
       ngayGhi: [Validators.required('ngày ghi sổ')],
@@ -87,7 +95,7 @@ export default function SuaChiSoDienNuocPage() {
           showError(
             detailRes.message || 'Không tìm thấy chỉ số điện nước cần sửa'
           );
-          router.push('/chuTro/dienNuoc');
+          navigateBack();
         }
       } catch {
         if (isMounted) showError('Lỗi kết nối máy chủ');
@@ -130,7 +138,7 @@ export default function SuaChiSoDienNuocPage() {
           'Thành công',
           1.5,
           () => {
-            router.push('/chuTro/dienNuoc');
+            navigateBack();
           }
         );
       } else {

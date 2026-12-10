@@ -28,6 +28,23 @@ export interface LichSuHoSoTamTruItem {
   DangMo: boolean;
 }
 
+export interface ThanhVienTamTruCT01 {
+  MaCTHDT: number;
+  MaHDT: number;
+  MaND: number;
+  VaiTro: "DaiDien" | "ThanhVien" | string;
+  NgayVao: string | null;
+  NgayDi: string | null;
+  HoTen: string;
+  GioiTinh?: string | null;
+  NamSinh?: number | null;
+  CCCD?: string | null;
+  SDT?: string | null;
+  Email?: string | null;
+  DiaChiThuongTru?: string | null;
+  NgheNghiep?: string | null;
+}
+
 export interface TamTruItem {
   MaCTHDT: number;
   MaHSTT?: number | null;
@@ -67,7 +84,9 @@ export interface TamTruItem {
   NamSinh?: number | null;
   GioiTinh?: string | null;
   SDT?: string;
+  Email?: string | null;
   DiaChiThuongTru?: string;
+  NgheNghiep?: string | null;
   TenQuanLy?: string;
   SDTQuanLy?: string;
   DaChuyenTiep: boolean;
@@ -147,13 +166,14 @@ export const tamTruService = {
       };
     }>("/cua-toi"),
 
-  // 2. Xem toàn bộ lịch sử nhiều đợt HoSoTamTru của 1 lượt cư trú
+  // 2. Xem toàn bộ lịch sử nhiều đợt HoSoTamTru & thành viên cùng phòng (cho Tờ khai CT01)
   getLichSuHoSo: (maCTHDT: number) =>
     requestJson<{
       success: boolean;
       data: {
         thongTinCuTru: TamTruItem;
         lichSu: LichSuHoSoTamTruItem[];
+        thanhVienCungPhong?: ThanhVienTamTruCT01[];
       };
     }>(`/lich-su/${maCTHDT}`),
 
@@ -217,12 +237,13 @@ export const tamTruService = {
   },
 
   // 5. Chủ trọ / Quản lý xác nhận hoàn tất đăng ký / gia hạn / cập nhật CT01
+  // ngayKTTamTru linh động (<= 24 tháng); nếu bỏ trống Backend mặc định +2 năm (CT01)
   xacNhanDaTamTru: (payload: {
     maCTHDT?: number;
     maHDT?: number;
     maND?: number;
     ngayBDTamTru: string;
-    ngayKTTamTru: string;
+    ngayKTTamTru?: string;
     hinhThuc?: "TuLam" | "ChuTroLamGiup";
     ghiChu?: string;
   }) =>

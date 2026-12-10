@@ -366,7 +366,11 @@ const KhachThueController = {
       }
 
       let parsedNamSinh = null;
-      if (NamSinh !== undefined && NamSinh !== null && String(NamSinh).trim() !== '') {
+      if (
+        NamSinh !== undefined &&
+        NamSinh !== null &&
+        String(NamSinh).trim() !== ''
+      ) {
         const yearNum = Number(NamSinh);
         if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
           return res.status(400).json({
@@ -523,7 +527,11 @@ const KhachThueController = {
       }
 
       let parsedNamSinh = null;
-      if (NamSinh !== undefined && NamSinh !== null && String(NamSinh).trim() !== '') {
+      if (
+        NamSinh !== undefined &&
+        NamSinh !== null &&
+        String(NamSinh).trim() !== ''
+      ) {
         const yearNum = Number(NamSinh);
         if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
           return res.status(400).json({
@@ -534,14 +542,11 @@ const KhachThueController = {
         parsedNamSinh = yearNum;
       }
 
-      if (
-        maND === callerMaND &&
-        TrangThai &&
-        TrangThai !== 'HoatDong'
-      ) {
+      if (maND === callerMaND && TrangThai && TrangThai !== 'HoatDong') {
         return res.status(400).json({
           success: false,
-          message: 'Bạn không thể tự khóa hoặc ngừng hoạt động tài khoản của chính mình!',
+          message:
+            'Bạn không thể tự khóa hoặc ngừng hoạt động tài khoản của chính mình!',
         });
       }
 
@@ -736,7 +741,8 @@ const KhachThueController = {
     }
   },
 
-  // 6. [DELETE] /api/khach-thue/:maND (Safe Referential-Check Delete: 409 Conflict nếu dính 7 bảng liên quan)
+  // 6. [DELETE] /api/khach-thue/:maND
+  // Chỉ chặn xóa (409 -> gợi ý NgungHoatDong) khi dính dữ liệu quan trọng; tự dọn thông báo & dữ liệu phụ
   delete: async (req, res) => {
     try {
       const maND = Number(req.params.maND);
@@ -752,7 +758,8 @@ const KhachThueController = {
       if (maND === callerMaND) {
         return res.status(400).json({
           success: false,
-          message: 'Bạn không thể tự xóa tài khoản đang đăng nhập của chính mình!',
+          message:
+            'Bạn không thể tự xóa tài khoản đang đăng nhập của chính mình!',
         });
       }
 
@@ -788,14 +795,18 @@ const KhachThueController = {
           data: {
             linkedItems: result.linkedItems,
             counts: result.counts,
-            suggestedStatuses: ['BiKhoa', 'NgungHoatDong'],
+            suggestedStatuses: ['NgungHoatDong', 'BiKhoa'],
           },
         });
       }
 
       return res.status(200).json({
         success: true,
-        message: 'Đã xóa vĩnh viễn tài khoản và hồ sơ cá nhân thành công!',
+        message:
+          'Đã xóa vĩnh viễn tài khoản, hồ sơ cá nhân và các thông báo liên quan thành công!',
+        data: {
+          cleaned: result.cleaned,
+        },
       });
     } catch (error) {
       logServerError('KhachThueController.delete', req, error);
@@ -806,7 +817,10 @@ const KhachThueController = {
         return res.status(409).json({
           success: false,
           message:
-            'Không thể xóa tài khoản vì đang phát sinh dữ liệu liên quan trong hệ thống. Vui lòng chuyển trạng thái tài khoản sang Bị khóa hoặc Ngừng hoạt động thay vì xóa.',
+            'Không thể xóa tài khoản vì đang phát sinh dữ liệu quan trọng trong hệ thống. Vui lòng chuyển trạng thái tài khoản sang Ngừng hoạt động hoặc Bị khóa thay vì xóa.',
+          data: {
+            suggestedStatuses: ['NgungHoatDong', 'BiKhoa'],
+          },
         });
       }
       return res.status(500).json({
