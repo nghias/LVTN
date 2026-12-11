@@ -37,7 +37,7 @@ export interface ThanhVienTamTruCT01 {
   NgayDi: string | null;
   HoTen: string;
   GioiTinh?: string | null;
-  NamSinh?: number | null;
+  NamSinh?: string | null;
   CCCD?: string | null;
   SDT?: string | null;
   Email?: string | null;
@@ -81,7 +81,7 @@ export interface TamTruItem {
   CCCD?: string;
   NgayCap?: string | null;
   NoiCap?: string | null;
-  NamSinh?: number | null;
+  NamSinh?: string | null;
   GioiTinh?: string | null;
   SDT?: string;
   Email?: string | null;

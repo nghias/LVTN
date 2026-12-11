@@ -463,7 +463,7 @@ const HopDongModel = {
         ttcnChuTro.CCCD AS CCCDChuTro,
         DATE_FORMAT(ttcnChuTro.NgayCap, '%Y-%m-%d') AS NgayCapChuTro,
         ttcnChuTro.NoiCap AS NoiCapChuTro,
-        ttcnChuTro.NamSinh AS NamSinhChuTro,
+        DATE_FORMAT(ttcnChuTro.NamSinh, '%Y-%m-%d') AS NamSinhChuTro,
         ttcnChuTro.SDT AS SDTChuTro,
         ttcnChuTro.Email AS EmailChuTro,
         ttcnChuTro.DiaChi AS DiaChiChuTro
@@ -594,7 +594,9 @@ const HopDongModel = {
         COALESCE(ttcn.HoTen, nd.TenTK) AS HoTen,
         ttcn.GioiTinh, ttcn.CCCD,
         DATE_FORMAT(ttcn.NgayCap, '%Y-%m-%d') AS NgayCap,
-        ttcn.NoiCap, ttcn.NamSinh, ttcn.SDT, ttcn.Email, ttcn.DiaChi, ttcn.NgheNghiep
+        ttcn.NoiCap,
+        DATE_FORMAT(ttcn.NamSinh, '%Y-%m-%d') AS NamSinh,
+        ttcn.SDT, ttcn.Email, ttcn.DiaChi, ttcn.NgheNghiep
       FROM NguoiDung nd
       LEFT JOIN ThongTinCaNhan ttcn ON nd.MaND = ttcn.MaND
       WHERE nd.Quyen = 'KhachThue' AND nd.TrangThai = 'HoatDong'

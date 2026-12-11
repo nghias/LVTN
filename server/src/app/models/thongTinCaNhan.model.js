@@ -11,10 +11,25 @@ const {
 const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
 const SELECT_COLUMNS = `
-  MaTTCN, MaND, HoTen, GioiTinh, NamSinh,
+  MaTTCN, MaND, HoTen, GioiTinh,
+  DATE_FORMAT(NamSinh, '%Y-%m-%d') AS NamSinh,
   CCCD, DATE_FORMAT(NgayCap, '%Y-%m-%d') AS NgayCap, NoiCap,
   SDT, Email, DiaChi, NgheNghiep
 `;
+
+const normalizeDateValue = (value) => {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : null;
+};
 
 const prepareWritePayload = (data = {}) => {
   const cleanCCCD = normalizePiiValue(data.CCCD, 'cccd') || null;
@@ -29,12 +44,10 @@ const prepareWritePayload = (data = {}) => {
   return {
     HoTen: data.HoTen ? String(data.HoTen).trim() : '',
     GioiTinh: normalizedGender,
-    NamSinh: data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
-      ? Number(data.NamSinh)
-      : null,
+    NamSinh: normalizeDateValue(data.NamSinh),
     CCCD: cleanCCCD ? encryptAES(cleanCCCD) : null,
     CCCDHash: hashPII(cleanCCCD, 'cccd'),
-    NgayCap: data.NgayCap || null,
+    NgayCap: normalizeDateValue(data.NgayCap),
     NoiCap: cleanNoiCap ? encryptAES(cleanNoiCap) : null,
     SDT: cleanSDT ? encryptAES(cleanSDT) : '',
     SDTHash: hashPII(cleanSDT, 'sdt'),

@@ -1,3 +1,41 @@
+// server/src/utils/validator.util.js
+const MAX_AGE_YEARS = 120;
+
+const getTodayVN = () =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
+const isValidDateYMD = (str) => {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  if (y < 1000 || y > 9999) return false;
+  const dt = new Date(y, m - 1, d);
+  return (
+    dt.getFullYear() === y &&
+    dt.getMonth() + 1 === m &&
+    dt.getDate() === d
+  );
+};
+
+const addYearsYMD = (ymd, years) => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const targetYear = y + years;
+  const maxDay = new Date(targetYear, m, 0).getDate();
+  const clampedDay = Math.min(d, maxDay);
+  return `${targetYear}-${String(m).padStart(2, '0')}-${String(
+    clampedDay
+  ).padStart(2, '0')}`;
+};
+
+const formatDateVN = (ymd) => {
+  const [y, m, d] = String(ymd || '').split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(ymd || '');
+};
+
 // 1. Làm sạch chuỗi đầu vào: Chống XSS, Script Injection và ký tự điều khiển
 const sanitizeText = (input) => {
   if (typeof input !== 'string') return '';
@@ -20,11 +58,24 @@ const containsMaliciousPattern = (input) => {
 
 // 3. Kiểm tra và chuẩn hóa dữ liệu cập nhật Thông tin cá nhân
 const validateAndSanitizeProfile = (body = {}) => {
-  const rawFields = [body.HoTen, body.CCCD, body.SDT, body.Email, body.DiaChi];
-  if (rawFields.some((val) => typeof val === 'string' && containsMaliciousPattern(val))) {
+  const rawFields = [
+    body.HoTen,
+    body.CCCD,
+    body.SDT,
+    body.Email,
+    body.DiaChi,
+    body.NoiCap,
+    body.NgheNghiep,
+  ];
+  if (
+    rawFields.some(
+      (val) => typeof val === 'string' && containsMaliciousPattern(val)
+    )
+  ) {
     return {
       isValid: false,
-      message: 'Phát hiện ký tự hoặc cú pháp không an toàn trong dữ liệu đầu vào!',
+      message:
+        'Phát hiện ký tự hoặc cú pháp không an toàn trong dữ liệu đầu vào!',
     };
   }
 
@@ -33,9 +84,19 @@ const validateAndSanitizeProfile = (body = {}) => {
   const SDT = sanitizeText(body.SDT);
   const Email = sanitizeText(body.Email).toLowerCase();
   const DiaChi = sanitizeText(body.DiaChi);
-  const NamSinh =
-    body.NamSinh !== undefined && body.NamSinh !== null && String(body.NamSinh).trim() !== ''
-      ? Number(body.NamSinh)
+
+  const rawNamSinh =
+    body.NamSinh !== undefined &&
+    body.NamSinh !== null &&
+    String(body.NamSinh).trim() !== ''
+      ? String(body.NamSinh).trim().slice(0, 10)
+      : null;
+
+  const rawNgayCap =
+    body.NgayCap !== undefined &&
+    body.NgayCap !== null &&
+    String(body.NgayCap).trim() !== ''
+      ? String(body.NgayCap).trim().slice(0, 10)
       : null;
 
   // Kiểm tra Họ và tên: 2 - 100 ký tự, chỉ chứa chữ cái tiếng Việt và khoảng trắng
@@ -43,7 +104,8 @@ const validateAndSanitizeProfile = (body = {}) => {
   if (!HoTen || !nameRegex.test(HoTen)) {
     return {
       isValid: false,
-      message: 'Họ và tên phải từ 2-100 ký tự và chỉ bao gồm chữ cái (không chứa số hoặc ký tự đặc biệt)!',
+      message:
+        'Họ và tên phải từ 2-100 ký tự và chỉ bao gồm chữ cái (không chứa số hoặc ký tự đặc biệt)!',
     };
   }
 
@@ -52,7 +114,8 @@ const validateAndSanitizeProfile = (body = {}) => {
   if (!SDT || !phoneRegex.test(SDT)) {
     return {
       isValid: false,
-      message: 'Số điện thoại không hợp lệ (phải gồm 10 chữ số chuẩn nhà mạng Việt Nam)!',
+      message:
+        'Số điện thoại không hợp lệ (phải gồm 10 chữ số chuẩn nhà mạng Việt Nam)!',
     };
   }
 
@@ -67,13 +130,55 @@ const validateAndSanitizeProfile = (body = {}) => {
     }
   }
 
-  // Kiểm tra Năm sinh: Từ 1925 đến (Năm hiện tại - 15)
-  const currentYear = new Date().getFullYear();
-  if (NamSinh !== null) {
-    if (!Number.isInteger(NamSinh) || NamSinh < 1925 || NamSinh > currentYear - 15) {
+  // Kiểm tra Ngày sinh: hợp lệ YYYY-MM-DD, từ (Hôm nay - 120 năm) đến Hôm nay
+  const todayVN = getTodayVN();
+  const minBirthDate = addYearsYMD(todayVN, -MAX_AGE_YEARS);
+
+  if (rawNamSinh !== null) {
+    if (!isValidDateYMD(rawNamSinh)) {
       return {
         isValid: false,
-        message: `Năm sinh không hợp lệ (phải từ 1925 đến ${currentYear - 15})!`,
+        message: 'Ngày tháng năm sinh không hợp lệ (định dạng YYYY-MM-DD)!',
+      };
+    }
+    if (rawNamSinh > todayVN) {
+      return {
+        isValid: false,
+        message: `Ngày sinh không được lớn hơn ngày hiện tại (${formatDateVN(
+          todayVN
+        )})!`,
+      };
+    }
+    if (rawNamSinh < minBirthDate) {
+      return {
+        isValid: false,
+        message: `Ngày sinh không hợp lệ (không được nhỏ hơn ${formatDateVN(
+          minBirthDate
+        )}, tối đa ${MAX_AGE_YEARS} tuổi)!`,
+      };
+    }
+  }
+
+  // Kiểm tra Ngày cấp CCCD (nếu có): hợp lệ YYYY-MM-DD, từ Ngày sinh đến Hôm nay
+  if (rawNgayCap !== null) {
+    if (!isValidDateYMD(rawNgayCap)) {
+      return {
+        isValid: false,
+        message: 'Ngày cấp CCCD không hợp lệ (định dạng YYYY-MM-DD)!',
+      };
+    }
+    if (rawNgayCap > todayVN) {
+      return {
+        isValid: false,
+        message: `Ngày cấp CCCD không được lớn hơn ngày hiện tại (${formatDateVN(
+          todayVN
+        )})!`,
+      };
+    }
+    if (rawNamSinh !== null && rawNgayCap < rawNamSinh) {
+      return {
+        isValid: false,
+        message: 'Ngày cấp CCCD không được nhỏ hơn ngày sinh!',
       };
     }
   }
@@ -94,7 +199,8 @@ const validateAndSanitizeProfile = (body = {}) => {
     if (DiaChi.length > 255 || /[<>]/.test(DiaChi)) {
       return {
         isValid: false,
-        message: 'Địa chỉ thường trú không được vượt quá 255 ký tự hoặc chứa ký tự lạ!',
+        message:
+          'Địa chỉ thường trú không được vượt quá 255 ký tự hoặc chứa ký tự lạ!',
       };
     }
   }
@@ -105,7 +211,8 @@ const validateAndSanitizeProfile = (body = {}) => {
       HoTen,
       CCCD: CCCD || null,
       SDT,
-      NamSinh,
+      NamSinh: rawNamSinh,
+      NgayCap: rawNgayCap,
       Email: Email || null,
       DiaChi: DiaChi || null,
     },

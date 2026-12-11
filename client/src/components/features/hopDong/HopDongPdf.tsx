@@ -36,6 +36,24 @@ const safeNgayVN = (
   return formatted;
 };
 
+const safeNgaySinhVN = (
+  val?: string | number | null,
+  fallback = "............"
+): string => {
+  if (val === null || val === undefined || val === "") return fallback;
+  const str = String(val).trim();
+  if (!str) return fallback;
+  const ymd = str.slice(0, 10);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(ymd)) {
+    const [y, m, d] = ymd.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  if (/^\d{4}$/.test(str)) {
+    return str;
+  }
+  return safeNgayVN(str, fallback);
+};
+
 const parseYMD = (raw?: string | null) => {
   const clean = String(raw || "").slice(0, 10);
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
@@ -120,7 +138,7 @@ export function HopDongA4View({
       HoTen: "................................................",
       CCCD: "................................",
       NgayCap: null,
-      NoiCap: "Cục Cảnh sát QLHC về TTXH",
+      NoiCap: null,
       NamSinh: null,
       SDT: "................................",
       Email: "................................",
@@ -317,7 +335,7 @@ export function HopDongA4View({
           font-weight: bold;
           text-align: center;
           vertical-align: middle;
-          padding: 8px 6px 10px 6px;
+          padding: 8px 5px 10px 5px;
           font-size: 10.5pt;
           line-height: 1.4;
           word-wrap: break-word;
@@ -325,7 +343,7 @@ export function HopDongA4View({
         }
         .a4-contract-root table.contract-table td {
           border: 1px solid #000000;
-          padding: 7px 6px 9px 6px;
+          padding: 7px 5px 9px 5px;
           font-size: 10.5pt;
           line-height: 1.45;
           vertical-align: middle;
@@ -467,8 +485,8 @@ export function HopDongA4View({
               <strong>
                 {nfc(hopDong.TenChuTro, "................................")}
               </strong>{" "}
-              &nbsp;&nbsp;&nbsp;&nbsp; Sinh năm:{" "}
-              <strong>{hopDong.NamSinhChuTro || "............"}</strong>
+              &nbsp;&nbsp;&nbsp;&nbsp; Ngày sinh:{" "}
+              <strong>{safeNgaySinhVN(hopDong.NamSinhChuTro)}</strong>
             </div>
           </div>
           <div className="clause-item">
@@ -480,7 +498,7 @@ export function HopDongA4View({
             <strong>{safeNgayVN(hopDong.NgayCapChuTro)}</strong>
             &nbsp;&nbsp;&nbsp; Nơi cấp:{" "}
             <strong>
-              {nfc(hopDong.NoiCapChuTro, "Cục Cảnh sát QLHC về TTXH")}
+              {nfc(hopDong.NoiCapChuTro, "........................")}
             </strong>
           </div>
           <div className="clause-item">
@@ -525,8 +543,8 @@ export function HopDongA4View({
                   "................................................"
                 )}
               </strong>{" "}
-              &nbsp;&nbsp;&nbsp;&nbsp; Sinh năm:{" "}
-              <strong>{nguoiDaiDien.NamSinh || "............"}</strong>
+              &nbsp;&nbsp;&nbsp;&nbsp; Ngày sinh:{" "}
+              <strong>{safeNgaySinhVN(nguoiDaiDien.NamSinh)}</strong>
             </div>
           </div>
           <div className="clause-item">
@@ -538,7 +556,7 @@ export function HopDongA4View({
             <strong>{safeNgayVN(nguoiDaiDien.NgayCap)}</strong>
             &nbsp;&nbsp;&nbsp; Nơi cấp:{" "}
             <strong>
-              {nfc(nguoiDaiDien.NoiCap, "Cục Cảnh sát QLHC về TTXH")}
+              {nfc(nguoiDaiDien.NoiCap, "........................")}
             </strong>
           </div>
           <div className="clause-item">
@@ -574,12 +592,12 @@ export function HopDongA4View({
             <thead>
               <tr>
                 <th style={{ width: "6%" }}>TT</th>
-                <th style={{ width: "21%" }}>Họ và tên thành viên</th>
-                <th style={{ width: "9%" }}>Năm sinh</th>
-                <th style={{ width: "22%" }}>Số CCCD & Điện thoại</th>
-                <th style={{ width: "14%" }}>Vai trò trong phòng</th>
+                <th style={{ width: "19%" }}>Họ và tên thành viên</th>
+                <th style={{ width: "12%" }}>Ngày sinh</th>
+                <th style={{ width: "21%" }}>Số CCCD & Điện thoại</th>
+                <th style={{ width: "13%" }}>Vai trò trong phòng</th>
                 <th style={{ width: "14%" }}>Ngày vào ở / Ngày chuyển đi</th>
-                <th style={{ width: "14%" }}>Tình trạng đăng ký Tạm trú</th>
+                <th style={{ width: "15%" }}>Tình trạng đăng ký Tạm trú</th>
               </tr>
             </thead>
             <tbody>
@@ -607,7 +625,9 @@ export function HopDongA4View({
                       )}
                     </td>
                     <td style={{ textAlign: "center" }}>
-                      {coDuLieu ? tv.NamSinh || "........" : "........"}
+                      {coDuLieu
+                        ? safeNgaySinhVN(tv.NamSinh, "............")
+                        : "............"}
                     </td>
                     <td>
                       <div>
@@ -654,7 +674,7 @@ export function HopDongA4View({
                           : "....../....../......"}
                       </div>
                     </td>
-                    <td>
+                    <td style={{ fontSize: "10pt" }}>
                       <div>
                         [
                         {coDuLieu && !daDK && !daXoa && !canCapNhat && !canXoa

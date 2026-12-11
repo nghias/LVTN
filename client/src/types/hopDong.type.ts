@@ -49,7 +49,7 @@ export interface ThanhVienHopDong {
   CCCD: string | null;
   NgayCap?: string | null;
   NoiCap?: string | null;
-  NamSinh: number | null;
+  NamSinh?: string | null;
   SDT: string;
   Email: string | null;
   DiaChi: string | null;
@@ -174,7 +174,7 @@ export interface ChiTietHopDongFull extends HopDongItem {
   CCCDChuTro: string | null;
   NgayCapChuTro?: string | null;
   NoiCapChuTro?: string | null;
-  NamSinhChuTro: number | null;
+  NamSinhChuTro: string | null;
   SDTChuTro: string;
   EmailChuTro: string | null;
   DiaChiChuTro: string | null;
@@ -241,7 +241,7 @@ export interface KhachThueOption {
   CCCD?: string | null;
   NgayCap?: string | null;
   NoiCap?: string | null;
-  NamSinh?: number | null;
+  NamSinh?: string | null;
   SDT?: string | null;
   Email?: string | null;
   DiaChi?: string | null;

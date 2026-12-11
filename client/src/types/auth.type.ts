@@ -11,7 +11,7 @@ export interface UserProfile {
   TrangThai?: AccountStatus;
   HoTen: string;
   GioiTinh?: GenderType | string;
-  NamSinh?: number | null;
+  NamSinh?: string | null;
   CCCD?: string;
   NgayCap?: string | null;
   NoiCap?: string;

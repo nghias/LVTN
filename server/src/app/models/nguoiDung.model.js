@@ -13,6 +13,20 @@ const {
 const VALID_ACCOUNT_STATUSES = ['HoatDong', 'BiKhoa', 'NgungHoatDong'];
 const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
+const normalizeDateValue = (value) => {
+  if (value === undefined || value === null) return null;
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    const y = value.getFullYear();
+    const m = String(value.getMonth() + 1).padStart(2, '0');
+    const d = String(value.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(value).trim();
+  if (!str) return null;
+  const match = str.match(/^(\d{4}-\d{2}-\d{2})/);
+  return match ? match[1] : null;
+};
+
 // Chuẩn hóa và mã hóa 5 cột nhạy cảm + tạo 3 cột Blind Index cho ThongTinCaNhan
 const buildEncryptedPiiParams = (data = {}) => {
   const cleanCCCD = normalizePiiValue(data.CCCD, 'cccd') || null;
@@ -25,13 +39,10 @@ const buildEncryptedPiiParams = (data = {}) => {
   return {
     HoTen: data.HoTen ? String(data.HoTen).trim() : '',
     GioiTinh: normalizedGender,
-    NamSinh:
-      data.NamSinh !== undefined && data.NamSinh !== null && data.NamSinh !== ''
-        ? Number(data.NamSinh)
-        : null,
+    NamSinh: normalizeDateValue(data.NamSinh),
     CCCD: cleanCCCD ? encryptAES(cleanCCCD) : null,
     CCCDHash: hashPII(cleanCCCD, 'cccd'),
-    NgayCap: data.NgayCap || null,
+    NgayCap: normalizeDateValue(data.NgayCap),
     NoiCap: cleanNoiCap ? encryptAES(cleanNoiCap) : null,
     SDT: cleanSDT ? encryptAES(cleanSDT) : '',
     SDTHash: hashPII(cleanSDT, 'sdt'),
@@ -104,7 +115,9 @@ const NguoiDungModel = {
       SELECT 
         nd.MaND, nd.TenTK, nd.MatKhau, nd.Quyen,
         nd.TrangThai, nd.TokenVersion,
-        tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD, 
+        tt.MaTTCN, tt.HoTen, tt.GioiTinh,
+        DATE_FORMAT(tt.NamSinh, '%Y-%m-%d') AS NamSinh,
+        tt.CCCD, 
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep
       FROM NguoiDung nd
@@ -148,7 +161,9 @@ const NguoiDungModel = {
       SELECT 
         nd.MaND, nd.TenTK, nd.MatKhau, nd.Quyen,
         nd.TrangThai, nd.TokenVersion,
-        tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD, 
+        tt.MaTTCN, tt.HoTen, tt.GioiTinh,
+        DATE_FORMAT(tt.NamSinh, '%Y-%m-%d') AS NamSinh,
+        tt.CCCD, 
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep
       FROM NguoiDung nd
@@ -190,7 +205,9 @@ const NguoiDungModel = {
     const sql = `
       SELECT
         nd.MaND, nd.TenTK, nd.Quyen, nd.TrangThai, nd.TokenVersion,
-        tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD,
+        tt.MaTTCN, tt.HoTen, tt.GioiTinh,
+        DATE_FORMAT(tt.NamSinh, '%Y-%m-%d') AS NamSinh,
+        tt.CCCD,
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep,
         COALESCE(kt.SoKhuPhuTrach, 0) AS SoKhuPhuTrach,
@@ -226,7 +243,9 @@ const NguoiDungModel = {
     const sql = `
       SELECT 
         nd.MaND, nd.TenTK, nd.Quyen, nd.TrangThai, nd.TokenVersion,
-        tt.MaTTCN, tt.HoTen, tt.GioiTinh, tt.NamSinh, tt.CCCD,
+        tt.MaTTCN, tt.HoTen, tt.GioiTinh,
+        DATE_FORMAT(tt.NamSinh, '%Y-%m-%d') AS NamSinh,
+        tt.CCCD,
         DATE_FORMAT(tt.NgayCap, '%Y-%m-%d') AS NgayCap,
         tt.NoiCap, tt.SDT, tt.Email, tt.DiaChi, tt.NgheNghiep,
         p.MaPhong, p.TenPhong,

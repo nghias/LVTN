@@ -70,7 +70,7 @@ export interface ChiTietHopDongNguoiThue {
   DiaChiKhuTro: string;
   MaChuTro?: number;
   TenChuTro: string;
-  NamSinhChuTro?: number | string | null;
+  NamSinhChuTro?: string | null;
   NgaySinhChuTro?: string | null;
   SDTChuTro?: string;
   EmailChuTro?: string | null;
@@ -96,7 +96,7 @@ export interface ChiTietHopDongNguoiThue {
     MaCTHDT?: number;
     MaND: number;
     HoTen: string;
-    NamSinh?: number | string | null;
+    NamSinh?: string | null;
     NgaySinh?: string | null;
     SDT?: string;
     Email?: string | null;
@@ -198,13 +198,18 @@ export const formatDateVN = (dateStr?: string | null) => {
   });
 };
 
-const layNamSinh = (namSinh?: any, ngaySinh?: any): number | null => {
-  if (namSinh && !Number.isNaN(Number(namSinh))) return Number(namSinh);
-  if (ngaySinh) {
-    const clean = String(ngaySinh).slice(0, 4);
-    if (/^\d{4}$/.test(clean)) return Number(clean);
+const chuanHoaNgaySinh = (namSinh?: any, ngaySinh?: any): string | null => {
+  const raw = namSinh ?? ngaySinh;
+  if (raw === null || raw === undefined || raw === '') return null;
+  const str = String(raw).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
   }
-  return null;
+  if (/^\d{4}$/.test(str)) {
+    return str;
+  }
+  return str;
 };
 
 export function chuanHoaDuLieuSangPdf(
@@ -225,11 +230,8 @@ export function chuanHoaDuLieuSangPdf(
     ),
     CCCD: chuanHoaNFC(tv.CCCD || tv.SoCCCD, '................................'),
     NgayCap: tv.NgayCap || tv.NgayCapCCCD || null,
-    NoiCap: chuanHoaNFC(
-      tv.NoiCap || tv.NoiCapCCCD,
-      'Cục Cảnh sát QLHC về TTXH'
-    ),
-    NamSinh: layNamSinh(tv.NamSinh, tv.NgaySinh),
+    NoiCap: chuanHoaNFC(tv.NoiCap || tv.NoiCapCCCD, '') || null,
+    NamSinh: chuanHoaNgaySinh(tv.NamSinh, tv.NgaySinh),
     SDT: chuanHoaNFC(tv.SDT || tv.SoDienThoai, '................................'),
     Email: chuanHoaNFC(tv.Email, '........................'),
     DiaChi: chuanHoaNFC(
@@ -302,13 +304,13 @@ export function chuanHoaDuLieuSangPdf(
       chiTiet.TenChuTro || tomTat?.TenQuanLy,
       'Chủ cơ sở nhà trọ'
     ),
-    NamSinhChuTro: layNamSinh(chiTiet.NamSinhChuTro, chiTiet.NgaySinhChuTro),
+    NamSinhChuTro: chuanHoaNgaySinh(
+      chiTiet.NamSinhChuTro,
+      chiTiet.NgaySinhChuTro
+    ),
     CCCDChuTro: chuanHoaNFC(chiTiet.CCCDChuTro, '........................'),
     NgayCapChuTro: chiTiet.NgayCapChuTro || null,
-    NoiCapChuTro: chuanHoaNFC(
-      chiTiet.NoiCapChuTro,
-      'Cục Cảnh sát QLHC về TTXH'
-    ),
+    NoiCapChuTro: chuanHoaNFC(chiTiet.NoiCapChuTro, '') || null,
     DiaChiChuTro: chuanHoaNFC(
       chiTiet.DiaChiChuTro || chiTiet.DiaChiKhuTro || tomTat?.DiaChiKhu,
       ''
