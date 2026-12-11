@@ -1,7 +1,8 @@
-// client/src/components/features/tamTru/ToKhaiCT01Modal.tsx
+// client/src/components/features/tamTru/ToKhaiCT01PageView.tsx
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   TamTruItem,
   ThanhVienTamTruCT01,
@@ -9,11 +10,10 @@ import {
 } from "@/services/tamTru.service";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
 
-interface ToKhaiCT01ModalProps {
-  open: boolean;
-  thongTin: TamTruItem | null;
-  thanhVienCungPhong?: ThanhVienTamTruCT01[];
-  onClose: () => void;
+interface ToKhaiCT01PageViewProps {
+  maCTHDT: number;
+  backHref: string;
+  backLabel?: string;
 }
 
 type LoaiDeNghiCT01 =
@@ -64,8 +64,29 @@ const formatDateVN = (dateStr?: string | null) => {
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateStr;
 };
 
+// Tách linh hoạt YYYY-MM-DD hoặc năm 4 chữ số
+const parseBirthParts = (raw?: string | number | null) => {
+  if (raw === null || raw === undefined) {
+    return { ngay: "", thang: "", nam: "", display: "" };
+  }
+  const str = String(raw).trim();
+  if (!str) return { ngay: "", thang: "", nam: "", display: "" };
+
+  const ymd = str.slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (ymd) {
+    return {
+      ngay: ymd[3],
+      thang: ymd[2],
+      nam: ymd[1],
+      display: `${ymd[3]}/${ymd[2]}/${ymd[1]}`,
+    };
+  }
+  return { ngay: "", thang: "", nam: str, display: str };
+};
+
 const extractWardOrCommune = (diaChi?: string | null) => {
-  if (!diaChi) return "Công an ..................................................";
+  if (!diaChi)
+    return "Công an ..................................................";
   const parts = String(diaChi)
     .split(",")
     .map((p) => p.trim())
@@ -93,7 +114,11 @@ const detectDefaultLoaiDeNghi = (item: TamTruItem): LoaiDeNghiCT01 => {
   if (item.CanCapNhatChuHo || item.TamTru === "CanCapNhat") {
     return "CAP_NHAT_CHU_HO";
   }
-  if (item.CanGiaHanTamTru || item.DaHetHanTamTru || item.TamTru === "HetHan") {
+  if (
+    item.CanGiaHanTamTru ||
+    item.DaHetHanTamTru ||
+    item.TamTru === "HetHan"
+  ) {
     return "GIA_HAN";
   }
   return "DANG_KY_THEO_HD";
@@ -327,7 +352,13 @@ export function ToKhaiCT01A4View({
       </div>
 
       {/* 1. Họ tên */}
-      <div style={{ marginBottom: "5px", display: "flex", alignItems: "baseline" }}>
+      <div
+        style={{
+          marginBottom: "5px",
+          display: "flex",
+          alignItems: "baseline",
+        }}
+      >
         <span style={{ whiteSpace: "nowrap" }}>1. Họ, chữ đệm và tên:</span>
         <span
           style={{
@@ -423,25 +454,49 @@ export function ToKhaiCT01A4View({
       </div>
 
       {/* 7. Nơi thường trú */}
-      <div style={{ marginBottom: "5px", display: "flex", alignItems: "baseline" }}>
+      <div
+        style={{
+          marginBottom: "5px",
+          display: "flex",
+          alignItems: "baseline",
+        }}
+      >
         <span style={{ whiteSpace: "nowrap" }}>7. Nơi thường trú:</span>
         <span style={{ ...dottedLineStyle, flex: 1 }}>{data.noiThuongTru}</span>
       </div>
 
       {/* 8. Nơi tạm trú */}
-      <div style={{ marginBottom: "5px", display: "flex", alignItems: "baseline" }}>
+      <div
+        style={{
+          marginBottom: "5px",
+          display: "flex",
+          alignItems: "baseline",
+        }}
+      >
         <span style={{ whiteSpace: "nowrap" }}>8. Nơi tạm trú:</span>
         <span style={{ ...dottedLineStyle, flex: 1 }}>{data.noiTamTru}</span>
       </div>
 
       {/* 9. Nơi ở hiện tại */}
-      <div style={{ marginBottom: "5px", display: "flex", alignItems: "baseline" }}>
+      <div
+        style={{
+          marginBottom: "5px",
+          display: "flex",
+          alignItems: "baseline",
+        }}
+      >
         <span style={{ whiteSpace: "nowrap" }}>9. Nơi ở hiện tại:</span>
         <span style={{ ...dottedLineStyle, flex: 1 }}>{data.noiOHienTai}</span>
       </div>
 
       {/* 10. Nghề nghiệp, nơi làm việc */}
-      <div style={{ marginBottom: "5px", display: "flex", alignItems: "baseline" }}>
+      <div
+        style={{
+          marginBottom: "5px",
+          display: "flex",
+          alignItems: "baseline",
+        }}
+      >
         <span style={{ whiteSpace: "nowrap" }}>
           10. Nghề nghiệp, nơi làm việc:
         </span>
@@ -719,59 +774,62 @@ export function ToKhaiCT01A4View({
   );
 }
 
-export default function ToKhaiCT01Modal({
-  open,
-  thongTin,
-  thanhVienCungPhong: preloadedMembers,
-  onClose,
-}: ToKhaiCT01ModalProps) {
+export default function ToKhaiCT01PageView({
+  maCTHDT,
+  backHref,
+  backLabel = "← Quay lại",
+}: ToKhaiCT01PageViewProps) {
+  const router = useRouter();
   const { showError, showSuccess } = useAlertModal();
   const exportRef = useRef<HTMLDivElement>(null);
 
-  const [loadingMembers, setLoadingMembers] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [includeCoTenants, setIncludeCoTenants] = useState(true);
-  const [loaiDeNghi, setLoaiDeNghi] = useState<LoaiDeNghiCT01>("DANG_KY_THEO_HD");
+  const [loaiDeNghi, setLoaiDeNghi] =
+    useState<LoaiDeNghiCT01>("DANG_KY_THEO_HD");
 
   const [resolvedItem, setResolvedItem] = useState<TamTruItem | null>(null);
   const [members, setMembers] = useState<ThanhVienTamTruCT01[]>([]);
   const [form, setForm] = useState<CT01FormData | null>(null);
 
-  // Tải đồng bộ thông tin chi tiết & thành viên cùng phòng qua /api/tam-tru/lich-su/:maCTHDT
-  // (hoạt động cho cả Chủ trọ, Quản lý và Khách thuê)
-  useEffect(() => {
-    if (!open || !thongTin) {
-      setResolvedItem(null);
-      setMembers([]);
-      return;
+  const handleBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+    } else {
+      router.push(backHref);
     }
+  }, [router, backHref]);
 
-    setLoaiDeNghi(detectDefaultLoaiDeNghi(thongTin));
-    setIncludeCoTenants(true);
-
-    if (preloadedMembers !== undefined) {
-      setResolvedItem(thongTin);
-      setMembers(preloadedMembers);
+  // Tải thông tin chi tiết cư trú & thành viên cùng phòng theo maCTHDT
+  useEffect(() => {
+    if (!Number.isInteger(maCTHDT) || maCTHDT <= 0) {
+      showError("Mã hồ sơ cư trú không hợp lệ!");
+      router.replace(backHref);
       return;
     }
 
     let cancelled = false;
     const fetchDetails = async () => {
-      setLoadingMembers(true);
-      setResolvedItem(thongTin);
+      setLoading(true);
       try {
-        const res = await tamTruService.getLichSuHoSo(thongTin.MaCTHDT);
+        const res = await tamTruService.getLichSuHoSo(maCTHDT);
+        if (cancelled) return;
+        const item = res.data.thongTinCuTru;
+        setResolvedItem(item);
+        setMembers(res.data.thanhVienCungPhong || []);
+        setLoaiDeNghi(detectDefaultLoaiDeNghi(item));
+      } catch (err: unknown) {
         if (!cancelled) {
-          setResolvedItem(res.data.thongTinCuTru || thongTin);
-          setMembers(res.data.thanhVienCungPhong || []);
-        }
-      } catch {
-        if (!cancelled) {
-          setResolvedItem(thongTin);
-          setMembers([]);
+          showError(
+            err instanceof Error
+              ? err.message
+              : "Không thể tải thông tin để lập Tờ khai CT01."
+          );
+          router.replace(backHref);
         }
       } finally {
-        if (!cancelled) setLoadingMembers(false);
+        if (!cancelled) setLoading(false);
       }
     };
 
@@ -779,11 +837,11 @@ export default function ToKhaiCT01Modal({
     return () => {
       cancelled = true;
     };
-  }, [open, thongTin, preloadedMembers]);
+  }, [maCTHDT, backHref, router, showError]);
 
   // Tự động điền dữ liệu ban đầu vào form Mẫu CT01
   useEffect(() => {
-    if (!open || !resolvedItem) return;
+    if (!resolvedItem) return;
 
     const now = new Date();
     const diaChiTamTru = `Phòng ${resolvedItem.TenPhong}, ${resolvedItem.DiaChiKhu}`;
@@ -804,6 +862,9 @@ export default function ToKhaiCT01Modal({
     const laDaiDien = resolvedItem.VaiTro === "DaiDien";
     const hoTenSelf = resolvedItem.HoTen || currentMember?.HoTen || "";
     const cccdSelf = resolvedItem.CCCD || currentMember?.CCCD || "";
+    const birthSelf = parseBirthParts(
+      resolvedItem.NamSinh || currentMember?.NamSinh
+    );
 
     const hoTenChuHo = laDaiDien ? hoTenSelf : daiDien?.HoTen || "";
     const cccdChuHo = laDaiDien ? cccdSelf : daiDien?.CCCD || "";
@@ -815,7 +876,7 @@ export default function ToKhaiCT01Modal({
             .filter((m) => Number(m.MaND) !== Number(resolvedItem.MaND))
             .map((m) => ({
               hoTen: m.HoTen || "",
-              ngaySinh: m.NamSinh ? String(m.NamSinh) : "",
+              ngaySinh: parseBirthParts(m.NamSinh).display,
               gioiTinh: m.GioiTinh || "",
               cccd: m.CCCD || "",
               ngheNghiep: m.NgheNghiep || "",
@@ -829,12 +890,9 @@ export default function ToKhaiCT01Modal({
     setForm({
       kinhGui: extractWardOrCommune(resolvedItem.DiaChiKhu),
       hoTen: hoTenSelf,
-      ngaySinh: "",
-      thangSinh: "",
-      namSinh:
-        resolvedItem.NamSinh || currentMember?.NamSinh
-          ? String(resolvedItem.NamSinh || currentMember?.NamSinh)
-          : "",
+      ngaySinh: birthSelf.ngay,
+      thangSinh: birthSelf.thang,
+      namSinh: birthSelf.nam,
       gioiTinh: resolvedItem.GioiTinh || currentMember?.GioiTinh || "",
       cccd: cccdSelf,
       sdt: resolvedItem.SDT || currentMember?.SDT || "",
@@ -854,9 +912,7 @@ export default function ToKhaiCT01Modal({
       namKy: String(now.getFullYear()),
       thanhVienCungThayDoi: coTenants,
     });
-  }, [open, resolvedItem, members, includeCoTenants]);
-
-  if (!open || !resolvedItem || !form) return null;
+  }, [resolvedItem, members, includeCoTenants]);
 
   const updateField = <K extends keyof CT01FormData>(
     key: K,
@@ -866,6 +922,7 @@ export default function ToKhaiCT01Modal({
   };
 
   const handleChonLoaiDeNghi = (nextLoai: LoaiDeNghiCT01) => {
+    if (!resolvedItem || !form) return;
     setLoaiDeNghi(nextLoai);
     const diaChiTamTru =
       form.noiTamTru ||
@@ -877,7 +934,7 @@ export default function ToKhaiCT01Modal({
   };
 
   const handleExportPdf = async () => {
-    if (!exportRef.current) return;
+    if (!exportRef.current || !resolvedItem || !form) return;
     setExporting(true);
     try {
       const html2pdfModule = (await import("html2pdf.js")).default;
@@ -919,7 +976,7 @@ export default function ToKhaiCT01Modal({
   };
 
   const handlePrint = () => {
-    if (!exportRef.current) return;
+    if (!exportRef.current || !form) return;
     const printWin = window.open("", "_blank", "width=900,height=1000");
     if (!printWin) {
       showError("Trình duyệt đang chặn cửa sổ bật lên (pop-up).");
@@ -947,60 +1004,63 @@ export default function ToKhaiCT01Modal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-2 backdrop-blur-[1px] sm:p-4">
-      <div className="flex max-h-[95vh] w-full max-w-6xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl">
-        {/* Header Modal */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-5 py-3.5">
+    <main className="mx-auto w-full max-w-[1440px] space-y-5 px-4 py-6 sm:px-6 lg:px-8">
+      {/* Thanh tiêu đề & thao tác */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border border-slate-200 bg-white px-5 py-4 shadow-xs">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={handleBack}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-4 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+          >
+            {backLabel}
+          </button>
           <div>
-            <h3 className="text-base font-bold text-slate-900">
+            <h1 className="text-base font-bold text-slate-900 sm:text-lg">
               Xuất Tờ Khai Thay Đổi Thông Tin Cư Trú (Mẫu CT01)
-            </h3>
+            </h1>
             <p className="text-xs text-slate-500">
-              Ban hành kèm Thông tư 56/2021/TT-BCA • Phòng{" "}
-              {resolvedItem.TenPhong} ({resolvedItem.TenKhu})
+              Ban hành kèm Thông tư 56/2021/TT-BCA
+              {resolvedItem
+                ? ` • Phòng ${resolvedItem.TenPhong} (${resolvedItem.TenKhu}) • ${resolvedItem.HoTen}`
+                : ""}
             </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handlePrint}
-              className="cursor-pointer rounded-full border border-slate-300 bg-white px-4 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
-            >
-              In trực tiếp
-            </button>
-            <button
-              type="button"
-              disabled={exporting}
-              onClick={handleExportPdf}
-              className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-4 py-1.5 text-xs font-bold text-slate-900 hover:bg-[#00e6b8] disabled:opacity-60"
-            >
-              {exporting ? "Đang tạo PDF..." : "Tải PDF Mẫu CT01"}
-            </button>
-            <button
-              type="button"
-              onClick={onClose}
-              className="cursor-pointer rounded-full border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-600 hover:bg-slate-100"
-            >
-              Đóng ✕
-            </button>
           </div>
         </div>
 
-        {/* Nội dung: Cột trái chỉnh nhanh + Cột phải xem trước A4 */}
-        <div className="grid flex-1 grid-cols-1 overflow-hidden lg:grid-cols-12">
-          {/* Cột trái: Bổ sung/chỉnh sửa nhanh trường tờ khai */}
-          <div className="space-y-3 overflow-y-auto border-b border-slate-200 bg-slate-50/70 p-4 text-xs lg:col-span-4 lg:border-r lg:border-b-0">
-            <div className="rounded-xl border border-teal-200 bg-teal-50/70 p-3 text-[11px] text-teal-900">
-              Hệ thống đã tự điền thông tin từ hồ sơ cá nhân & hợp đồng. Bạn có
-              thể chọn loại đề nghị hoặc bổ sung nhanh các mục còn thiếu (ngày,
-              tháng sinh, Công an phường/xã...) trước khi xuất PDF.
-            </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={loading || !form}
+            onClick={handlePrint}
+            className="cursor-pointer rounded-full border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+          >
+            In trực tiếp
+          </button>
+          <button
+            type="button"
+            disabled={loading || exporting || !form}
+            onClick={handleExportPdf}
+            className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-5 py-2 text-xs font-bold text-slate-900 shadow-2xs hover:bg-[#00e6b8] disabled:opacity-60"
+          >
+            {exporting ? "Đang tạo PDF..." : "Tải PDF Mẫu CT01"}
+          </button>
+        </div>
+      </div>
 
-            {loadingMembers && (
-              <p className="text-[11px] font-semibold text-slate-500">
-                Đang đồng bộ thông tin Chủ hộ & thành viên cùng phòng...
-              </p>
-            )}
+      {loading || !resolvedItem || !form ? (
+        <div className="rounded-3xl border border-slate-200 bg-white p-12 text-center text-sm font-semibold text-slate-500">
+          Đang tải dữ liệu hồ sơ tạm trú & thành viên cùng phòng...
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-12">
+          {/* Cột trái: Bổ sung / chỉnh sửa nhanh */}
+          <section className="space-y-3.5 rounded-3xl border border-slate-200 bg-white p-5 text-xs shadow-xs xl:sticky xl:top-20 xl:col-span-4">
+            <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-3 text-[11px] leading-relaxed text-teal-900">
+              Hệ thống đã tự điền thông tin từ hồ sơ cá nhân & hợp đồng. Bạn có
+              thể chọn loại đề nghị hoặc điều chỉnh nhanh các mục còn thiếu
+              trước khi in hoặc xuất PDF.
+            </div>
 
             <div>
               <label className="mb-1 block font-bold text-slate-700">
@@ -1011,7 +1071,7 @@ export default function ToKhaiCT01Modal({
                 onChange={(e) =>
                   handleChonLoaiDeNghi(e.target.value as LoaiDeNghiCT01)
                 }
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 font-medium"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-medium focus:border-teal-500 focus:outline-none"
               >
                 <option value="DANG_KY_THEO_HD">
                   Đăng ký tạm trú (Theo thời hạn hợp đồng)
@@ -1037,7 +1097,7 @@ export default function ToKhaiCT01Modal({
                 type="text"
                 value={form.kinhGui}
                 onChange={(e) => updateField("kinhGui", e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-1.5"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
               />
             </div>
 
@@ -1052,7 +1112,7 @@ export default function ToKhaiCT01Modal({
                   placeholder="DD"
                   value={form.ngaySinh}
                   onChange={(e) => updateField("ngaySinh", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -1065,7 +1125,7 @@ export default function ToKhaiCT01Modal({
                   placeholder="MM"
                   value={form.thangSinh}
                   onChange={(e) => updateField("thangSinh", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -1075,9 +1135,10 @@ export default function ToKhaiCT01Modal({
                 <input
                   type="text"
                   maxLength={4}
+                  placeholder="YYYY"
                   value={form.namSinh}
                   onChange={(e) => updateField("namSinh", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -1091,7 +1152,7 @@ export default function ToKhaiCT01Modal({
                   type="text"
                   value={form.email}
                   onChange={(e) => updateField("email", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -1102,7 +1163,7 @@ export default function ToKhaiCT01Modal({
                   type="text"
                   value={form.ngheNghiep}
                   onChange={(e) => updateField("ngheNghiep", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -1116,7 +1177,7 @@ export default function ToKhaiCT01Modal({
                   type="text"
                   value={form.hoTenChuHo}
                   onChange={(e) => updateField("hoTenChuHo", e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
               <div>
@@ -1129,7 +1190,7 @@ export default function ToKhaiCT01Modal({
                   onChange={(e) =>
                     updateField("quanHeVoiChuHo", e.target.value)
                   }
-                  className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
                 />
               </div>
             </div>
@@ -1143,7 +1204,7 @@ export default function ToKhaiCT01Modal({
                 maxLength={12}
                 value={form.cccdChuHo}
                 onChange={(e) => updateField("cccdChuHo", e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
               />
             </div>
 
@@ -1155,12 +1216,12 @@ export default function ToKhaiCT01Modal({
                 rows={3}
                 value={form.noiDungDeNghi}
                 onChange={(e) => updateField("noiDungDeNghi", e.target.value)}
-                className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-1.5"
+                className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 focus:border-teal-500 focus:outline-none"
               />
             </div>
 
             {resolvedItem.VaiTro === "DaiDien" && (
-              <label className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 font-medium text-slate-700">
+              <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 font-medium text-slate-700">
                 <input
                   type="checkbox"
                   checked={includeCoTenants}
@@ -1170,10 +1231,10 @@ export default function ToKhaiCT01Modal({
                 Tự điền thành viên ở ghép cùng phòng vào Mục 15
               </label>
             )}
-          </div>
+          </section>
 
-          {/* Cột phải: Bản xem trước tờ giấy A4 */}
-          <div className="overflow-auto bg-slate-200/80 p-4 lg:col-span-8">
+          {/* Cột phải: Bản xem trước tờ giấy A4 trọn vẹn */}
+          <section className="overflow-x-auto rounded-3xl border border-slate-200 bg-slate-200/80 p-4 sm:p-6 xl:col-span-8">
             <div
               className="mx-auto bg-white shadow-lg"
               style={{
@@ -1199,9 +1260,9 @@ export default function ToKhaiCT01Modal({
             >
               <ToKhaiCT01A4View data={form} sheetRef={exportRef} />
             </div>
-          </div>
+          </section>
         </div>
-      </div>
-    </div>
+      )}
+    </main>
   );
 }

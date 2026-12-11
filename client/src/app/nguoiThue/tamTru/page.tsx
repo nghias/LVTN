@@ -2,10 +2,10 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import Link from 'next/link';
 import ProtectedRoute from '@/components/common/ProtectedRoute';
 import NguoiThueHeader from '@/components/layout/NguoiThueHeader';
 import { useAlertModal } from '@/components/common/AlertModalProvider';
-import ToKhaiCT01Modal from '@/components/features/tamTru/ToKhaiCT01Modal';
 import {
   LichSuHoSoTamTruItem,
   tamTruService,
@@ -90,9 +90,6 @@ export default function NguoiThueTamTruPage() {
     Record<number, LichSuHoSoTamTruItem[]>
   >({});
 
-  const [ct01Item, setCt01Item] = useState<TamTruItem | null>(null);
-  const [loadingCt01Id, setLoadingCt01Id] = useState<number | null>(null);
-
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
@@ -134,24 +131,6 @@ export default function NguoiThueTamTruPage() {
     if (!value) return;
     navigator.clipboard.writeText(value);
     showSuccess(`Đã sao chép ${label}: ${value}`, 'Đã sao chép', 1.2);
-  };
-
-  const handleOpenCT01 = async (item: TamTruItem) => {
-    try {
-      setLoadingCt01Id(item.MaCTHDT);
-      const res = await tamTruService.getLichSuHoSo(item.MaCTHDT);
-      if (res.data?.lichSu) {
-        setHistoryMap((prev) => ({
-          ...prev,
-          [item.MaCTHDT]: res.data.lichSu || [],
-        }));
-      }
-      setCt01Item(res.data?.thongTinCuTru || item);
-    } catch {
-      setCt01Item(item);
-    } finally {
-      setLoadingCt01Id(null);
-    }
   };
 
   const toggleLichSuDot = async (maCTHDT: number) => {
@@ -636,16 +615,12 @@ export default function NguoiThueTamTruPage() {
                   } đợt) ▼`}
             </button>
 
-            <button
-              type="button"
-              disabled={loadingCt01Id === item.MaCTHDT}
-              onClick={() => handleOpenCT01(item)}
-              className="cursor-pointer rounded-full border border-teal-300 bg-[#00FFCC] px-3.5 py-1.5 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8] disabled:opacity-60"
+            <Link
+              href={`/nguoiThue/tamTru/${item.MaCTHDT}/ct01`}
+              className="inline-flex items-center justify-center rounded-full border border-teal-300 bg-[#00FFCC] px-3.5 py-1.5 text-xs font-bold text-slate-900 no-underline shadow-2xs transition hover:bg-[#00e6b8]"
             >
-              {loadingCt01Id === item.MaCTHDT
-                ? 'Đang tải mẫu CT01...'
-                : 'Xuất Tờ khai CT01'}
-            </button>
+              Xuất Tờ khai CT01
+            </Link>
           </div>
 
           {openHistoryId === item.MaCTHDT && (
@@ -764,12 +739,6 @@ export default function NguoiThueTamTruPage() {
               </div>
             )}
           </main>
-
-          <ToKhaiCT01Modal
-            open={Boolean(ct01Item)}
-            thongTin={ct01Item}
-            onClose={() => setCt01Item(null)}
-          />
         </div>
       )}
     </ProtectedRoute>

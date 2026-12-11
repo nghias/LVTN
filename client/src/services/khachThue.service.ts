@@ -22,7 +22,7 @@ export interface KhachThueItem {
   MaTTCN?: number | null;
   HoTen: string;
   GioiTinh?: GenderType | string | null;
-  NamSinh?: number | string | null;
+  NamSinh?: string | null;
   CCCD?: string | null;
   NgayCap?: string | null;
   NoiCap?: string | null;
@@ -53,7 +53,7 @@ export interface KhachThueItem {
 export interface KhachThuePayload {
   HoTen: string;
   GioiTinh?: GenderType | string;
-  NamSinh?: number | string | null;
+  NamSinh?: string | null;
   CCCD?: string;
   NgayCap?: string | null;
   NoiCap?: string;

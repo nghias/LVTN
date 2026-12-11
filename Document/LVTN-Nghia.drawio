@@ -26679,6 +26679,570 @@
         <mxCell id="zTVT2qvVNqWoW0mEtPXz-1180" parent="1" style="text;html=1;strokeColor=none;fillColor=#FFFFFF;align=left;verticalAlign=middle;fontFamily=Arial;fontSize=11.5;fontColor=#000000;" value="7. comparePassword(MatKhau) &amp; TrangThai == &#39;HoatDong&#39;" vertex="1">
           <mxGeometry height="22" width="265" x="-5557" y="-1432.25" as="geometry" />
         </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-1" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="1. Cấp lại mật khẩu (Quản lý tài khoản)" vertex="1">
+          <mxGeometry height="26" width="380" x="5096.8" y="5682" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-2" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="5250.8" y="5714" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-3" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5271.8" y="5736" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-4" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chọn tài khoản cần cấp lại &amp; nhấn Cấp lại mật khẩu" vertex="1">
+          <mxGeometry height="48" width="230" x="5171.8" y="5792" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-5" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-3" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-4" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-6" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Nhập mật khẩu mới &amp; xác nhận mật khẩu mới" vertex="1">
+          <mxGeometry height="48" width="230" x="5171.8" y="5868" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-7" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-4" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-6" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-8" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra định dạng, độ dài tối thiểu &amp; khớp mật khẩu" vertex="1">
+          <mxGeometry height="50" width="230" x="5171.8" y="5944" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-9" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-6" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-8" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-10" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Mật khẩu mới&lt;br&gt;hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5191.8" y="6022" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-11" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-8" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-10" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-12" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra quyền thao tác &amp; sự tồn tại của tài khoản trong CSDL" vertex="1">
+          <mxGeometry height="52" width="230" x="5171.8" y="6140" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-13" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-12" value="Đạt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-14" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Đủ quyền &amp; tài khoản&lt;br&gt;hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5191.8" y="6220" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-15" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-12" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-14" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-16" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Mã hóa mật khẩu mới, cập nhật CSDL &amp; thu hồi phiên đăng nhập cũ" vertex="1">
+          <mxGeometry height="54" width="230" x="5171.8" y="6338" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-17" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-16" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-18" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thông báo cấp lại mật khẩu thành công" vertex="1">
+          <mxGeometry height="44" width="230" x="5171.8" y="6420" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-19" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-16" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-18" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-20" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5271.8" y="6496" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-21" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="5250.8" y="6530" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-22" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-18" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-20" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-23" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-10" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-6" value="Không đạt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="5121.8" y="6063" />
+              <mxPoint x="5121.8" y="5892" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-24" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Từ chối thao tác &amp; thông báo không có quyền hoặc tài khoản không tồn tại" vertex="1">
+          <mxGeometry height="62" width="210" x="5456.8" y="6230" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-25" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-14" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-24" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-26" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-24" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-20" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="5700.8" y="6261" />
+              <mxPoint x="5700.8" y="6511" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-27" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="2. Xuất tờ khai tạm trú (Quản lý tạm trú)" vertex="1">
+          <mxGeometry height="26" width="380" x="5776.8" y="5682" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-28" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="5930.8" y="5714" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-29" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5951.8" y="5736" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-30" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chọn hồ sơ tạm trú của khách thuê &amp; nhấn Xuất tờ khai" vertex="1">
+          <mxGeometry height="48" width="230" x="5851.8" y="5792" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-31" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-29" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-30" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-32" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra quyền phụ trách khu trọ &amp; hồ sơ cư trú trong CSDL" vertex="1">
+          <mxGeometry height="52" width="230" x="5851.8" y="5868" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-33" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-30" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-32" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-34" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Đủ quyền &amp; hồ sơ&lt;br&gt;hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5871.8" y="5948" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-35" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-32" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-34" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-36" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Truy vấn &amp; kiểm tra đầy đủ thông tin định danh cá nhân (căn cước, địa chỉ)" vertex="1">
+          <mxGeometry height="56" width="230" x="5851.8" y="6066" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-37" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-34" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-36" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-38" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thông tin định danh&lt;br&gt;đã đầy đủ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5871.8" y="6150" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-39" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-36" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-38" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-40" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Tổng hợp thông tin khách thuê, hợp đồng &amp; cơ sở vào mẫu tờ khai tạm trú" vertex="1">
+          <mxGeometry height="56" width="230" x="5851.8" y="6268" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-41" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-38" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-40" value="Đầy đủ">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-42" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Xuất tệp tờ khai tạm trú &amp; thông báo hoàn tất" vertex="1">
+          <mxGeometry height="48" width="230" x="5851.8" y="6352" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-43" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-40" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-42" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-44" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5951.8" y="6432" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-45" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="5930.8" y="6466" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-46" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-42" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-44" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-47" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Từ chối thao tác &amp; thông báo không có quyền hoặc không tìm thấy hồ sơ" vertex="1">
+          <mxGeometry height="62" width="210" x="6136.8" y="5958" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-48" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-34" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-47" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-49" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-47" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-44" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6380.8" y="5989" />
+              <mxPoint x="6380.8" y="6447" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-50" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Cảnh báo thiếu thông tin cá nhân &amp; yêu cầu bổ sung hồ sơ trước khi xuất" vertex="1">
+          <mxGeometry height="62" width="210" x="6136.8" y="6160" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-51" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-38" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-50" value="Thiếu">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-52" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-50" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-44" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6380.8" y="6191" />
+              <mxPoint x="6380.8" y="6447" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-53" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="3. Quản lý thành viên ở ghép (Quản lý hợp đồng)" vertex="1">
+          <mxGeometry height="26" width="380" x="6456.8" y="5682" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-54" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="6610.8" y="5714" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-55" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="6631.8" y="5736" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-56" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chọn hợp đồng &amp; chọn thao tác Thêm thành viên hoặc Xác nhận rời phòng" vertex="1">
+          <mxGeometry height="54" width="230" x="6531.8" y="5792" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-57" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-55" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-56" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-58" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra quyền phụ trách khu trọ &amp; hiệu lực hợp đồng trong CSDL" vertex="1">
+          <mxGeometry height="52" width="230" x="6531.8" y="5874" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-59" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-56" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-58" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-60" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Hợp đồng còn hiệu lực&lt;br&gt;&amp; đủ quyền?" vertex="1">
+          <mxGeometry height="82" width="190" x="6551.8" y="5954" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-61" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-58" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-60" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-62" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thao tác là&lt;br&gt;Thêm thành viên?" vertex="1">
+          <mxGeometry height="82" width="190" x="6551.8" y="6072" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-63" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-60" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-62" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-64" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra sức chứa tối đa của phòng &amp; tính hợp lệ của thông tin khách thuê" vertex="1">
+          <mxGeometry height="54" width="230" x="6531.8" y="6190" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-65" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-62" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-64" value="Thêm mới">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-66" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Phòng còn chỗ &amp;&lt;br&gt;thông tin hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="6551.8" y="6272" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-67" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-64" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-66" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-68" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thêm thành viên vào hợp đồng, tạo hồ sơ tạm trú mặc định &amp; đồng bộ phí theo người" vertex="1">
+          <mxGeometry height="58" width="230" x="6531.8" y="6390" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-69" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-66" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-68" value="Đạt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-70" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thông báo cập nhật thành viên ở ghép thành công" vertex="1">
+          <mxGeometry height="48" width="230" x="6531.8" y="6476" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-71" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-68" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-70" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-72" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="6631.8" y="6556" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-73" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="6610.8" y="6590" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-74" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-70" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-72" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-75" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-66" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-56" value="Không đạt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6481.8" y="6313" />
+              <mxPoint x="6481.8" y="5819" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-76" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Từ chối thao tác &amp; thông báo hợp đồng đã kết thúc hoặc không có quyền" vertex="1">
+          <mxGeometry height="62" width="210" x="6816.8" y="5964" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-77" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-60" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-76" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-78" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-76" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-72" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="7060.8" y="5995" />
+              <mxPoint x="7060.8" y="6571" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-79" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Cập nhật ngày rời đi &amp; thu hồi thẻ ra vào của thành viên" vertex="1">
+          <mxGeometry height="54" width="210" x="6816.8" y="6086" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-80" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-62" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-79" value="Rời phòng">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-81" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bật cảnh báo cần hủy tạm trú (nếu còn hạn) &amp; đồng bộ phí theo người" vertex="1">
+          <mxGeometry height="58" width="210" x="6816.8" y="6166" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-82" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-79" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-81" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-83" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-81" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-70" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6921.8" y="6500" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-84" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="4. Yêu cầu hủy hợp đồng (Quản lý hợp đồng)" vertex="1">
+          <mxGeometry height="26" width="380" x="5096.8" y="6678" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-85" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="5250.8" y="6710" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-86" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5271.8" y="6732" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-87" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Người thuê chọn hợp đồng đang hiệu lực &amp; nhấn Yêu cầu hủy hợp đồng" vertex="1">
+          <mxGeometry height="52" width="230" x="5171.8" y="6788" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-88" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-86" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-87" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-89" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Nhập ngày dự kiến trả phòng, lý do hủy &amp; ghi chú liên hệ" vertex="1">
+          <mxGeometry height="50" width="230" x="5171.8" y="6868" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-90" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-87" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-89" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-91" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra thông tin bắt buộc &amp; tính hợp lệ của ngày dự kiến trả phòng" vertex="1">
+          <mxGeometry height="52" width="230" x="5171.8" y="6946" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-92" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-89" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-91" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-93" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thông tin yêu cầu&lt;br&gt;hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5191.8" y="7026" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-94" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-91" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-93" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-95" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra quyền người đại diện, hiệu lực hợp đồng &amp; chưa gửi yêu cầu trùng" vertex="1">
+          <mxGeometry height="54" width="230" x="5171.8" y="7144" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-96" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-93" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-95" value="Đạt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-97" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Đủ điều kiện gửi&lt;br&gt;yêu cầu hủy?" vertex="1">
+          <mxGeometry height="82" width="190" x="5191.8" y="7226" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-98" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-95" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-97" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-99" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Lưu yêu cầu hủy hợp đồng vào CSDL &amp; gửi thông báo tới Quản lý, Chủ trọ" vertex="1">
+          <mxGeometry height="54" width="230" x="5171.8" y="7344" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-100" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-97" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-99" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-101" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thông báo gửi yêu cầu hủy hợp đồng thành công" vertex="1">
+          <mxGeometry height="48" width="230" x="5171.8" y="7426" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-102" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-99" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-101" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-103" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5271.8" y="7506" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-104" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="5250.8" y="7540" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-105" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-101" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-103" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-106" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-93" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-89" value="Không đạt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="5121.8" y="7067" />
+              <mxPoint x="5121.8" y="6893" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-107" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Từ chối thao tác &amp; thông báo không đủ điều kiện hoặc đã gửi yêu cầu trước đó" vertex="1">
+          <mxGeometry height="64" width="210" x="5456.8" y="7235" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-108" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-97" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-107" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-109" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-107" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-103" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="5700.8" y="7267" />
+              <mxPoint x="5700.8" y="7521" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-110" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="5. Thanh lý hợp đồng (Quản lý hợp đồng)" vertex="1">
+          <mxGeometry height="26" width="380" x="5776.8" y="6678" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-111" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="5930.8" y="6710" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-112" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5951.8" y="6732" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-113" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chọn hợp đồng cần kết thúc &amp; nhấn Thanh lý hợp đồng" vertex="1">
+          <mxGeometry height="48" width="230" x="5851.8" y="6788" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-114" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-112" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-113" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-115" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Nhập ngày kết thúc, tiền hoàn cọc, khấu trừ, lý do &amp; chỉ số cuối kỳ" vertex="1">
+          <mxGeometry height="54" width="230" x="5851.8" y="6864" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-116" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-113" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-115" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-117" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra tính hợp lệ của số liệu quyết toán &amp; chỉ số điện nước cuối" vertex="1">
+          <mxGeometry height="52" width="230" x="5851.8" y="6946" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-118" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-115" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-117" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-119" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Dữ liệu thanh lý&lt;br&gt;hợp lệ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5871.8" y="7026" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-120" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-117" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-119" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-121" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kiểm tra quyền phụ trách khu trọ &amp; tình trạng công nợ hóa đơn trong CSDL" vertex="1">
+          <mxGeometry height="54" width="230" x="5851.8" y="7144" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-122" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-119" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-121" value="Đạt">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-123" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Đủ quyền &amp; đã xử lý&lt;br&gt;công nợ?" vertex="1">
+          <mxGeometry height="82" width="190" x="5871.8" y="7226" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-124" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-121" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-123" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-125" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chuyển hợp đồng sang Đã thanh lý &amp; mở lại trạng thái phòng về Còn trống" vertex="1">
+          <mxGeometry height="54" width="230" x="5851.8" y="7344" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-126" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-123" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-125" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-127" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Thu hồi toàn bộ thẻ ra vào &amp; bật cảnh báo hủy tạm trú nếu trả trước hạn" vertex="1">
+          <mxGeometry height="54" width="230" x="5851.8" y="7426" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-128" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-125" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-127" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-129" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Xuất biên bản thanh lý &amp; thông báo hoàn tất" vertex="1">
+          <mxGeometry height="48" width="230" x="5851.8" y="7508" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-130" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-127" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-129" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-131" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="5951.8" y="7588" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-132" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="5930.8" y="7622" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-133" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-129" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-131" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-134" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-119" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;dashed=1;exitX=0;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-115" value="Không đạt">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="5801.8" y="7067" />
+              <mxPoint x="5801.8" y="6891" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-135" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Cảnh báo còn hóa đơn chưa quyết toán hoặc không đủ quyền thao tác" vertex="1">
+          <mxGeometry height="62" width="210" x="6136.8" y="7236" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-136" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-123" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-135" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-137" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-135" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-131" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6380.8" y="7267" />
+              <mxPoint x="6380.8" y="7603" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-138" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=14;fontStyle=1;fontColor=#000000;" value="6. Xác thực đặt cọc tự động (Quản lý đặt phòng)" vertex="1">
+          <mxGeometry height="26" width="380" x="6456.8" y="6678" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-139" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Bắt đầu" vertex="1">
+          <mxGeometry height="20" width="72" x="6610.8" y="6710" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-140" parent="1" style="ellipse;whiteSpace=wrap;html=1;aspect=fixed;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="6631.8" y="6732" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-141" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Tiếp nhận tín hiệu xác nhận giao dịch đặt cọc từ cổng thanh toán PayOS" vertex="1">
+          <mxGeometry height="52" width="230" x="6531.8" y="6788" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-142" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-140" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-141" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-143" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Xác thực chữ ký giao dịch &amp; đối chiếu mã giao dịch đặt cọc trong CSDL" vertex="1">
+          <mxGeometry height="52" width="230" x="6531.8" y="6868" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-144" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-141" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-143" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-145" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Tín hiệu hợp lệ &amp;&lt;br&gt;khớp đơn đặt cọc?" vertex="1">
+          <mxGeometry height="82" width="190" x="6551.8" y="6948" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-146" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-143" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-145" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-147" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Khóa giao dịch &amp; kiểm tra phòng hiện vẫn đang ở trạng thái Còn trống" vertex="1">
+          <mxGeometry height="52" width="230" x="6531.8" y="7066" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-148" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-145" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-147" value="Có">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-149" parent="1" style="rhombus;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Phòng vẫn đang&lt;br&gt;còn trống?" vertex="1">
+          <mxGeometry height="82" width="190" x="6551.8" y="7146" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-150" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-147" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-149" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-151" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Cập nhật đơn sang Đã đặt cọc &amp; xác nhận giao dịch thành công trong CSDL" vertex="1">
+          <mxGeometry height="54" width="230" x="6531.8" y="7264" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-152" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-149" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-151" value="Còn trống">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-153" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Gửi thư điện tử biên lai cho khách &amp; gửi thông báo tới Quản lý, Chủ trọ" vertex="1">
+          <mxGeometry height="54" width="230" x="6531.8" y="7346" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-154" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-151" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-153" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-155" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Phản hồi xác nhận xử lý thành công cho cổng thanh toán PayOS" vertex="1">
+          <mxGeometry height="50" width="230" x="6531.8" y="7428" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-156" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-153" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-155" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-157" parent="1" style="ellipse;html=1;shape=endState;fillColor=#000000;strokeColor=#000000;" value="" vertex="1">
+          <mxGeometry height="30" width="30" x="6631.8" y="7510" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-158" parent="1" style="text;html=1;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Kết thúc" vertex="1">
+          <mxGeometry height="20" width="72" x="6610.8" y="7544" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-159" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-155" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-157" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-160" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Từ chối cập nhật, ghi nhận lỗi &amp; phản hồi cho cổng thanh toán PayOS" vertex="1">
+          <mxGeometry height="62" width="210" x="6816.8" y="6958" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-161" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-145" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-160" value="Không">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-162" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-160" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-157" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="7060.8" y="6989" />
+              <mxPoint x="7060.8" y="7525" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-163" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Chuyển đơn sang Trùng lặp cần hoàn &amp; ghi nhận giao dịch cọc" vertex="1">
+          <mxGeometry height="54" width="210" x="6816.8" y="7160" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-164" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-149" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=1;exitY=0.5;entryX=0;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-163" value="Bị đặt trùng">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-165" parent="1" style="rounded=0;whiteSpace=wrap;html=1;fillColor=#FFFFFF;strokeColor=#000000;fontFamily=Arial;fontSize=11;fontColor=#000000;" value="Gửi thông báo hoàn cọc 100% tới Quản lý, Chủ trọ &amp; khách hàng" vertex="1">
+          <mxGeometry height="54" width="210" x="6816.8" y="7240" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-166" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-163" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=0.5;entryY=0;" target="9DlnFedbJWRiCrGSeC3M-165" value="">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="9DlnFedbJWRiCrGSeC3M-167" edge="1" parent="1" source="9DlnFedbJWRiCrGSeC3M-165" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=1;strokeColor=#000000;endArrow=classic;endFill=1;fontFamily=Arial;fontSize=11;fontColor=#000000;labelBackgroundColor=#FFFFFF;exitX=0.5;exitY=1;entryX=1;entryY=0.5;" target="9DlnFedbJWRiCrGSeC3M-155" value="">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="6921.8" y="7453" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
       </root>
     </mxGraphModel>
   </diagram>

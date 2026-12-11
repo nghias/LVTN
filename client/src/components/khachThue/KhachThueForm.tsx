@@ -40,6 +40,35 @@ interface KhachThueFormProps {
   onSubmit: (payload: KhachThuePayload) => Promise<void>;
 }
 
+const getLocalTodayYMD = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const toDateInputValue = (val?: string | number | null): string => {
+  if (val === null || val === undefined) return '';
+  const str = String(val).trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  return '';
+};
+
+const isValidDateYMD = (str: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return (
+    dt.getFullYear() === y &&
+    dt.getMonth() + 1 === m &&
+    dt.getDate() === d
+  );
+};
+
 export default function KhachThueForm({
   mode,
   initialData,
@@ -59,10 +88,14 @@ export default function KhachThueForm({
 
   const [hoTen, setHoTen] = useState(initialData?.hoTen || '');
   const [gioiTinh, setGioiTinh] = useState(initialData?.gioiTinh || 'Nam');
-  const [namSinh, setNamSinh] = useState(initialData?.namSinh || '');
+  const [namSinh, setNamSinh] = useState(
+    toDateInputValue(initialData?.namSinh)
+  );
   const [sdt, setSdt] = useState(initialData?.sdt || '');
   const [cccd, setCccd] = useState(initialData?.cccd || '');
-  const [ngayCap, setNgayCap] = useState(initialData?.ngayCap || '');
+  const [ngayCap, setNgayCap] = useState(
+    toDateInputValue(initialData?.ngayCap)
+  );
   const [noiCap, setNoiCap] = useState(
     initialData?.noiCap ??
       (mode === 'create' ? 'Cục Cảnh sát QLHC về TTXH' : '')
@@ -71,6 +104,7 @@ export default function KhachThueForm({
   const [ngheNghiep, setNgheNghiep] = useState(initialData?.ngheNghiep || '');
   const [diaChi, setDiaChi] = useState(initialData?.diaChi || '');
 
+  const todayStr = getLocalTodayYMD();
   const currentYear2Digits = String(new Date().getFullYear()).slice(-2);
 
   useEffect(() => {
@@ -83,10 +117,12 @@ export default function KhachThueForm({
     if (initialData.hoTen !== undefined) setHoTen(initialData.hoTen);
     if (initialData.gioiTinh !== undefined)
       setGioiTinh(initialData.gioiTinh || 'Nam');
-    if (initialData.namSinh !== undefined) setNamSinh(initialData.namSinh);
+    if (initialData.namSinh !== undefined)
+      setNamSinh(toDateInputValue(initialData.namSinh));
     if (initialData.sdt !== undefined) setSdt(initialData.sdt);
     if (initialData.cccd !== undefined) setCccd(initialData.cccd);
-    if (initialData.ngayCap !== undefined) setNgayCap(initialData.ngayCap);
+    if (initialData.ngayCap !== undefined)
+      setNgayCap(toDateInputValue(initialData.ngayCap));
     if (initialData.noiCap !== undefined) setNoiCap(initialData.noiCap);
     if (initialData.email !== undefined) setEmail(initialData.email);
     if (initialData.ngheNghiep !== undefined)
@@ -94,7 +130,7 @@ export default function KhachThueForm({
     if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
   }, [initialData]);
 
-  // Bộ luật validation (khớp ràng buộc CSDL V2-Clean: NamSinh 1920..2020)
+  // Bộ luật validation (Ngày sinh dạng YYYY-MM-DD, từ 1920 đến trước ngày hiện tại)
   const validationRules = useMemo(
     () => ({
       matKhau:
@@ -114,9 +150,32 @@ export default function KhachThueForm({
         (val: unknown) => {
           const str = String(val ?? '').trim();
           if (!str) return null;
-          const year = Number(str);
-          if (!Number.isInteger(year) || year < 1920 || year > 2020) {
-            return 'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020.';
+          if (!isValidDateYMD(str)) {
+            return 'Ngày sinh không hợp lệ.';
+          }
+          const year = Number(str.slice(0, 4));
+          if (year < 1920 || str > todayStr) {
+            return 'Ngày sinh phải từ năm 1920 đến không vượt quá ngày hiện tại.';
+          }
+          return null;
+        },
+      ],
+      ngayCap: [
+        (val: unknown) => {
+          const str = String(val ?? '').trim();
+          if (!str) return null;
+          if (!isValidDateYMD(str)) {
+            return 'Ngày cấp CCCD không hợp lệ.';
+          }
+          if (str > todayStr) {
+            return 'Ngày cấp CCCD không được lớn hơn ngày hiện tại.';
+          }
+          if (namSinh && isValidDateYMD(namSinh)) {
+            const birthYear = Number(namSinh.slice(0, 4));
+            const issueYear = Number(str.slice(0, 4));
+            if (issueYear < birthYear + 14) {
+              return 'Năm cấp CCCD phải lớn hơn hoặc bằng năm sinh + 14 tuổi.';
+            }
           }
           return null;
         },
@@ -128,7 +187,7 @@ export default function KhachThueForm({
       ngheNghiep: [Validators.maxLength('Nghề nghiệp', 100)],
       diaChi: [Validators.maxLength('Địa chỉ thường trú', 255)],
     }),
-    [mode]
+    [mode, namSinh, todayStr]
   );
 
   const { errors, validateField, validateAll } =
@@ -162,10 +221,10 @@ export default function KhachThueForm({
       TrangThai: trangThai,
       HoTen: hoTen.trim(),
       GioiTinh: gioiTinh,
-      NamSinh: namSinh.trim() ? Number(namSinh.trim()) : null,
+      NamSinh: namSinh.trim() || null,
       SDT: sdt.trim(),
       CCCD: cccd.trim() || undefined,
-      NgayCap: ngayCap || null,
+      NgayCap: ngayCap.trim() || null,
       NoiCap: noiCap.trim() || undefined,
       Email: email.trim() || undefined,
       NgheNghiep: ngheNghiep.trim() || undefined,
@@ -321,20 +380,19 @@ export default function KhachThueForm({
             </select>
           </FormField>
 
-          <FormField label="Năm sinh (1920 – 2020)" error={errors.namSinh}>
+          <FormField label="Ngày sinh" error={errors.namSinh}>
             <input
-              type="text"
-              inputMode="numeric"
-              maxLength={4}
+              type="date"
+              min="1920-01-01"
+              max={todayStr}
               value={namSinh}
               onChange={(e) => {
-                const val = e.target.value.replace(/\D/g, '');
+                const val = e.target.value;
                 setNamSinh(val);
                 if (errors.namSinh) validateField('namSinh', val);
               }}
               onBlur={() => validateField('namSinh', namSinh)}
-              placeholder="VD: 2004"
-              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+              className={`w-full px-3.5 py-2.5 rounded-xl border bg-white text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
                 errors.namSinh
               )}`}
             />
@@ -378,12 +436,20 @@ export default function KhachThueForm({
             />
           </FormField>
 
-          <FormField label="Ngày cấp CCCD">
+          <FormField label="Ngày cấp CCCD" error={errors.ngayCap}>
             <input
               type="date"
+              max={todayStr}
               value={ngayCap}
-              onChange={(e) => setNgayCap(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+              onChange={(e) => {
+                const val = e.target.value;
+                setNgayCap(val);
+                if (errors.ngayCap) validateField('ngayCap', val);
+              }}
+              onBlur={() => validateField('ngayCap', ngayCap)}
+              className={`w-full px-3.5 py-2.5 rounded-xl border bg-white text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
+                errors.ngayCap
+              )}`}
             />
           </FormField>
 

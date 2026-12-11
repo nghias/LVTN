@@ -12,6 +12,35 @@ import { AuthService, clearClientAuthToken } from '@/services/auth.service';
 import { UserProfile } from '@/types/auth.type';
 import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 
+const getLocalTodayYMD = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const toDateInputValue = (val?: string | number | null): string => {
+  if (val === null || val === undefined) return '';
+  const str = String(val).trim();
+  if (!str) return '';
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  return '';
+};
+
+const isValidDateYMD = (str: string): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  const dt = new Date(y, m - 1, d);
+  return (
+    dt.getFullYear() === y &&
+    dt.getMonth() + 1 === m &&
+    dt.getDate() === d
+  );
+};
+
 function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const router = useRouter();
   const { showSuccess, showError, showConfirm } = useAlertModal();
@@ -25,11 +54,11 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const [hoTen, setHoTen] = useState<string>(user.HoTen || '');
   const [gioiTinh, setGioiTinh] = useState<string>(user.GioiTinh || 'Nam');
   const [namSinh, setNamSinh] = useState<string>(
-    user.NamSinh ? String(user.NamSinh) : ''
+    toDateInputValue(user.NamSinh)
   );
   const [cccd, setCccd] = useState<string>(user.CCCD || '');
   const [ngayCap, setNgayCap] = useState<string>(
-    user.NgayCap ? String(user.NgayCap).slice(0, 10) : ''
+    toDateInputValue(user.NgayCap)
   );
   const [noiCap, setNoiCap] = useState<string>(user.NoiCap || '');
   const [sdt, setSdt] = useState<string>(user.SDT || '');
@@ -37,7 +66,9 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const [ngheNghiep, setNgheNghiep] = useState<string>(user.NgheNghiep || '');
   const [diaChi, setDiaChi] = useState<string>(user.DiaChi || '');
 
+  const todayStr = getLocalTodayYMD();
   const maxBirthYear = new Date().getFullYear() - 15;
+  const maxBirthDate = `${maxBirthYear}-12-31`;
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -50,9 +81,9 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
           setQuyen(u.Quyen || user.Quyen || '');
           setHoTen(u.HoTen || user.HoTen || '');
           setGioiTinh(u.GioiTinh || 'Nam');
-          setNamSinh(u.NamSinh ? String(u.NamSinh) : '');
+          setNamSinh(toDateInputValue(u.NamSinh));
           setCccd(u.CCCD || '');
-          setNgayCap(u.NgayCap ? String(u.NgayCap).slice(0, 10) : '');
+          setNgayCap(toDateInputValue(u.NgayCap));
           setNoiCap(u.NoiCap || '');
           setSdt(u.SDT || '');
           setEmail(u.Email || '');
@@ -114,6 +145,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
     const cleanSdt = sdt.trim();
     const cleanCccd = cccd.trim();
     const cleanEmail = email.trim();
+    const cleanNamSinh = namSinh.trim();
+    const cleanNgayCap = ngayCap.trim();
 
     if (!cleanHoTen) {
       showError('Vui lòng nhập họ và tên đầy đủ!');
@@ -134,21 +167,21 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
       return;
     }
 
-    const parsedNamSinh = namSinh.trim() ? Number(namSinh.trim()) : null;
-    if (parsedNamSinh !== null) {
-      if (
-        !Number.isInteger(parsedNamSinh) ||
-        parsedNamSinh < 1925 ||
-        parsedNamSinh > maxBirthYear
-      ) {
+    if (cleanNamSinh) {
+      if (!isValidDateYMD(cleanNamSinh)) {
+        showError('Ngày sinh không hợp lệ!');
+        return;
+      }
+      const birthYear = Number(cleanNamSinh.slice(0, 4));
+      if (birthYear < 1925 || birthYear > maxBirthYear) {
         showError(
-          `Năm sinh phải là số nguyên trong khoảng từ 1925 đến ${maxBirthYear}!`
+          `Ngày sinh phải có năm sinh trong khoảng từ 1925 đến ${maxBirthYear}!`
         );
         return;
       }
-      if (ngayCap) {
-        const namCap = Number(ngayCap.slice(0, 4));
-        if (Number.isInteger(namCap) && namCap < parsedNamSinh + 14) {
+      if (cleanNgayCap) {
+        const namCap = Number(cleanNgayCap.slice(0, 4));
+        if (Number.isInteger(namCap) && namCap < birthYear + 14) {
           showError(
             'Ngày cấp CCCD không hợp lệ (năm cấp phải lớn hơn hoặc bằng năm sinh + 14 tuổi)!'
           );
@@ -157,14 +190,19 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
       }
     }
 
+    if (cleanNgayCap && cleanNgayCap > todayStr) {
+      showError('Ngày cấp CCCD không được lớn hơn ngày hiện tại!');
+      return;
+    }
+
     try {
       setSubmitting(true);
       await AuthService.updateProfile({
         HoTen: cleanHoTen,
         GioiTinh: gioiTinh,
-        NamSinh: parsedNamSinh,
+        NamSinh: cleanNamSinh || null,
         CCCD: cleanCccd || null,
-        NgayCap: ngayCap || null,
+        NgayCap: cleanNgayCap || null,
         NoiCap: noiCap.trim() || null,
         SDT: cleanSdt,
         Email: cleanEmail || null,
@@ -304,15 +342,14 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
 
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                  Năm sinh
+                  Ngày sinh
                 </label>
                 <input
-                  type="number"
-                  min={1925}
-                  max={maxBirthYear}
+                  type="date"
+                  min="1925-01-01"
+                  max={maxBirthDate}
                   value={namSinh}
                   onChange={(e) => setNamSinh(e.target.value)}
-                  placeholder="VD: 2004"
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"
                 />
               </div>
@@ -349,6 +386,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="date"
+                  max={todayStr}
                   value={ngayCap}
                   onChange={(e) => setNgayCap(e.target.value)}
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"

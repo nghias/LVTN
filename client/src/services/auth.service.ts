@@ -258,7 +258,7 @@ export const AuthService = {
     HoTen: string;
     CCCD?: string | null;
     SDT: string;
-    NamSinh?: number | null;
+    NamSinh?: string | null;
     Email?: string | null;
     DiaChi?: string | null;
     GioiTinh?: GenderType | string;

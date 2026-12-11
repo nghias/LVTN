@@ -7,11 +7,9 @@ import { useParams, useRouter } from "next/navigation";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
 import { useAlertModal } from "@/components/common/AlertModalProvider";
-import ToKhaiCT01Modal from "@/components/features/tamTru/ToKhaiCT01Modal";
 import {
   LichSuHoSoTamTruItem,
   TamTruItem,
-  ThanhVienTamTruCT01,
   tamTruService,
 } from "@/services/tamTru.service";
 
@@ -110,12 +108,8 @@ export default function ChiTietTamTruPage() {
 
   const [thongTin, setThongTin] = useState<TamTruItem | null>(null);
   const [lichSu, setLichSu] = useState<LichSuHoSoTamTruItem[]>([]);
-  const [thanhVienCungPhong, setThanhVienCungPhong] = useState<
-    ThanhVienTamTruCT01[]
-  >([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [openCT01, setOpenCT01] = useState(false);
 
   const [ngayBD, setNgayBD] = useState("");
   const [ngayKT, setNgayKT] = useState("");
@@ -169,7 +163,6 @@ export default function ChiTietTamTruPage() {
       const res = await tamTruService.getLichSuHoSo(maCTHDT);
       setThongTin(res.data.thongTinCuTru);
       setLichSu(res.data.lichSu || []);
-      setThanhVienCungPhong(res.data.thanhVienCungPhong || []);
       initForm(res.data.thongTinCuTru);
     } catch (err: unknown) {
       showError(
@@ -321,13 +314,12 @@ export default function ChiTietTamTruPage() {
               </Link>
               {thongTin && (
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setOpenCT01(true)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-teal-300 bg-[#00FFCC] px-4 py-2 text-xs font-bold text-slate-900 shadow-2xs transition hover:bg-[#00e6b8]"
+                  <Link
+                    href={`/chuTro/tamTru/${thongTin.MaCTHDT}/ct01`}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-teal-300 bg-[#00FFCC] px-4 py-2 text-xs font-bold text-slate-900 no-underline shadow-2xs transition hover:bg-[#00e6b8]"
                   >
                     Xuất Tờ khai CT01
-                  </button>
+                  </Link>
                   <Link
                     href={`/chuTro/hopDong/chiTiet?id=${thongTin.MaHDT}`}
                     className="inline-flex items-center gap-1.5 rounded-full border border-teal-200 bg-teal-50 px-4 py-2 text-xs font-bold text-teal-800 no-underline hover:bg-teal-100"
@@ -714,13 +706,6 @@ export default function ChiTietTamTruPage() {
               </>
             )}
           </main>
-
-          <ToKhaiCT01Modal
-            open={openCT01}
-            thongTin={thongTin}
-            thanhVienCungPhong={thanhVienCungPhong}
-            onClose={() => setOpenCT01(false)}
-          />
         </div>
       )}
     </ProtectedRoute>
