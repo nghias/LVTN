@@ -26,6 +26,7 @@ const otpCooldownStore = new Map();
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_OTP_ATTEMPTS = 5;
+const MAX_AGE_YEARS = 120;
 const VALID_GENDERS = ['Nam', 'Nữ', 'Khác'];
 
 const STRONG_PASSWORD_REGEX =
@@ -49,6 +50,101 @@ const SYSTEM_ERROR_NAMES = new Set([
   'URIError',
   'EvalError',
 ]);
+
+function getTodayVN() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+}
+
+function toYMDString(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  return /^\d{4}-\d{2}-\d{2}/.test(str) ? str.slice(0, 10) : str;
+}
+
+function isValidDateYMD(str) {
+  if (typeof str !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
+  const [y, m, d] = str.split('-').map(Number);
+  if (y < 1000 || y > 9999) return false;
+  const dt = new Date(y, m - 1, d);
+  return (
+    dt.getFullYear() === y &&
+    dt.getMonth() + 1 === m &&
+    dt.getDate() === d
+  );
+}
+
+function addYearsYMD(ymd, years) {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const targetYear = y + years;
+  const maxDay = new Date(targetYear, m, 0).getDate();
+  const clampedDay = Math.min(d, maxDay);
+  return `${targetYear}-${String(m).padStart(2, '0')}-${String(
+    clampedDay
+  ).padStart(2, '0')}`;
+}
+
+function formatDateVN(ymd) {
+  const [y, m, d] = String(ymd || '').split('-');
+  return y && m && d ? `${d}/${m}/${y}` : String(ymd || '');
+}
+
+function validateBirthDateAndIssueDate(namSinhRaw, ngayCapRaw) {
+  const todayVN = getTodayVN();
+  const minBirthDate = addYearsYMD(todayVN, -MAX_AGE_YEARS);
+
+  const namSinh = toYMDString(namSinhRaw);
+  const ngayCap = toYMDString(ngayCapRaw);
+
+  if (namSinh !== null) {
+    if (!isValidDateYMD(namSinh)) {
+      return { error: 'Ngày tháng năm sinh không hợp lệ (định dạng YYYY-MM-DD)!' };
+    }
+    if (namSinh > todayVN) {
+      return {
+        error: `Ngày sinh không được lớn hơn ngày hiện tại (${formatDateVN(
+          todayVN
+        )})!`,
+      };
+    }
+    if (namSinh < minBirthDate) {
+      return {
+        error: `Ngày sinh không hợp lệ (không được nhỏ hơn ${formatDateVN(
+          minBirthDate
+        )}, tối đa ${MAX_AGE_YEARS} tuổi)!`,
+      };
+    }
+  }
+
+  if (ngayCap !== null) {
+    if (!isValidDateYMD(ngayCap)) {
+      return { error: 'Ngày cấp CCCD không hợp lệ (định dạng YYYY-MM-DD)!' };
+    }
+    if (ngayCap > todayVN) {
+      return {
+        error: `Ngày cấp CCCD không được lớn hơn ngày hiện tại (${formatDateVN(
+          todayVN
+        )})!`,
+      };
+    }
+    if (namSinh !== null && ngayCap < namSinh) {
+      return { error: 'Ngày cấp CCCD không được nhỏ hơn ngày sinh!' };
+    }
+  }
+
+  return { error: null, namSinh, ngayCap };
+}
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -515,24 +611,20 @@ const AuthController = {
         );
       }
 
-      let parsedNamSinh;
-      if (NamSinh !== undefined) {
-        if (NamSinh === null || String(NamSinh).trim() === '') {
-          parsedNamSinh = null;
-        } else {
-          const yearNum = Number(NamSinh);
-          if (!Number.isInteger(yearNum) || yearNum < 1920 || yearNum > 2020) {
-            return errorResponse(
-              res,
-              'Năm sinh phải là số nguyên trong khoảng từ 1920 đến 2020!',
-              400
-            );
-          }
-          parsedNamSinh = yearNum;
-        }
-      }
-
       const currentProfile = await ThongTinCaNhanModel.getByMaND(maND);
+
+      const effectiveNamSinhRaw =
+        NamSinh !== undefined ? NamSinh : currentProfile?.NamSinh ?? null;
+      const effectiveNgayCapRaw =
+        NgayCap !== undefined ? NgayCap : currentProfile?.NgayCap ?? null;
+
+      const dateCheck = validateBirthDateAndIssueDate(
+        effectiveNamSinhRaw,
+        effectiveNgayCapRaw
+      );
+      if (dateCheck.error) {
+        return errorResponse(res, dateCheck.error, 400);
+      }
 
       const cleanEmail = normalizePiiValue(Email, 'email');
       const cleanSDT = normalizePiiValue(SDT, 'sdt');
@@ -570,25 +662,21 @@ const AuthController = {
         return errorResponse(res, GENERIC_DUPLICATE_PII_MESSAGE, 400);
       }
 
+      const resolvedNoiCap =
+        NoiCap !== undefined
+          ? String(NoiCap || '').trim() || null
+          : currentProfile?.NoiCap || null;
+
       await ThongTinCaNhanModel.upsertByMaND(maND, {
         HoTen: String(HoTen).trim(),
         GioiTinh: GioiTinh || currentProfile?.GioiTinh || 'Nam',
-        NamSinh:
-          parsedNamSinh !== undefined
-            ? parsedNamSinh
-            : currentProfile?.NamSinh || null,
+        NamSinh: dateCheck.namSinh,
         CCCD:
           CCCD !== undefined
             ? cleanCCCD || null
             : currentProfile?.CCCD || null,
-        NgayCap:
-          NgayCap !== undefined
-            ? NgayCap || null
-            : currentProfile?.NgayCap || null,
-        NoiCap:
-          NoiCap !== undefined
-            ? String(NoiCap).trim()
-            : currentProfile?.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
+        NgayCap: dateCheck.ngayCap,
+        NoiCap: resolvedNoiCap,
         SDT: cleanSDT,
         Email:
           Email !== undefined
@@ -596,11 +684,11 @@ const AuthController = {
             : currentProfile?.Email || null,
         DiaChi:
           DiaChi !== undefined
-            ? String(DiaChi).trim()
+            ? String(DiaChi || '').trim() || null
             : currentProfile?.DiaChi || null,
         NgheNghiep:
           NgheNghiep !== undefined
-            ? String(NgheNghiep).trim()
+            ? String(NgheNghiep || '').trim() || null
             : currentProfile?.NgheNghiep || null,
       });
 

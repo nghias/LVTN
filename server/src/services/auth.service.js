@@ -16,6 +16,23 @@ const {
 const STRONG_PASSWORD_REGEX =
   /^(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?~`]).{8,}$/;
 
+// Chuẩn hóa giá trị DATE từ MySQL (Date hoặc String) về chuỗi YYYY-MM-DD
+const formatDateYMD = (val) => {
+  if (val === null || val === undefined || val === '') return null;
+  if (val instanceof Date && !Number.isNaN(val.getTime())) {
+    const y = val.getFullYear();
+    const m = String(val.getMonth() + 1).padStart(2, '0');
+    const d = String(val.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+  const str = String(val).trim();
+  if (!str) return null;
+  if (/^\d{4}-\d{2}-\d{2}/.test(str)) {
+    return str.slice(0, 10);
+  }
+  return str;
+};
+
 // Ghép thông tin tài khoản (TenTK) và hồ sơ cá nhân (đã giải mã sẵn từ Model)
 const mergeAccountAndProfile = (account, profile) => {
   if (!account) return null;
@@ -28,10 +45,10 @@ const mergeAccountAndProfile = (account, profile) => {
     MaTTCN: maTTCN,
     HoTen: profile?.HoTen || account.HoTen || account.TenTK,
     GioiTinh: profile?.GioiTinh || account.GioiTinh || 'Nam',
-    NamSinh: profile?.NamSinh || account.NamSinh || null,
+    NamSinh: formatDateYMD(profile?.NamSinh ?? account.NamSinh),
     CCCD: profile?.CCCD || account.CCCD || '',
-    NgayCap: profile?.NgayCap || account.NgayCap || null,
-    NoiCap: profile?.NoiCap || account.NoiCap || 'Cục Cảnh sát QLHC về TTXH',
+    NgayCap: formatDateYMD(profile?.NgayCap ?? account.NgayCap),
+    NoiCap: profile?.NoiCap || account.NoiCap || '',
     SDT: profile?.SDT || account.SDT || '',
     Email: profile?.Email || account.Email || '',
     DiaChi: profile?.DiaChi || account.DiaChi || '',

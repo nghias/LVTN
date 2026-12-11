@@ -40,12 +40,19 @@ interface KhachThueFormProps {
   onSubmit: (payload: KhachThuePayload) => Promise<void>;
 }
 
+const MAX_AGE_YEARS = 120;
+
 const getLocalTodayYMD = (): string => {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+};
+
+const formatDateVN = (ymd: string): string => {
+  const [y, m, d] = ymd.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : ymd;
 };
 
 const toDateInputValue = (val?: string | number | null): string => {
@@ -61,12 +68,68 @@ const toDateInputValue = (val?: string | number | null): string => {
 const isValidDateYMD = (str: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
   const [y, m, d] = str.split('-').map(Number);
+  if (y < 1000 || y > 9999) return false;
   const dt = new Date(y, m - 1, d);
   return (
     dt.getFullYear() === y &&
     dt.getMonth() + 1 === m &&
     dt.getDate() === d
   );
+};
+
+const addYearsYMD = (ymd: string, years: number): string => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const targetYear = y + years;
+  const maxDay = new Date(targetYear, m, 0).getDate();
+  const clampedDay = Math.min(d, maxDay);
+  return `${targetYear}-${String(m).padStart(2, '0')}-${String(
+    clampedDay
+  ).padStart(2, '0')}`;
+};
+
+const validateBirthDate = (
+  val: string,
+  minBirthDate: string,
+  todayStr: string
+): string | null => {
+  const str = val.trim();
+  if (!str) return null;
+  if (!isValidDateYMD(str)) {
+    return 'Ngày tháng năm sinh không hợp lệ.';
+  }
+  if (str > todayStr) {
+    return `Ngày sinh không được lớn hơn ngày hiện tại (${formatDateVN(
+      todayStr
+    )}).`;
+  }
+  if (str < minBirthDate) {
+    return `Ngày sinh không hợp lệ (không được nhỏ hơn ${formatDateVN(
+      minBirthDate
+    )}, tối đa ${MAX_AGE_YEARS} tuổi).`;
+  }
+  return null;
+};
+
+const validateNgayCapCCCD = (
+  ngayCapVal: string,
+  birthDateVal: string,
+  todayStr: string
+): string | null => {
+  const str = ngayCapVal.trim();
+  if (!str) return null;
+  if (!isValidDateYMD(str)) {
+    return 'Ngày cấp CCCD không hợp lệ.';
+  }
+  if (str > todayStr) {
+    return `Ngày cấp CCCD không được lớn hơn ngày hiện tại (${formatDateVN(
+      todayStr
+    )}).`;
+  }
+  const cleanBirth = birthDateVal.trim();
+  if (cleanBirth && isValidDateYMD(cleanBirth) && str < cleanBirth) {
+    return 'Ngày cấp CCCD không được nhỏ hơn ngày sinh.';
+  }
+  return null;
 };
 
 export default function KhachThueForm({
@@ -96,15 +159,18 @@ export default function KhachThueForm({
   const [ngayCap, setNgayCap] = useState(
     toDateInputValue(initialData?.ngayCap)
   );
-  const [noiCap, setNoiCap] = useState(
-    initialData?.noiCap ??
-      (mode === 'create' ? 'Cục Cảnh sát QLHC về TTXH' : '')
+  // Không điền sẵn Nơi cấp CCCD khi tạo mới (có thể để trống)
+  const [noiCap, setNoiCap] = useState(initialData?.noiCap || '');
+  // Không điền sẵn Email khi tạo mới
+  const [email, setEmail] = useState(
+    mode === 'create' ? '' : initialData?.email || ''
   );
-  const [email, setEmail] = useState(initialData?.email || '');
   const [ngheNghiep, setNgheNghiep] = useState(initialData?.ngheNghiep || '');
   const [diaChi, setDiaChi] = useState(initialData?.diaChi || '');
 
   const todayStr = getLocalTodayYMD();
+  const minBirthDate = addYearsYMD(todayStr, -MAX_AGE_YEARS);
+  const minNgayCap = namSinh && isValidDateYMD(namSinh) ? namSinh : undefined;
   const currentYear2Digits = String(new Date().getFullYear()).slice(-2);
 
   useEffect(() => {
@@ -123,14 +189,14 @@ export default function KhachThueForm({
     if (initialData.cccd !== undefined) setCccd(initialData.cccd);
     if (initialData.ngayCap !== undefined)
       setNgayCap(toDateInputValue(initialData.ngayCap));
-    if (initialData.noiCap !== undefined) setNoiCap(initialData.noiCap);
-    if (initialData.email !== undefined) setEmail(initialData.email);
+    if (initialData.noiCap !== undefined) setNoiCap(initialData.noiCap || '');
+    if (initialData.email !== undefined) setEmail(initialData.email || '');
     if (initialData.ngheNghiep !== undefined)
       setNgheNghiep(initialData.ngheNghiep);
     if (initialData.diaChi !== undefined) setDiaChi(initialData.diaChi);
   }, [initialData]);
 
-  // Bộ luật validation (Ngày sinh dạng YYYY-MM-DD, từ 1920 đến trước ngày hiện tại)
+  // Bộ luật validation theo đúng ngày/tháng/năm (không bắt buộc >= 18 tuổi, không chặn mốc 14 tuổi CCCD)
   const validationRules = useMemo(
     () => ({
       matKhau:
@@ -147,38 +213,12 @@ export default function KhachThueForm({
         Validators.maxLength('Họ và tên', 100),
       ],
       namSinh: [
-        (val: unknown) => {
-          const str = String(val ?? '').trim();
-          if (!str) return null;
-          if (!isValidDateYMD(str)) {
-            return 'Ngày sinh không hợp lệ.';
-          }
-          const year = Number(str.slice(0, 4));
-          if (year < 1920 || str > todayStr) {
-            return 'Ngày sinh phải từ năm 1920 đến không vượt quá ngày hiện tại.';
-          }
-          return null;
-        },
+        (val: unknown) =>
+          validateBirthDate(String(val ?? ''), minBirthDate, todayStr),
       ],
       ngayCap: [
-        (val: unknown) => {
-          const str = String(val ?? '').trim();
-          if (!str) return null;
-          if (!isValidDateYMD(str)) {
-            return 'Ngày cấp CCCD không hợp lệ.';
-          }
-          if (str > todayStr) {
-            return 'Ngày cấp CCCD không được lớn hơn ngày hiện tại.';
-          }
-          if (namSinh && isValidDateYMD(namSinh)) {
-            const birthYear = Number(namSinh.slice(0, 4));
-            const issueYear = Number(str.slice(0, 4));
-            if (issueYear < birthYear + 14) {
-              return 'Năm cấp CCCD phải lớn hơn hoặc bằng năm sinh + 14 tuổi.';
-            }
-          }
-          return null;
-        },
+        (val: unknown) =>
+          validateNgayCapCCCD(String(val ?? ''), namSinh, todayStr),
       ],
       sdt: [Validators.required('số điện thoại liên hệ'), Validators.phoneVN()],
       cccd: [Validators.cccd12()],
@@ -187,7 +227,7 @@ export default function KhachThueForm({
       ngheNghiep: [Validators.maxLength('Nghề nghiệp', 100)],
       diaChi: [Validators.maxLength('Địa chỉ thường trú', 255)],
     }),
-    [mode, namSinh, todayStr]
+    [mode, namSinh, minBirthDate, todayStr]
   );
 
   const { errors, validateField, validateAll } =
@@ -236,6 +276,7 @@ export default function KhachThueForm({
     <form
       onSubmit={handleSubmit}
       noValidate
+      autoComplete="off"
       className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 sm:p-8 space-y-6"
     >
       {/* 1. Thông tin tài khoản đăng nhập */}
@@ -283,6 +324,8 @@ export default function KhachThueForm({
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
+                  name="tenant-initial-password"
+                  autoComplete="new-password"
                   value={matKhau}
                   onChange={(e) => {
                     const val = e.target.value;
@@ -383,7 +426,7 @@ export default function KhachThueForm({
           <FormField label="Ngày sinh" error={errors.namSinh}>
             <input
               type="date"
-              min="1920-01-01"
+              min={minBirthDate}
               max={todayStr}
               value={namSinh}
               onChange={(e) => {
@@ -429,7 +472,7 @@ export default function KhachThueForm({
                 if (errors.cccd) validateField('cccd', val);
               }}
               onBlur={() => validateField('cccd', cccd)}
-              placeholder="Nhập 12 chữ số CCCD"
+              placeholder="Nhập 12 chữ số CCCD / ĐDCN"
               className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
                 errors.cccd
               )}`}
@@ -439,6 +482,7 @@ export default function KhachThueForm({
           <FormField label="Ngày cấp CCCD" error={errors.ngayCap}>
             <input
               type="date"
+              min={minNgayCap}
               max={todayStr}
               value={ngayCap}
               onChange={(e) => {
@@ -457,13 +501,15 @@ export default function KhachThueForm({
             <FormField label="Nơi cấp CCCD" error={errors.noiCap}>
               <input
                 type="text"
+                name="tenant-cccd-issuer"
+                autoComplete="off"
                 value={noiCap}
                 onChange={(e) => {
                   setNoiCap(e.target.value);
                   if (errors.noiCap) validateField('noiCap', e.target.value);
                 }}
                 onBlur={() => validateField('noiCap', noiCap)}
-                placeholder="Cục Cảnh sát QLHC về TTXH"
+                placeholder="VD: Cục Cảnh sát QLHC về TTXH (có thể để trống)"
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
                   errors.noiCap
                 )}`}
@@ -478,13 +524,15 @@ export default function KhachThueForm({
             >
               <input
                 type="email"
+                name="tenant-contact-email"
+                autoComplete="off"
                 value={email}
                 onChange={(e) => {
                   setEmail(e.target.value);
                   if (errors.email) validateField('email', e.target.value);
                 }}
                 onBlur={() => validateField('email', email)}
-                placeholder="example@gmail.com"
+                placeholder="example@gmail.com (có thể để trống)"
                 className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
                   errors.email
                 )}`}
@@ -502,7 +550,7 @@ export default function KhachThueForm({
                   validateField('ngheNghiep', e.target.value);
               }}
               onBlur={() => validateField('ngheNghiep', ngheNghiep)}
-              placeholder="VD: Sinh viên, Nhân viên..."
+              placeholder="VD: Sinh viên, Học sinh, Nhân viên..."
               className={`w-full px-3.5 py-2.5 rounded-xl border text-sm font-semibold text-slate-900 focus:outline-none transition ${inputErrorClass(
                 errors.ngheNghiep
               )}`}

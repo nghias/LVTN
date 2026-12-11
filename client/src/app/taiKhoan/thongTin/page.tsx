@@ -12,12 +12,19 @@ import { AuthService, clearClientAuthToken } from '@/services/auth.service';
 import { UserProfile } from '@/types/auth.type';
 import { clearRememberedCredentials } from '@/utils/rememberMe.util';
 
+const MAX_AGE_YEARS = 120;
+
 const getLocalTodayYMD = (): string => {
   const now = new Date();
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+};
+
+const formatDateVN = (ymd: string): string => {
+  const [y, m, d] = ymd.split('-');
+  return y && m && d ? `${d}/${m}/${y}` : ymd;
 };
 
 const toDateInputValue = (val?: string | number | null): string => {
@@ -33,12 +40,68 @@ const toDateInputValue = (val?: string | number | null): string => {
 const isValidDateYMD = (str: string): boolean => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(str)) return false;
   const [y, m, d] = str.split('-').map(Number);
+  if (y < 1000 || y > 9999) return false;
   const dt = new Date(y, m - 1, d);
   return (
     dt.getFullYear() === y &&
     dt.getMonth() + 1 === m &&
     dt.getDate() === d
   );
+};
+
+const addYearsYMD = (ymd: string, years: number): string => {
+  const [y, m, d] = ymd.split('-').map(Number);
+  const targetYear = y + years;
+  const maxDay = new Date(targetYear, m, 0).getDate();
+  const clampedDay = Math.min(d, maxDay);
+  return `${targetYear}-${String(m).padStart(2, '0')}-${String(
+    clampedDay
+  ).padStart(2, '0')}`;
+};
+
+const validateBirthDate = (
+  val: string,
+  minBirthDate: string,
+  todayStr: string
+): string | null => {
+  const str = val.trim();
+  if (!str) return null;
+  if (!isValidDateYMD(str)) {
+    return 'Ngày tháng năm sinh không hợp lệ!';
+  }
+  if (str > todayStr) {
+    return `Ngày sinh không được lớn hơn ngày hiện tại (${formatDateVN(
+      todayStr
+    )})!`;
+  }
+  if (str < minBirthDate) {
+    return `Ngày sinh không hợp lệ (không được nhỏ hơn ${formatDateVN(
+      minBirthDate
+    )}, tối đa ${MAX_AGE_YEARS} tuổi)!`;
+  }
+  return null;
+};
+
+const validateNgayCapCCCD = (
+  ngayCapVal: string,
+  birthDateVal: string,
+  todayStr: string
+): string | null => {
+  const str = ngayCapVal.trim();
+  if (!str) return null;
+  if (!isValidDateYMD(str)) {
+    return 'Ngày cấp CCCD không hợp lệ!';
+  }
+  if (str > todayStr) {
+    return `Ngày cấp CCCD không được lớn hơn ngày hiện tại (${formatDateVN(
+      todayStr
+    )})!`;
+  }
+  const cleanBirth = birthDateVal.trim();
+  if (cleanBirth && isValidDateYMD(cleanBirth) && str < cleanBirth) {
+    return 'Ngày cấp CCCD không được nhỏ hơn ngày sinh!';
+  }
+  return null;
 };
 
 function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
@@ -67,8 +130,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
   const [diaChi, setDiaChi] = useState<string>(user.DiaChi || '');
 
   const todayStr = getLocalTodayYMD();
-  const maxBirthYear = new Date().getFullYear() - 15;
-  const maxBirthDate = `${maxBirthYear}-12-31`;
+  const minBirthDate = addYearsYMD(todayStr, -MAX_AGE_YEARS);
+  const minNgayCap = namSinh && isValidDateYMD(namSinh) ? namSinh : undefined;
 
   useEffect(() => {
     const fetchProfile = async () => {
@@ -167,31 +230,15 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
       return;
     }
 
-    if (cleanNamSinh) {
-      if (!isValidDateYMD(cleanNamSinh)) {
-        showError('Ngày sinh không hợp lệ!');
-        return;
-      }
-      const birthYear = Number(cleanNamSinh.slice(0, 4));
-      if (birthYear < 1925 || birthYear > maxBirthYear) {
-        showError(
-          `Ngày sinh phải có năm sinh trong khoảng từ 1925 đến ${maxBirthYear}!`
-        );
-        return;
-      }
-      if (cleanNgayCap) {
-        const namCap = Number(cleanNgayCap.slice(0, 4));
-        if (Number.isInteger(namCap) && namCap < birthYear + 14) {
-          showError(
-            'Ngày cấp CCCD không hợp lệ (năm cấp phải lớn hơn hoặc bằng năm sinh + 14 tuổi)!'
-          );
-          return;
-        }
-      }
+    const birthErr = validateBirthDate(cleanNamSinh, minBirthDate, todayStr);
+    if (birthErr) {
+      showError(birthErr);
+      return;
     }
 
-    if (cleanNgayCap && cleanNgayCap > todayStr) {
-      showError('Ngày cấp CCCD không được lớn hơn ngày hiện tại!');
+    const ngayCapErr = validateNgayCapCCCD(cleanNgayCap, cleanNamSinh, todayStr);
+    if (ngayCapErr) {
+      showError(ngayCapErr);
       return;
     }
 
@@ -268,6 +315,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
 
       <form
         onSubmit={handleSubmit}
+        noValidate
+        autoComplete="off"
         className="bg-white rounded-3xl border border-slate-200/80 shadow-xs p-5 sm:p-8 space-y-6"
       >
         {/* Khối thông tin tài khoản (Khóa chỉnh sửa) */}
@@ -346,8 +395,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="date"
-                  min="1925-01-01"
-                  max={maxBirthDate}
+                  min={minBirthDate}
+                  max={todayStr}
                   value={namSinh}
                   onChange={(e) => setNamSinh(e.target.value)}
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"
@@ -375,7 +424,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                   type="text"
                   value={cccd}
                   onChange={(e) => setCccd(e.target.value)}
-                  placeholder="Nhập 12 số CCCD"
+                  placeholder="Nhập 12 số CCCD / ĐDCN"
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"
                 />
               </div>
@@ -386,6 +435,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="date"
+                  min={minNgayCap}
                   max={todayStr}
                   value={ngayCap}
                   onChange={(e) => setNgayCap(e.target.value)}
@@ -401,7 +451,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                   type="text"
                   value={noiCap}
                   onChange={(e) => setNoiCap(e.target.value)}
-                  placeholder="VD: Cục Cảnh sát QLHC về TTXH"
+                  placeholder="VD: Cục Cảnh sát QLHC về TTXH (có thể để trống)"
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"
                 />
               </div>
@@ -412,6 +462,8 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                 </label>
                 <input
                   type="email"
+                  name="profile-personal-email"
+                  autoComplete="off"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="example@gmail.com"
@@ -427,7 +479,7 @@ function ThongTinCaNhanContent({ user }: { user: UserProfile }) {
                   type="text"
                   value={ngheNghiep}
                   onChange={(e) => setNgheNghiep(e.target.value)}
-                  placeholder="VD: Sinh viên, Nhân viên..."
+                  placeholder="VD: Sinh viên, Học sinh, Nhân viên..."
                   className="w-full min-w-0 px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm font-semibold text-slate-900 bg-white focus:outline-none focus:border-teal-500"
                 />
               </div>
