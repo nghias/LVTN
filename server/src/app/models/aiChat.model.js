@@ -35,14 +35,17 @@ const safeDecryptPhone = (rawVal) => {
 
 const AiChatModel = {
   getRagContextData: async () => {
-    // 1. Lấy các phòng đang có TrangThai = 'Trong' và dẫn xuất trạng thái giữ chỗ từ bảng DatPhong
+    // 1. Lấy các phòng trống/đang giữ cọc thuộc cơ sở đang hoạt động, dẫn xuất giữ chỗ hoàn toàn từ bảng DatPhong
     const sqlPhongTrong = `
       SELECT
         p.MaPhong,
         p.TenPhong,
         p.DienTich,
         p.Gia,
-        p.TrangThai AS TrangThaiPhong,
+        CASE
+          WHEN dp_lock.MaPhong IS NOT NULL THEN 'DaDatCoc'
+          ELSE 'Trong'
+        END AS TrangThaiPhong,
         k.MaKhu,
         k.TenKhu,
         k.DiaChi AS DiaChiKhu,
@@ -75,7 +78,14 @@ const AiChatModel = {
         )
         GROUP BY MaPhong
       ) dp_lock ON p.MaPhong = dp_lock.MaPhong
-      WHERE p.TrangThai = 'Trong'
+      WHERE k.TrangThai = 'HoatDong'
+        AND p.TrangThai IN ('Trong', 'DaDatCoc')
+        AND NOT EXISTS (
+          SELECT 1
+          FROM HopDongThue hd
+          WHERE hd.MaPhong = p.MaPhong
+            AND hd.TrangThai = 'ConHieuLuc'
+        )
       GROUP BY
         p.MaPhong, p.TenPhong, p.DienTich, p.Gia, p.TrangThai,
         k.MaKhu, k.TenKhu, k.DiaChi, k.MoTa,
@@ -105,7 +115,7 @@ const AiChatModel = {
       LIMIT 1
     `;
 
-    // 4. Lấy danh sách Khu trọ
+    // 4. Lấy danh sách Khu trọ đang hoạt động
     const sqlKhuTro = `
       SELECT
         k.MaKhu,
@@ -118,6 +128,7 @@ const AiChatModel = {
       FROM KhuTro k
       LEFT JOIN NguoiDung nd ON k.MaND = nd.MaND
       LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+      WHERE k.TrangThai = 'HoatDong'
       ORDER BY k.MaKhu ASC
     `;
 
@@ -128,7 +139,7 @@ const AiChatModel = {
       ORDER BY MaDV ASC
     `;
 
-    // 6. Lấy danh mục Tiện ích kèm các phòng trống SẴN SÀNG (chưa bị giữ chỗ)
+    // 6. Lấy danh mục Tiện ích kèm các phòng trống SẴN SÀNG (cơ sở đang hoạt động, chưa cọc, chưa thuê)
     const sqlTienIch = `
       SELECT
         ti.MaTI,
@@ -136,7 +147,10 @@ const AiChatModel = {
         ti.MoTa,
         GROUP_CONCAT(
           DISTINCT CASE
-            WHEN p.TrangThai = 'Trong' AND dp_lock.MaPhong IS NULL
+            WHEN k.TrangThai = 'HoatDong'
+              AND p.TrangThai IN ('Trong', 'DaDatCoc')
+              AND dp_lock.MaPhong IS NULL
+              AND hd_active.MaPhong IS NULL
             THEN p.TenPhong
             ELSE NULL
           END
@@ -145,6 +159,7 @@ const AiChatModel = {
       FROM TienIch ti
       LEFT JOIN ChiTietTienIch ctti ON ti.MaTI = ctti.MaTI
       LEFT JOIN Phong p ON ctti.MaPhong = p.MaPhong
+      LEFT JOIN KhuTro k ON p.MaKhu = k.MaKhu
       LEFT JOIN (
         SELECT DISTINCT MaPhong
         FROM DatPhong
@@ -156,15 +171,21 @@ const AiChatModel = {
           AND MaHDT IS NULL
         )
       ) dp_lock ON p.MaPhong = dp_lock.MaPhong
+      LEFT JOIN (
+        SELECT DISTINCT MaPhong
+        FROM HopDongThue
+        WHERE TrangThai = 'ConHieuLuc'
+      ) hd_active ON p.MaPhong = hd_active.MaPhong
       GROUP BY ti.MaTI, ti.TenTI, ti.MoTa
       ORDER BY ti.MaTI ASC
     `;
 
-    // 7. Lấy đơn giá điện nước hiện hành
+    // 7. Lấy đơn giá điện nước đang hiệu lực (ưu tiên NgayApDung <= CURDATE(), có fallback nếu chưa có mốc quá khứ)
     const sqlGiaDienNuoc = `
-      SELECT MaGia, GiaDien, GiaNuoc, NgayApDung
+      SELECT MaGia, GiaDien, GiaNuoc,
+             DATE_FORMAT(NgayApDung, '%Y-%m-%d') AS NgayApDung
       FROM GiaDienNuoc
-      ORDER BY NgayApDung DESC, MaGia DESC
+      ORDER BY (NgayApDung <= CURDATE()) DESC, NgayApDung DESC, MaGia DESC
       LIMIT 1
     `;
 

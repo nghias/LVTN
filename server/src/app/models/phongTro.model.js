@@ -2,11 +2,73 @@
 const db = require('../../database/db');
 const AnhPhongModel = require('./anhPhong.model');
 
-const VALID_ROOM_STATUSES = ['Trong', 'DaDatCoc', 'DangThue', 'BaoTri'];
+// Bảng Phong trong DB chỉ lưu đúng 3 trạng thái gốc
+const DB_ROOM_STATUSES = ['Trong', 'DangThue', 'BaoTri'];
+// Giao diện & bộ lọc hỗ trợ thêm trạng thái dẫn xuất 'DaDatCoc'
+const FILTER_ROOM_STATUSES = ['Trong', 'DaDatCoc', 'DangThue', 'BaoTri'];
 
-const PHONG_COLUMNS = `
-  MaPhong, MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa, TrangThai
+// Điều kiện giữ cọc dẫn xuất — đồng bộ 100% với datPhong.model.js
+const ACTIVE_DEPOSIT_HOLD_SQL = `
+  EXISTS (
+    SELECT 1
+    FROM DatPhong dp_act
+    WHERE dp_act.MaPhong = p.MaPhong
+      AND dp_act.TrangThai = 'DaDatCoc'
+      AND (dp_act.ThoiGianHetHanGiu IS NULL OR dp_act.ThoiGianHetHanGiu > NOW())
+  )
 `;
+
+const PENDING_CONTRACT_BOOKING_SQL = `
+  EXISTS (
+    SELECT 1
+    FROM DatPhong dp_chot
+    WHERE dp_chot.MaPhong = p.MaPhong
+      AND dp_chot.TrangThai = 'DaHoanCoc_ChotThue'
+      AND dp_chot.MaHDT IS NULL
+  )
+`;
+
+const HAS_ACTIVE_DEPOSIT_SQL = `(${ACTIVE_DEPOSIT_HOLD_SQL} OR ${PENDING_CONTRACT_BOOKING_SQL})`;
+
+const DERIVED_STATUS_SQL = `
+  CASE
+    WHEN p.TrangThai IN ('Trong', 'DaDatCoc') AND ${HAS_ACTIVE_DEPOSIT_SQL} THEN 'DaDatCoc'
+    WHEN p.TrangThai = 'DaDatCoc' THEN 'Trong'
+    ELSE p.TrangThai
+  END
+`;
+
+const PHONG_SELECT_COLUMNS = `
+  p.MaPhong,
+  p.MaKhu,
+  p.TenPhong,
+  p.DienTich,
+  p.Gia,
+  p.SoNguoiToiDa,
+  ${DERIVED_STATUS_SQL} AS TrangThai,
+  p.TrangThai AS TrangThaiGoc,
+  ${ACTIVE_DEPOSIT_HOLD_SQL} AS DangDuocGiuCoc,
+  ${PENDING_CONTRACT_BOOKING_SQL} AS DangChoLapHopDong,
+  (
+    SELECT DATE_FORMAT(MAX(dp_exp.ThoiGianHetHanGiu), '%Y-%m-%d %H:%i:%s')
+    FROM DatPhong dp_exp
+    WHERE dp_exp.MaPhong = p.MaPhong
+      AND dp_exp.TrangThai = 'DaDatCoc'
+      AND (dp_exp.ThoiGianHetHanGiu IS NULL OR dp_exp.ThoiGianHetHanGiu > NOW())
+  ) AS ThoiGianHetHanGiu
+`;
+
+function normalizeRoomRow(row) {
+  if (!row) return null;
+  const dangDuocGiuCoc = Boolean(Number(row.DangDuocGiuCoc));
+  const dangChoLapHopDong = Boolean(Number(row.DangChoLapHopDong));
+  return {
+    ...row,
+    DangDuocGiuCoc: dangDuocGiuCoc,
+    DangChoLapHopDong: dangChoLapHopDong,
+    DangDuocDatCoc: dangDuocGiuCoc || dangChoLapHopDong,
+  };
+}
 
 function parseSoNguoiToiDa(value, { required = false, defaultValue = 2 } = {}) {
   if (value === undefined || value === null || String(value).trim() === '') {
@@ -20,29 +82,36 @@ function parseSoNguoiToiDa(value, { required = false, defaultValue = 2 } = {}) {
 }
 
 const PhongTroModel = {
-  // 1. Lấy danh sách phòng theo danh sách MaKhu (dùng cho quản lý)
+  // 1. Lấy danh sách phòng theo danh sách MaKhu (dùng cho quản lý — lọc theo trạng thái dẫn xuất)
   getListByFilters: async ({ maKhuIds = [], trangThai, keyword } = {}) => {
     if (!maKhuIds || maKhuIds.length === 0) return [];
     const placeholders = maKhuIds.map(() => '?').join(',');
     let sql = `
-      SELECT ${PHONG_COLUMNS}
-      FROM Phong
-      WHERE MaKhu IN (${placeholders})
+      SELECT ${PHONG_SELECT_COLUMNS}
+      FROM Phong p
+      WHERE p.MaKhu IN (${placeholders})
     `;
     const params = maKhuIds.map(Number);
 
-    if (trangThai && VALID_ROOM_STATUSES.includes(trangThai)) {
-      sql += ` AND TrangThai = ?`;
-      params.push(trangThai);
+    if (trangThai && FILTER_ROOM_STATUSES.includes(trangThai)) {
+      if (trangThai === 'Trong') {
+        sql += ` AND p.TrangThai IN ('Trong', 'DaDatCoc') AND NOT ${HAS_ACTIVE_DEPOSIT_SQL}`;
+      } else if (trangThai === 'DaDatCoc') {
+        sql += ` AND p.TrangThai IN ('Trong', 'DaDatCoc') AND ${HAS_ACTIVE_DEPOSIT_SQL}`;
+      } else {
+        sql += ` AND p.TrangThai = ?`;
+        params.push(trangThai);
+      }
     }
+
     if (keyword && String(keyword).trim() !== '') {
-      sql += ` AND TenPhong LIKE ?`;
+      sql += ` AND p.TenPhong LIKE ?`;
       params.push(`%${String(keyword).trim()}%`);
     }
 
-    sql += ` ORDER BY MaKhu ASC, TenPhong ASC`;
+    sql += ` ORDER BY p.MaKhu ASC, p.TenPhong ASC`;
     const [rows] = await db.execute(sql, params);
-    return rows;
+    return rows.map(normalizeRoomRow);
   },
 
   // 2. Lấy tất cả phòng thuộc 1 danh sách MaKhu
@@ -50,32 +119,40 @@ const PhongTroModel = {
     if (!maKhuIds || maKhuIds.length === 0) return [];
     const placeholders = maKhuIds.map(() => '?').join(',');
     const sql = `
-      SELECT ${PHONG_COLUMNS}
-      FROM Phong
-      WHERE MaKhu IN (${placeholders})
-      ORDER BY MaKhu ASC, TenPhong ASC
+      SELECT ${PHONG_SELECT_COLUMNS}
+      FROM Phong p
+      WHERE p.MaKhu IN (${placeholders})
+      ORDER BY p.MaKhu ASC, p.TenPhong ASC
     `;
     const [rows] = await db.execute(sql, maKhuIds.map(Number));
-    return rows;
+    return rows.map(normalizeRoomRow);
   },
 
   // 3. PUBLIC: Lấy phòng CÒN TRỐNG và ĐANG ĐƯỢC CỌC thuộc các cơ sở đang hoạt động
-  getPublicListByFilters: async () => {
-    const sql = `
-      SELECT
-        p.MaPhong, p.MaKhu, p.TenPhong, p.DienTich, p.Gia, p.SoNguoiToiDa, p.TrangThai
+  // Nếu muốn ẨN HẲN phòng đang có cọc khỏi trang chủ, truyền { includeDeposited: false }
+  getPublicListByFilters: async ({ includeDeposited = true } = {}) => {
+    let sql = `
+      SELECT ${PHONG_SELECT_COLUMNS}
       FROM Phong p
       INNER JOIN KhuTro k ON p.MaKhu = k.MaKhu
       WHERE k.TrangThai = 'HoatDong'
         AND p.TrangThai IN ('Trong', 'DaDatCoc')
-      ORDER BY (p.TrangThai = 'Trong') DESC, p.MaKhu ASC, p.MaPhong DESC
+    `;
+
+    if (!includeDeposited) {
+      sql += ` AND NOT ${HAS_ACTIVE_DEPOSIT_SQL}`;
+    }
+
+    sql += `
+      ORDER BY (${DERIVED_STATUS_SQL} = 'Trong') DESC, p.MaKhu ASC, p.MaPhong DESC
     `;
     const [rows] = await db.execute(sql);
-    return rows;
+    return rows.map(normalizeRoomRow);
   },
 
   // 4. Lấy toàn bộ phòng đang mở cho trang Home
-  getAllPublicRooms: async () => PhongTroModel.getPublicListByFilters(),
+  getAllPublicRooms: async (options = {}) =>
+    PhongTroModel.getPublicListByFilters(options),
 
   // 5. Lấy bảng giá điện nước đang hiệu lực (ưu tiên theo MaKhu, chỉ lấy NgayApDung <= CURDATE(), có fallback)
   getLatestGiaDienNuoc: async (maKhu = null) => {
@@ -133,16 +210,16 @@ const PhongTroModel = {
     return fallbackGlobal[0] || null;
   },
 
-  // 6. Lấy chi tiết 1 phòng theo MaPhong
+  // 6. Lấy chi tiết 1 phòng theo MaPhong (kèm trạng thái dẫn xuất)
   getById: async (maPhong, conn = db) => {
     const sql = `
-      SELECT ${PHONG_COLUMNS}
-      FROM Phong
-      WHERE MaPhong = ?
+      SELECT ${PHONG_SELECT_COLUMNS}
+      FROM Phong p
+      WHERE p.MaPhong = ?
       LIMIT 1
     `;
     const [rows] = await conn.execute(sql, [Number(maPhong)]);
-    return rows[0] || null;
+    return rows[0] ? normalizeRoomRow(rows[0]) : null;
   },
 
   // 7. Đếm tổng số phòng trong 1 Khu trọ
@@ -176,10 +253,11 @@ const PhongTroModel = {
     return rows.length > 0;
   },
 
-  // 9. Lấy danh sách phòng của người thuê (đồng bộ điều kiện NgayDi IS NULL OR NgayDi > CURDATE())
+  // 9. Lấy danh sách phòng của người thuê
   getPhongCuaNguoiThue: async (maND) => {
     const sqlActive = `
-      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, k.TenKhu
+      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa,
+        ${DERIVED_STATUS_SQL} AS TrangThai, k.TenKhu
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       INNER JOIN Phong p ON hdt.MaPhong = p.MaPhong
@@ -195,7 +273,8 @@ const PhongTroModel = {
     }
 
     const sqlAll = `
-      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa, p.TrangThai, k.TenKhu
+      SELECT DISTINCT p.MaPhong, p.TenPhong, p.MaKhu, p.SoNguoiToiDa,
+        ${DERIVED_STATUS_SQL} AS TrangThai, k.TenKhu
       FROM ChiTietHopDongThue ct
       INNER JOIN HopDongThue hdt ON ct.MaHDT = hdt.MaHDT
       INNER JOIN Phong p ON hdt.MaPhong = p.MaPhong
@@ -207,7 +286,7 @@ const PhongTroModel = {
     return allRows || [];
   },
 
-  // 10. Thêm phòng mới (kiểm tra chặt ràng buộc CHECK trước khi ghi)
+  // 10. Thêm phòng mới (chỉ ghi 3 trạng thái gốc của bảng Phong)
   create: async (
     { MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa = 2, TrangThai = 'Trong' },
     conn = db
@@ -224,7 +303,7 @@ const PhongTroModel = {
       required: true,
       defaultValue: 2,
     });
-    const validStatus = VALID_ROOM_STATUSES.includes(TrangThai)
+    const validStatus = DB_ROOM_STATUSES.includes(TrangThai)
       ? TrangThai
       : 'Trong';
 
@@ -243,7 +322,7 @@ const PhongTroModel = {
     return result.insertId;
   },
 
-  // 11. Cập nhật thông tin phòng
+  // 11. Cập nhật thông tin phòng (không bao giờ ghi 'DaDatCoc' vào Phong.TrangThai)
   update: async (
     maPhong,
     { MaKhu, TenPhong, DienTich, Gia, SoNguoiToiDa, TrangThai },
@@ -258,9 +337,7 @@ const PhongTroModel = {
       throw new Error('Giá phòng phải là số không âm hợp lệ!');
     }
     const maxPeople = parseSoNguoiToiDa(SoNguoiToiDa, { required: false });
-    const validStatus = VALID_ROOM_STATUSES.includes(TrangThai)
-      ? TrangThai
-      : null;
+    const validStatus = DB_ROOM_STATUSES.includes(TrangThai) ? TrangThai : null;
 
     const sql = `
       UPDATE Phong
@@ -284,10 +361,12 @@ const PhongTroModel = {
     return result.affectedRows > 0;
   },
 
-  // 12. Đổi nhanh trạng thái phòng (Trong | BaoTri | DaDatCoc | DangThue)
+  // 12. Đổi nhanh trạng thái phòng (chỉ chấp nhận 3 trạng thái gốc: Trong | BaoTri | DangThue)
   updateTrangThai: async (maPhong, trangThai, conn = db) => {
-    if (!VALID_ROOM_STATUSES.includes(trangThai)) {
-      throw new Error('Trạng thái phòng không hợp lệ!');
+    if (!DB_ROOM_STATUSES.includes(trangThai)) {
+      throw new Error(
+        'Trạng thái phòng không hợp lệ! (Trạng thái đặt cọc được hệ thống tự động tính từ bảng DatPhong)'
+      );
     }
     const sql = `
       UPDATE Phong
@@ -298,7 +377,7 @@ const PhongTroModel = {
     return result.affectedRows > 0;
   },
 
-  // Kiểm tra phòng có hợp đồng đang hoạt động hoặc đơn đặt cọc đang giữ chỗ không
+  // Kiểm tra phòng có hợp đồng đang hoạt động hoặc đơn đặt cọc còn hiệu lực không
   hasActiveContractOrBooking: async (maPhong, conn = db) => {
     const id = Number(maPhong);
     const [[hdRows], [dpRows]] = await Promise.all([
@@ -313,7 +392,11 @@ const PhongTroModel = {
         `SELECT COUNT(*) AS cnt
          FROM DatPhong
          WHERE MaPhong = ?
-           AND TrangThai IN ('ChoThanhToan', 'DaDatCoc')`,
+           AND (
+             TrangThai = 'ChoThanhToan'
+             OR (TrangThai = 'DaDatCoc' AND (ThoiGianHetHanGiu IS NULL OR ThoiGianHetHanGiu > NOW()))
+             OR (TrangThai = 'DaHoanCoc_ChotThue' AND MaHDT IS NULL)
+           )`,
         [id]
       ),
     ]);
@@ -349,7 +432,6 @@ const PhongTroModel = {
   },
 
   // 13. Safe Referential-Check Delete: Transaction + SELECT ... FOR UPDATE
-  // Chỉ xóa ChiTietTienIch + AnhPhong + Phong khi sạch 100% ràng buộc; trả roomImages để dọn Cloudinary sau commit
   safeDelete: async (maPhong) => {
     const idPhong = Number(maPhong);
     const conn = await db.getConnection();
@@ -371,10 +453,11 @@ const PhongTroModel = {
         PhongTroModel.hasAnyLinkedData(idPhong, conn),
       ]);
 
-      const isBusy =
-        room.TrangThai === 'DangThue' ||
-        room.TrangThai === 'DaDatCoc' ||
-        activeState.hasActive;
+      const isBusy = room.TrangThai === 'DangThue' || activeState.hasActive;
+      const derivedTrangThai =
+        room.TrangThai === 'Trong' && activeState.activeBookings > 0
+          ? 'DaDatCoc'
+          : room.TrangThai;
 
       if (isBusy || linkedState.hasLinked) {
         await conn.rollback();
@@ -383,14 +466,14 @@ const PhongTroModel = {
           reason: isBusy ? 'ROOM_BUSY' : 'HAS_LINKED_DATA',
           hasLinked: true,
           isBusy,
-          roomTrangThai: room.TrangThai,
+          roomTrangThai: derivedTrangThai,
           activeContracts: activeState.activeContracts,
           activeBookings: activeState.activeBookings,
           linkedCounts: linkedState.counts,
           suggestedTrangThai: 'BaoTri',
           phong: {
             TenPhong: room.TenPhong,
-            TrangThai: room.TrangThai,
+            TrangThai: derivedTrangThai,
           },
           roomImages: [],
         };
