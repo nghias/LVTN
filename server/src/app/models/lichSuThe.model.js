@@ -10,11 +10,27 @@ let cleanupRunning = false;
 let schedulerStarted = false;
 
 const LichSuTheModel = {
-  async create(maThe, conn = db) {
+  async create(payload, conn = db) {
+    // Hỗ trợ gọi bằng object { maThe, maKhu, phuongThuc, ketQua, lyDo }
+    const isObj = payload && typeof payload === "object";
+    const maThe = isObj
+      ? payload.maThe != null
+        ? Number(payload.maThe)
+        : null
+      : Number(payload);
+    const maKhu = isObj ? Number(payload.maKhu) : null;
+    const phuongThuc = isObj ? payload.phuongThuc || "RFID" : "RFID";
+    const ketQua = isObj ? payload.ketQua || "ThanhCong" : "ThanhCong";
+    const lyDo = isObj && payload.lyDo ? String(payload.lyDo).trim() : null;
+
+    if (!Number.isInteger(maKhu) || maKhu <= 0) {
+      throw new Error("Thiếu MaKhu hợp lệ khi ghi LichSuThe.");
+    }
+
     const [result] = await conn.execute(
-      `INSERT INTO LichSuThe (MaThe, ThoiGianQuet)
-       VALUES (?, NOW())`,
-      [Number(maThe)],
+      `INSERT INTO LichSuThe (MaThe, MaKhu, ThoiGianQuet, PhuongThuc, KetQua, LyDo)
+       VALUES (?, ?, NOW(), ?, ?, ?)`,
+      [maThe, maKhu, phuongThuc, ketQua, lyDo],
     );
 
     // Kích hoạt dọn ngầm (không chặn phản hồi mở cổng về ESP32)

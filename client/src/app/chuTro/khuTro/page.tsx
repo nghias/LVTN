@@ -239,7 +239,10 @@ export default function QuanLyKhuTroPage() {
 
               <div className="w-full sm:w-96">
                 <input
-                  type="text"
+                  id="khu-tro-search"
+                  name="khu-tro-search"
+                  type="search"
+                  autoComplete="off"
                   value={keyword}
                   onChange={(e) => setKeyword(e.target.value)}
                   placeholder="Tìm theo tên cơ sở, địa chỉ hoặc người quản lý..."
@@ -388,8 +391,11 @@ export default function QuanLyKhuTroPage() {
                         {isEditingPass && (
                           <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-slate-200">
                             <input
+                              id={`door-password-${khu.MaKhu}`}
+                              name={`door-password-${khu.MaKhu}`}
                               type="password"
                               inputMode="numeric"
+                              autoComplete="one-time-code"
                               maxLength={6}
                               value={newPassword}
                               onChange={(e) =>

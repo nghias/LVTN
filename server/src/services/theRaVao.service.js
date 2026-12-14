@@ -346,7 +346,12 @@ const TheRaVaoService = {
       }
     }
 
-    await LichSuTheModel.create(the.MaThe);
+    await LichSuTheModel.create({
+      maThe: the.MaThe,
+      maKhu: Number(maKhu),
+      phuongThuc: "RFID",
+      ketQua: "ThanhCong",
+    });
 
     return {
       allow: true,
@@ -703,7 +708,12 @@ const TheRaVaoService = {
     const targetCard =
       userCards.find((c) => c.TrangThai === "HoatDong") || userCards[0];
     if (targetCard) {
-      await LichSuTheModel.create(targetCard.MaThe);
+      await LichSuTheModel.create({
+        maThe: targetCard.MaThe,
+        maKhu: Number(maKhu),
+        phuongThuc: "NFC",
+        ketQua: "ThanhCong",
+      });
     }
 
     return {

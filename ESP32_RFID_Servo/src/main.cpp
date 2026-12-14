@@ -13,8 +13,8 @@
 #include <ArduinoJson.h>
 
 // ===== CHẾ ĐỘ BẢO MẬT SERIAL =====
-// Đặt 0 khi triển khai thực tế tại cổng (khóa lệnh USB debug, ẩn log nhạy cảm).
-// Chỉ đổi thành 1 khi cần kiểm thử trên bàn làm việc.
+// Đặt 1 tạm thời khi cần xem log UID / secret / phản hồi Backend để bắt lỗi thẻ.
+// Đổi lại 0 khi triển khai thực tế tại cổng (khóa lệnh USB debug, ẩn log nhạy cảm).
 #define ENABLE_DEBUG_SERIAL 0
 
 // ===== CẤU HÌNH CHÂN KẾT NỐI =====
@@ -89,7 +89,7 @@ const byte TARGET_BLOCK = 4;
 const unsigned long POLL_INTERVAL_MS  = 2000;
 const unsigned long WRITE_TIMEOUT_MS  = 60000;
 const unsigned long WIFI_RETRY_MS     = 8000;
-const unsigned long AUTH_WATCHDOG_MS  = 18000;
+const unsigned long AUTH_WATCHDOG_MS  = 22000;
 
 MFRC522 rfid(SS_PIN, RST_PIN);
 MFRC522::MIFARE_Key key;
@@ -113,6 +113,7 @@ enum NetReqType {
 
 struct NetRequest {
   NetReqType type;
+  uint32_t reqId;
   char uid[24];
   char secret[24];
   char pin[12];
@@ -135,7 +136,8 @@ enum NetRespType {
 
 struct NetResponse {
   NetRespType type;
-  int statusCode; // Card: 1=OK, 0=Backend báo mã sai (tính khóa), 2=Thiếu thông tin (không khóa), -1=Lỗi mạng
+  uint32_t reqId;
+  int statusCode; // 1=OK, 0=Backend từ chối (tính khóa), 2=Thiếu thông tin (không khóa), -1=Lỗi mạng, -2=Lỗi máy chủ 500/JSON
   char reasonCode[24];
   char label[20];
   char sessionId[48];
@@ -166,6 +168,7 @@ volatile int g_manualTargetAngle = ANGLE_CLOSE;
 volatile bool g_netWifiConnected = false;
 volatile bool g_pinTypingFlag = false;
 volatile bool g_localWriteBlockPoll = false;
+volatile bool g_waitingNetAuth = false;
 
 // Trạng thái hiển thị LCD (được bảo vệ bởi displayMutex)
 bool g_opActive = false;
@@ -202,7 +205,8 @@ String pendingSessionId = "";
 String dataToWrite = "";
 unsigned long writeModeStartMs = 0;
 
-bool g_waitingNetAuth = false;
+uint32_t g_nextReqId = 1;
+uint32_t g_activeReqId = 0;
 unsigned long g_waitingNetStartMs = 0;
 
 String lastCardUid = "";
@@ -210,6 +214,12 @@ unsigned long lastCardTimeMs = 0;
 unsigned long lastCardCooldownMs = 0;
 
 // ===== TIỆN ÍCH =====
+uint32_t allocReqId() {
+  uint32_t id = g_nextReqId++;
+  if (id == 0) id = g_nextReqId++;
+  return id;
+}
+
 String formatCountdownMMSS(unsigned long remainMs) {
   unsigned long totalSec = (remainMs + 999) / 1000;
   unsigned long mins = totalSec / 60;
@@ -516,34 +526,48 @@ void doorTask(void *pvParameters) {
 // ===== TIẾN TRÌNH MẠNG CHUYÊN BIỆT TRÊN CORE 0 (KHÔNG CHẶN BÀN PHÍM/RFID) =====
 WiFiClientSecure g_tlsClient;
 
-int performHttpsPost(const String &endpoint, const String &payload, String &outBody, uint16_t timeoutMs = 12000) {
+int performHttpsPost(const String &endpoint, const String &payload, String &outBody, uint16_t timeoutMs = 9000) {
   if (WiFi.status() != WL_CONNECTED) return -1;
 
   for (int attempt = 0; attempt < 2; attempt++) {
+    // Luôn đóng socket cũ trước khi POST để tránh treo trên phiên keep-alive đã chết
+    g_tlsClient.stop();
+
     HTTPClient http;
-    http.setReuse(true);
+    http.setReuse(false);
+    http.setConnectTimeout(6000);
     http.setTimeout(timeoutMs);
 
     if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
       g_tlsClient.stop();
+      vTaskDelay(pdMS_TO_TICKS(150));
       continue;
     }
 
     http.addHeader("Content-Type", "application/json");
     http.addHeader("x-device-key", DEVICE_KEY);
+    http.addHeader("Connection", "close");
 
     int httpCode = http.POST(payload);
     if (httpCode > 0) {
       outBody = http.getString();
       http.end();
+      g_tlsClient.stop();
       return httpCode;
     }
 
+#if ENABLE_DEBUG_SERIAL
+    Serial.printf("[HTTPS POST %s] Attempt %d failed: %d (%s)\n",
+                  endpoint.c_str(), attempt + 1, httpCode, http.errorToString(httpCode).c_str());
+#endif
+
     http.end();
     g_tlsClient.stop();
-    if (httpCode == HTTPC_ERROR_READ_TIMEOUT || WiFi.status() != WL_CONNECTED) {
+
+    if (WiFi.status() != WL_CONNECTED) {
       return -1;
     }
+    vTaskDelay(pdMS_TO_TICKS(200));
   }
   return -1;
 }
@@ -551,8 +575,11 @@ int performHttpsPost(const String &endpoint, const String &payload, String &outB
 int performHttpsGet(const String &endpoint, String &outBody, uint16_t timeoutMs = 4500) {
   if (WiFi.status() != WL_CONNECTED) return -1;
 
+  g_tlsClient.stop();
+
   HTTPClient http;
-  http.setReuse(true);
+  http.setReuse(false);
+  http.setConnectTimeout(4000);
   http.setTimeout(timeoutMs);
 
   if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
@@ -561,19 +588,21 @@ int performHttpsGet(const String &endpoint, String &outBody, uint16_t timeoutMs 
   }
 
   http.addHeader("x-device-key", DEVICE_KEY);
+  http.addHeader("Connection", "close");
+
   int httpCode = http.GET();
   if (httpCode > 0) {
     outBody = http.getString();
-  } else {
-    g_tlsClient.stop();
   }
   http.end();
+  g_tlsClient.stop();
   return httpCode;
 }
 
 void processNetRequest(const NetRequest &req) {
   NetResponse resp;
   memset(&resp, 0, sizeof(resp));
+  resp.reqId = req.reqId;
 
   if (req.type == NET_VERIFY_CARD) {
     resp.type = RESP_CARD_RESULT;
@@ -588,7 +617,13 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    int code = performHttpsPost("/quet-the", payload, body, 12000);
+    int code = performHttpsPost("/quet-the", payload, body, 9000);
+
+#if ENABLE_DEBUG_SERIAL
+    Serial.printf("[CARD POST] maKhu=%d | UID=%s | secret='%s' (len=%u) | HTTP=%d | body=%s\n",
+                  MA_KHU, req.uid, req.secret, (unsigned)strlen(req.secret), code, body.c_str());
+#endif
+
     if (code >= 200 && code < 500) {
       JsonDocument resDoc;
       if (deserializeJson(resDoc, body) == DeserializationError::Ok && resDoc["allow"].is<bool>()) {
@@ -604,16 +639,18 @@ void processNetRequest(const NetRequest &req) {
           strstr(msg, "Thiếu thông tin") != NULL ||
           strstr(msg, "Thieu thong tin") != NULL
         ) {
-          // Thiếu thông tin -> báo thẻ không hợp lệ, KHÔNG tính vào khóa 5 phút
           resp.statusCode = 2;
         } else {
-          // Backend đã xác nhận mã thẻ sai / không hợp lệ -> tính vào khóa 5 phút
           resp.statusCode = 0;
         }
 
         copySafeStr(resp.reasonCode, sizeof(resp.reasonCode), strlen(rc) > 0 ? rc : (allow ? "OK" : "INVALID_CARD"));
         copySafeStr(resp.label, sizeof(resp.label), resDoc["data"]["tenPhong"] | "");
+      } else {
+        resp.statusCode = -2;
       }
+    } else if (code >= 500) {
+      resp.statusCode = -2;
     }
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
 
@@ -628,13 +665,22 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    int code = performHttpsPost("/kiem-tra-mat-khau", payload, body, 12000);
+    int code = performHttpsPost("/kiem-tra-mat-khau", payload, body, 9000);
+
+#if ENABLE_DEBUG_SERIAL
+    Serial.printf("[PIN POST] maKhu=%d | HTTP=%d | body=%s\n", MA_KHU, code, body.c_str());
+#endif
+
     if (code >= 200 && code < 500) {
       JsonDocument resDoc;
       if (deserializeJson(resDoc, body) == DeserializationError::Ok && resDoc["allow"].is<bool>()) {
         bool allow = resDoc["allow"] | false;
         resp.statusCode = allow ? 1 : 0;
+      } else {
+        resp.statusCode = -2;
       }
+    } else if (code >= 500) {
+      resp.statusCode = -2;
     }
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
 
@@ -650,7 +696,7 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    resp.statusCode = performHttpsPost("/xac-nhan-ghi", payload, body, 12000);
+    resp.statusCode = performHttpsPost("/xac-nhan-ghi", payload, body, 9000);
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
 
   } else if (req.type == NET_SEND_ALERT) {
@@ -711,11 +757,10 @@ void runPollFromNetTask() {
 
 void netTask(void *pvParameters) {
   g_tlsClient.setInsecure();
-  g_tlsClient.setTimeout(12);
+  g_tlsClient.setTimeout(10);
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  // Giảm nhẹ công suất phát từ 17dBm -> 15dBm để ổn định nguồn 3.3V cho RC522
   WiFi.setTxPower(WIFI_POWER_15dBm);
 
   for (int i = 0; i < WIFI_COUNT; i++) {
@@ -757,8 +802,10 @@ void netTask(void *pvParameters) {
       continue;
     }
 
-    // Hỏi lệnh NFC & ghi thẻ mỗi 2 giây
-    if (connected && !g_pinTypingFlag && (millis() - lastPollMs >= POLL_INTERVAL_MS)) {
+    // Chỉ poll lệnh NFC & ghi thẻ khi không có tác vụ người dùng đang chờ
+    if (connected && !g_pinTypingFlag && !g_waitingNetAuth &&
+        uxQueueMessagesWaiting(netReqQueue) == 0 &&
+        (millis() - lastPollMs >= POLL_INTERVAL_MS)) {
       lastPollMs = millis();
       runPollFromNetTask();
     }
@@ -845,7 +892,6 @@ CardReadStatus readSecretFromCardWithRetry(String &outSecret, int maxAttempts = 
       return st;
     }
 
-    // Nếu đọc hụt do thẻ vừa chạm mép sóng -> đánh thức thẻ và đọc lại ngay
     rfid.PCD_StopCrypto1();
     vTaskDelay(pdMS_TO_TICKS(25));
 
@@ -935,7 +981,11 @@ void handleNetResponses() {
         syncWriteModeToDisplay(false, 0);
       }
     } else if (resp.type == RESP_CARD_RESULT) {
+      // Bỏ qua phản hồi cũ đến muộn sau khi watchdog đã hủy
+      if (resp.reqId != g_activeReqId) continue;
+
       g_waitingNetAuth = false;
+      g_activeReqId = 0;
       clearOpMessage();
 
       if (resp.statusCode == 1) {
@@ -944,7 +994,6 @@ void handleNetResponses() {
         syncCardLockToDisplay(0);
         triggerOpenDoor();
       } else if (resp.statusCode == 0) {
-        // CHỈ nhánh này (Backend xác nhận mã sai / bị khóa / sai cơ sở) mới tính vào khóa 5 phút
         String rc = String(resp.reasonCode);
         if (rc == "WRONG_FACILITY") {
           handleBackendRejectedCard("SAI CO SO", "The khu khac", "Quet the sai co so", resp.uidMasked);
@@ -956,13 +1005,17 @@ void handleNetResponses() {
           handleBackendRejectedCard("MA THE SAI", "Moi quet lai!", "Backend tu choi ma the", resp.uidMasked);
         }
       } else if (resp.statusCode == 2) {
-        // Backend báo thiếu thông tin -> chỉ cảnh báo, KHÔNG tính khóa
         showToast("THE KHONG HOP LE", "Moi quet lai!", 2000);
+      } else if (resp.statusCode == -2) {
+        showToast("LOI MAY CHU", "Thu lai sau!", 2200);
       } else {
         showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
       }
     } else if (resp.type == RESP_PIN_RESULT) {
+      if (resp.reqId != g_activeReqId) continue;
+
       g_waitingNetAuth = false;
+      g_activeReqId = 0;
       clearOpMessage();
 
       if (resp.statusCode == 1) {
@@ -986,11 +1039,16 @@ void handleNetResponses() {
           int remainTries = MAX_WRONG_PIN_ATTEMPTS - wrongPinCount;
           showToast("SAI MAT KHAU", "Con " + String(remainTries) + " lan thu", 2200);
         }
+      } else if (resp.statusCode == -2) {
+        showToast("LOI MAY CHU", "Thu lai sau!", 2200);
       } else {
         showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
       }
     } else if (resp.type == RESP_WRITE_CONFIRM) {
+      if (resp.reqId != g_activeReqId) continue;
+
       g_waitingNetAuth = false;
+      g_activeReqId = 0;
       clearOpMessage();
 
       if (resp.statusCode == 200) {
@@ -1077,12 +1135,14 @@ void handleKeypadInput() {
     NetRequest req;
     memset(&req, 0, sizeof(req));
     req.type = NET_VERIFY_PIN;
+    req.reqId = allocReqId();
     copySafeStr(req.pin, sizeof(req.pin), pinBuffer.c_str());
 
     pinBuffer = "";
     syncPinStateToDisplay(false, 0, pinLockUntilMs);
 
     if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+      g_activeReqId = req.reqId;
       g_waitingNetAuth = true;
       g_waitingNetStartMs = millis();
       setOpMessage("KIEM TRA PIN", "Vui long cho...");
@@ -1192,6 +1252,7 @@ void loop() {
   // 2. Chống kẹt trạng thái chờ xác thực quá lâu
   if (g_waitingNetAuth && (now - g_waitingNetStartMs >= AUTH_WATCHDOG_MS)) {
     g_waitingNetAuth = false;
+    g_activeReqId = 0;
     clearOpMessage();
     showToast("TAM MAT KET NOI", "Vui long thu lai", 2000);
   }
@@ -1254,11 +1315,13 @@ void loop() {
         NetRequest req;
         memset(&req, 0, sizeof(req));
         req.type = NET_CONFIRM_WRITE;
+        req.reqId = allocReqId();
         copySafeStr(req.sessionId, sizeof(req.sessionId), pendingSessionId.c_str());
         copySafeStr(req.uid, sizeof(req.uid), uid.c_str());
         copySafeStr(req.secret, sizeof(req.secret), dataToWrite.c_str());
 
         if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+          g_activeReqId = req.reqId;
           g_waitingNetAuth = true;
           g_waitingNetStartMs = millis();
           setOpMessage("DANG DONG BO", "Vui long cho...");
@@ -1306,13 +1369,11 @@ void loop() {
   rfid.PCD_StopCrypto1();
 
   if (readSt == CARD_READ_FAIL) {
-    // Chưa đọc kịp / thẻ lạ không đọc được Block 4 -> báo không hợp lệ, KHÔNG khóa 5 phút
     lastCardUid = uid;
     lastCardTimeMs = millis();
     lastCardCooldownMs = 600;
     showToast("THE KHONG HOP LE", "Giu yen & thu lai", 1800);
   } else if (readSt == CARD_READ_EMPTY) {
-    // Thẻ trắng / thiếu thông tin -> báo không hợp lệ, KHÔNG khóa 5 phút
     lastCardUid = uid;
     lastCardTimeMs = millis();
     lastCardCooldownMs = 1500;
@@ -1328,10 +1389,12 @@ void loop() {
       NetRequest req;
       memset(&req, 0, sizeof(req));
       req.type = NET_VERIFY_CARD;
+      req.reqId = allocReqId();
       copySafeStr(req.uid, sizeof(req.uid), uid.c_str());
       copySafeStr(req.secret, sizeof(req.secret), cardSecret.c_str());
 
       if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+        g_activeReqId = req.reqId;
         g_waitingNetAuth = true;
         g_waitingNetStartMs = millis();
         setOpMessage("DANG XAC NHAN", "Vui long cho...");
