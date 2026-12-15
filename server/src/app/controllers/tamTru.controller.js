@@ -880,15 +880,15 @@ const TamTruController = {
   },
   xoaTamTru: async (req, res) => {
     try {
-      const maCTHDT = Number(req.params.maCTHDT);
-      if (!Number.isInteger(maCTHDT) || maCTHDT <= 0) {
+      const maHSTT = Number(req.params.maHSTT);
+      if (!Number.isInteger(maHSTT) || maCTHDT <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Thông tin tạm trú không hợp lệ.',
         });
       }
 
-      const delRes = await TamTruModel.safeDelete(maCTHDT);
+      const delRes = await TamTruModel.safeDelete(maHSTT);
 
       if (delRes.reason === 'NOT_FOUND') {
         return res.status(404).json({
