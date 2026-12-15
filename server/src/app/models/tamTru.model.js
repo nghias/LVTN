@@ -1032,7 +1032,7 @@ const TamTruModel = {
     try {
       await conn.beginTransaction();
 
-      const [result] = await conn.execute(`DELETE FROM TamTru WHERE MaHSTT = ?`, [id]);
+      const [result] = await conn.execute(`DELETE FROM HoSoTamTru WHERE MaHSTT = ?`, [id]);
 
       await conn.commit();
       return {
@@ -1046,7 +1046,7 @@ const TamTruModel = {
       conn.release();
     }
   },
-  
+
   delete: async (maHSTT) => TamTruModel.safeDelete(maHSTT),
 };
 
