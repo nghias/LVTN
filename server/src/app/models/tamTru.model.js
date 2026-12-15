@@ -1025,6 +1025,29 @@ const TamTruModel = {
       conn.release();
     }
   },
+
+  safeDelete: async (maHSTT) => {
+    const id = Number(maHSTT);
+    const conn = await db.getConnection();
+    try {
+      await conn.beginTransaction();
+
+      const [result] = await conn.execute(`DELETE FROM TamTru WHERE MaHSTT = ?`, [id]);
+
+      await conn.commit();
+      return {
+        deleted: result.affectedRows > 0,
+        hasLinked: false,
+      };
+    } catch (error) {
+      await conn.rollback();
+      throw error;
+    } finally {
+      conn.release();
+    }
+  },
+  
+  delete: async (maHSTT) => TamTruModel.safeDelete(maHSTT),
 };
 
 module.exports = TamTruModel;

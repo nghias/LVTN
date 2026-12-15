@@ -93,6 +93,7 @@ export interface TamTruItem {
   DaKetThuc?: boolean;
   CanHuyTamTru: boolean;
   CanXoaTamTru?: boolean;
+  DaHuyTamTru: boolean;
   DaHetHanTamTru: boolean;
   SapHetHanTamTru: boolean;
   CanGiaHanTamTru: boolean;
