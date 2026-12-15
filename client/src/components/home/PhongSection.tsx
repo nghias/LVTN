@@ -60,6 +60,11 @@ export interface RoomImageObject {
   AnhChinh: number;
 }
 
+export interface FilterRangeOption {
+  value: string;
+  label: string;
+}
+
 interface PhongSectionProps {
   tinDangList: TinDangItem[];
   filteredTinDangList: TinDangItem[];
@@ -89,19 +94,176 @@ export interface RoomStatusDisplay {
   sortOrder: number;
 }
 
-// Ánh xạ mức giá thuê sang khoảng diện tích phòng tương ứng
-const PRICE_TO_AREA_MAP: Record<string, string> = {
-  DUOI_25: "DUOI_20",
-  TU_25_DEN_40: "TU_20_DEN_30",
-  TREN_40: "TREN_30",
-};
+// So khớp giá trị số (Giá / Diện tích) với key lọc động từ DB (hỗ trợ cả key cũ)
+export function matchNumericFilter(value: number, filterKey: string): boolean {
+  if (!filterKey || filterKey === "ALL") return true;
+  if (!Number.isFinite(value)) return false;
 
-const ALL_AREA_OPTIONS = [
-  { value: "ALL", label: "Tất cả diện tích" },
-  { value: "DUOI_20", label: "Dưới 20 m²" },
-  { value: "TU_20_DEN_30", label: "Từ 20 m² - 30 m²" },
-  { value: "TREN_30", label: "Trên 30 m²" },
-];
+  // Tương thích ngược với key cũ nếu có
+  if (filterKey === "DUOI_25") return value < 2500000;
+  if (filterKey === "TU_25_DEN_40") return value >= 2500000 && value <= 4000000;
+  if (filterKey === "TREN_40") return value > 4000000;
+  if (filterKey === "DUOI_20") return value < 20;
+  if (filterKey === "TU_20_DEN_30") return value >= 20 && value <= 30;
+  if (filterKey === "TREN_30") return value > 30;
+
+  if (filterKey.startsWith("EXACT:")) {
+    const target = Number(filterKey.slice(6));
+    return Number.isFinite(target) && Math.abs(value - target) < 0.001;
+  }
+  if (filterKey.startsWith("LT:")) {
+    const max = Number(filterKey.slice(3));
+    return Number.isFinite(max) && value < max;
+  }
+  if (filterKey.startsWith("LTE:")) {
+    const max = Number(filterKey.slice(4));
+    return Number.isFinite(max) && value <= max;
+  }
+  if (filterKey.startsWith("GT:")) {
+    const min = Number(filterKey.slice(3));
+    return Number.isFinite(min) && value > min;
+  }
+  if (filterKey.startsWith("GTE:")) {
+    const min = Number(filterKey.slice(4));
+    return Number.isFinite(min) && value >= min;
+  }
+  if (filterKey.startsWith("RANGE:")) {
+    const parts = filterKey.slice(6).split(":");
+    const min = Number(parts[0]);
+    const max = Number(parts[1]);
+    return (
+      Number.isFinite(min) &&
+      Number.isFinite(max) &&
+      value >= min &&
+      value <= max
+    );
+  }
+
+  return true;
+}
+
+// Sinh danh sách tùy chọn Mức giá thuê động theo dữ liệu phòng thực tế trong DB
+export function buildPriceFilterOptions(
+  rooms: TinDangItem[]
+): FilterRangeOption[] {
+  const prices = rooms
+    .map((r) => Number(r.Gia))
+    .filter((v) => Number.isFinite(v) && v > 0);
+  const uniquePrices = Array.from(new Set(prices)).sort((a, b) => a - b);
+
+  if (uniquePrices.length === 0) return [];
+
+  // Nếu DB có <= 5 mức giá khác nhau -> hiển thị trực tiếp đúng các mức giá thực tế
+  if (uniquePrices.length <= 5) {
+    return uniquePrices.map((price) => ({
+      value: `EXACT:${price}`,
+      label: formatVND(price),
+    }));
+  }
+
+  // Nếu DB có nhiều mức giá (> 5) -> chia 3 khoảng cân bằng làm tròn đẹp theo min/max DB
+  const min = uniquePrices[0];
+  const max = uniquePrices[uniquePrices.length - 1];
+  const stepUnit = max - min < 2_000_000 ? 100_000 : 500_000;
+
+  const roundStep = (n: number) => Math.round(n / stepUnit) * stepUnit;
+  const rawT1 = roundStep(uniquePrices[Math.floor(uniquePrices.length / 3)]);
+  const rawT2 = roundStep(
+    uniquePrices[Math.floor((uniquePrices.length * 2) / 3)]
+  );
+
+  const thresholds = Array.from(new Set([rawT1, rawT2]))
+    .filter((t) => t > min && t < max)
+    .sort((a, b) => a - b);
+
+  let candidates: FilterRangeOption[] = [];
+  if (thresholds.length === 2) {
+    const [t1, t2] = thresholds;
+    candidates = [
+      { value: `LT:${t1}`, label: `Dưới ${formatVND(t1)}` },
+      {
+        value: `RANGE:${t1}:${t2}`,
+        label: `Từ ${formatVND(t1)} - ${formatVND(t2)}`,
+      },
+      { value: `GT:${t2}`, label: `Trên ${formatVND(t2)}` },
+    ];
+  } else if (thresholds.length === 1) {
+    const [t1] = thresholds;
+    candidates = [
+      { value: `LT:${t1}`, label: `Dưới ${formatVND(t1)}` },
+      { value: `GTE:${t1}`, label: `Từ ${formatVND(t1)} trở lên` },
+    ];
+  } else {
+    return uniquePrices.map((price) => ({
+      value: `EXACT:${price}`,
+      label: formatVND(price),
+    }));
+  }
+
+  return candidates.filter((opt) =>
+    prices.some((p) => matchNumericFilter(p, opt.value))
+  );
+}
+
+// Sinh danh sách tùy chọn Diện tích phòng động theo dữ liệu phòng thực tế trong DB
+export function buildAreaFilterOptions(
+  rooms: TinDangItem[]
+): FilterRangeOption[] {
+  const areas = rooms
+    .map((r) => Number(r.DienTich))
+    .filter((v) => Number.isFinite(v) && v > 0);
+  const uniqueAreas = Array.from(new Set(areas)).sort((a, b) => a - b);
+
+  if (uniqueAreas.length === 0) return [];
+
+  // Nếu DB có <= 5 mức diện tích khác nhau -> hiển thị trực tiếp từng diện tích thực tế
+  if (uniqueAreas.length <= 5) {
+    return uniqueAreas.map((area) => ({
+      value: `EXACT:${area}`,
+      label: `${area} m²`,
+    }));
+  }
+
+  // Nếu DB có nhiều mức diện tích (> 5) -> chia 3 khoảng cân bằng theo min/max DB
+  const min = uniqueAreas[0];
+  const max = uniqueAreas[uniqueAreas.length - 1];
+  const stepUnit = max - min >= 15 ? 5 : 1;
+
+  const roundStep = (n: number) => Math.round(n / stepUnit) * stepUnit;
+  const rawT1 = roundStep(uniqueAreas[Math.floor(uniqueAreas.length / 3)]);
+  const rawT2 = roundStep(
+    uniqueAreas[Math.floor((uniqueAreas.length * 2) / 3)]
+  );
+
+  const thresholds = Array.from(new Set([rawT1, rawT2]))
+    .filter((t) => t > min && t < max)
+    .sort((a, b) => a - b);
+
+  let candidates: FilterRangeOption[] = [];
+  if (thresholds.length === 2) {
+    const [t1, t2] = thresholds;
+    candidates = [
+      { value: `LT:${t1}`, label: `Dưới ${t1} m²` },
+      { value: `RANGE:${t1}:${t2}`, label: `Từ ${t1} m² - ${t2} m²` },
+      { value: `GT:${t2}`, label: `Trên ${t2} m²` },
+    ];
+  } else if (thresholds.length === 1) {
+    const [t1] = thresholds;
+    candidates = [
+      { value: `LT:${t1}`, label: `Dưới ${t1} m²` },
+      { value: `GTE:${t1}`, label: `Từ ${t1} m² trở lên` },
+    ];
+  } else {
+    return uniqueAreas.map((area) => ({
+      value: `EXACT:${area}`,
+      label: `${area} m²`,
+    }));
+  }
+
+  return candidates.filter((opt) =>
+    areas.some((a) => matchNumericFilter(a, opt.value))
+  );
+}
 
 // Trả về icon riêng phù hợp theo tên từng tiện ích (dùng chung cho PhongSection & ChiTietPhongClient)
 export function renderTienIchIcon(
@@ -368,21 +530,86 @@ export default function PhongSection({
     }
   };
 
-  // Danh sách tùy chọn diện tích hiển thị tương ứng theo mức giá đang chọn
-  const visibleAreaOptions = useMemo(() => {
-    const matchedArea = PRICE_TO_AREA_MAP[selectedMucGia];
-    if (!matchedArea) return ALL_AREA_OPTIONS;
-    return ALL_AREA_OPTIONS.filter((opt) => opt.value === matchedArea);
-  }, [selectedMucGia]);
+  // Toàn bộ phòng đang mở (Còn trống + Đang được cọc) từ DB
+  const publicRooms = useMemo(
+    () => (tinDangList || []).filter(isVisiblePublicRoom),
+    [tinDangList]
+  );
 
-  // Đổi mức giá -> tự động đồng bộ diện tích tương ứng
-  const handleMucGiaChange = (newMucGia: string) => {
-    onChangeMucGia(newMucGia);
-    const matchedArea = PRICE_TO_AREA_MAP[newMucGia];
-    onChangeDienTich(matchedArea ?? "ALL");
-  };
+  // Tập phòng theo nút lọc nhanh trạng thái (dùng để đếm chéo cho từng option lọc)
+  const statusScopedRooms = useMemo(() => {
+    if (selectedTrangThai === "ALL") return publicRooms;
+    return publicRooms.filter(
+      (room) => getRoomStatusDisplay(room).key === selectedTrangThai
+    );
+  }, [publicRooms, selectedTrangThai]);
 
-  // Thống kê chỉ tính phòng Còn trống và Đang được cọc (ẩn hoàn toàn Đang thuê & Bảo trì)
+  // Danh sách option Mức giá & Diện tích sinh tự động từ DB (độc lập nhau)
+  const priceOptions = useMemo(
+    () => buildPriceFilterOptions(publicRooms),
+    [publicRooms]
+  );
+
+  const areaOptions = useMemo(
+    () => buildAreaFilterOptions(publicRooms),
+    [publicRooms]
+  );
+
+  // Đếm số phòng khớp chéo cho từng Cơ sở / Mức giá / Diện tích
+  const khuMatchCounts = useMemo(() => {
+    const map = new Map<string, number>();
+    let allCount = 0;
+
+    for (const room of statusScopedRooms) {
+      if (
+        matchNumericFilter(Number(room.Gia) || 0, selectedMucGia) &&
+        matchNumericFilter(Number(room.DienTich) || 0, selectedDienTich)
+      ) {
+        allCount += 1;
+        const key = String(room.MaKhu);
+        map.set(key, (map.get(key) || 0) + 1);
+      }
+    }
+
+    return { allCount, map };
+  }, [statusScopedRooms, selectedMucGia, selectedDienTich]);
+
+  const priceMatchCounts = useMemo(() => {
+    const base = statusScopedRooms.filter(
+      (room) =>
+        (selectedKhu === "ALL" || String(room.MaKhu) === selectedKhu) &&
+        matchNumericFilter(Number(room.DienTich) || 0, selectedDienTich)
+    );
+    const map = new Map<string, number>();
+    for (const opt of priceOptions) {
+      map.set(
+        opt.value,
+        base.filter((r) => matchNumericFilter(Number(r.Gia) || 0, opt.value))
+          .length
+      );
+    }
+    return { allCount: base.length, map };
+  }, [statusScopedRooms, selectedKhu, selectedDienTich, priceOptions]);
+
+  const areaMatchCounts = useMemo(() => {
+    const base = statusScopedRooms.filter(
+      (room) =>
+        (selectedKhu === "ALL" || String(room.MaKhu) === selectedKhu) &&
+        matchNumericFilter(Number(room.Gia) || 0, selectedMucGia)
+    );
+    const map = new Map<string, number>();
+    for (const opt of areaOptions) {
+      map.set(
+        opt.value,
+        base.filter((r) =>
+          matchNumericFilter(Number(r.DienTich) || 0, opt.value)
+        ).length
+      );
+    }
+    return { allCount: base.length, map };
+  }, [statusScopedRooms, selectedKhu, selectedMucGia, areaOptions]);
+
+  // Thống kê chỉ tính phòng Còn trống và Đang được cọc
   const roomCounts = useMemo(() => {
     const counts = {
       total: 0,
@@ -390,7 +617,7 @@ export default function PhongSection({
       DaDatCoc: 0,
     };
 
-    (tinDangList || []).forEach((room) => {
+    publicRooms.forEach((room) => {
       const st = getRoomStatusDisplay(room);
       if (st.key === "Trong") {
         counts.Trong += 1;
@@ -402,14 +629,33 @@ export default function PhongSection({
     });
 
     return counts;
-  }, [tinDangList]);
+  }, [publicRooms]);
 
-  // Chỉ giữ phòng Còn trống & Đang được cọc, sắp xếp: Còn trống -> Đang được cọc
+  // Lọc chính xác theo đủ 4 tiêu chí độc lập (Khu + Giá + Diện tích + Trạng thái)
   const displayRooms = useMemo(() => {
-    const list = (filteredTinDangList || []).filter((room) => {
+    const sourceList =
+      filteredTinDangList && filteredTinDangList.length > 0
+        ? filteredTinDangList
+        : tinDangList || [];
+
+    const list = sourceList.filter((room) => {
       if (!isVisiblePublicRoom(room)) return false;
-      if (selectedTrangThai === "ALL") return true;
-      return getRoomStatusDisplay(room).key === selectedTrangThai;
+      if (
+        selectedTrangThai !== "ALL" &&
+        getRoomStatusDisplay(room).key !== selectedTrangThai
+      ) {
+        return false;
+      }
+      if (selectedKhu !== "ALL" && String(room.MaKhu) !== selectedKhu) {
+        return false;
+      }
+      if (!matchNumericFilter(Number(room.Gia) || 0, selectedMucGia)) {
+        return false;
+      }
+      if (!matchNumericFilter(Number(room.DienTich) || 0, selectedDienTich)) {
+        return false;
+      }
+      return true;
     });
 
     return [...list].sort((a, b) => {
@@ -421,7 +667,14 @@ export default function PhongSection({
       }
       return Number(a.MaPhong) - Number(b.MaPhong);
     });
-  }, [filteredTinDangList, selectedTrangThai]);
+  }, [
+    filteredTinDangList,
+    tinDangList,
+    selectedTrangThai,
+    selectedKhu,
+    selectedMucGia,
+    selectedDienTich,
+  ]);
 
   const handleResetAll = () => {
     setSelectedTrangThai("ALL");
@@ -501,7 +754,7 @@ export default function PhongSection({
         </div>
       </div>
 
-      {/* Bộ lọc đa tiêu chí */}
+      {/* Bộ lọc đa tiêu chí độc lập & sinh động theo dữ liệu DB */}
       <div className="bg-white p-4 sm:p-5 rounded-2xl border border-slate-200 shadow-2xs grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
         <div>
           <label className="flex items-center gap-1.5 text-[11px] font-bold text-slate-500 uppercase mb-1">
@@ -513,12 +766,17 @@ export default function PhongSection({
             onChange={(e) => onChangeKhu(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
-            <option value="ALL">Tất cả cơ sở ({khuTroList.length})</option>
-            {khuTroList.map((khu) => (
-              <option key={khu.MaKhu} value={String(khu.MaKhu)}>
-                {khu.TenKhu}
-              </option>
-            ))}
+            <option value="ALL">
+              Tất cả cơ sở ({khuMatchCounts.allCount} phòng)
+            </option>
+            {khuTroList.map((khu) => {
+              const count = khuMatchCounts.map.get(String(khu.MaKhu)) || 0;
+              return (
+                <option key={khu.MaKhu} value={String(khu.MaKhu)}>
+                  {khu.TenKhu} ({count} phòng)
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -529,13 +787,20 @@ export default function PhongSection({
           </label>
           <select
             value={selectedMucGia}
-            onChange={(e) => handleMucGiaChange(e.target.value)}
+            onChange={(e) => onChangeMucGia(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
-            <option value="ALL">Tất cả mức giá</option>
-            <option value="DUOI_25">Dưới 2.500.000 đ</option>
-            <option value="TU_25_DEN_40">Từ 2.500.000 - 4.000.000 đ</option>
-            <option value="TREN_40">Trên 4.000.000 đ</option>
+            <option value="ALL">
+              Tất cả mức giá ({priceMatchCounts.allCount} phòng)
+            </option>
+            {priceOptions.map((opt) => {
+              const count = priceMatchCounts.map.get(opt.value) || 0;
+              return (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label} ({count} phòng)
+                </option>
+              );
+            })}
           </select>
         </div>
 
@@ -545,15 +810,21 @@ export default function PhongSection({
             <span>Diện tích phòng</span>
           </label>
           <select
-            value={PRICE_TO_AREA_MAP[selectedMucGia] || selectedDienTich}
+            value={selectedDienTich}
             onChange={(e) => onChangeDienTich(e.target.value)}
             className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
           >
-            {visibleAreaOptions.map((opt) => (
-              <option key={opt.value} value={opt.value}>
-                {opt.label}
-              </option>
-            ))}
+            <option value="ALL">
+              Tất cả diện tích ({areaMatchCounts.allCount} phòng)
+            </option>
+            {areaOptions.map((opt) => {
+              const count = areaMatchCounts.map.get(opt.value) || 0;
+              return (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label} ({count} phòng)
+                </option>
+              );
+            })}
           </select>
         </div>
 
