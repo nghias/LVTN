@@ -560,7 +560,7 @@ export default function ChuTroTamTruPage() {
                                         : "Xử lý & Lịch sử"
                                     : "Xem lịch sử"}
                                 </Link>
-                                {item.DaHuyTamTru ? '' :<Link
+                                {!item.CanHuyTamTru && !item.HopDongDangHieuLuc ? '' :<Link
                                   href={`/chuTro/tamTru/${item.MaCTHDT}`}
                                   className= "rounded-xl px-3.5 py-1.5 text-xs font-bold no-underline transition border border-teal-300 bg-[#00FFCC] text-slate-900 hover:bg-[#00e6b8]"
                                 >
