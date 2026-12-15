@@ -117,7 +117,7 @@ export default function ChuTroTamTruPage() {
 
   const handleDelete = async (item: TamTruItem) => {
     if (item.MaHSTT == null) return;
-    const res = await tamTruService.delete(item.MaHSTT);
+    await tamTruService.delete(item.MaHSTT);
   };
 
   const copyText = (label: string, val?: string) => {
