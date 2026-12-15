@@ -69,7 +69,8 @@ try {
 
 const PAYOS_BASE_URL = "https://api-merchant.payos.vn/v2/payment-requests";
 const QR_EXPIRE_MINUTES = 15;
-const HOLD_HOURS = Number(process.env.BOOKING_HOLD_HOURS || 48);
+const MAX_HOLD_DAYS = 7;
+const HOLD_HOURS = Number(process.env.BOOKING_HOLD_HOURS || MAX_HOLD_DAYS * 24);
 const DEPOSIT_RATE = 0.15; // Đặt cọc cố định 15% giá trị phòng
 const CLIENT_URL = (
   process.env.CLIENT_URL ||
@@ -223,6 +224,46 @@ function normalizeMySQLDateTime(rawDate) {
   )} ${pad(parsed.getHours())}:${pad(parsed.getMinutes())}:${pad(
     parsed.getSeconds(),
   )}`;
+}
+
+// Lấy thời gian hiện tại theo đồng hồ Việt Nam (tránh lệch múi giờ khi server chạy UTC)
+function getVietnamNow() {
+  const formatter = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hour12: false,
+  });
+  const parts = Object.fromEntries(
+    formatter.formatToParts(new Date()).map((p) => [p.type, p.value]),
+  );
+  return new Date(
+    Number(parts.year),
+    Number(parts.month) - 1,
+    Number(parts.day),
+    Number(parts.hour === "24" ? 0 : parts.hour),
+    Number(parts.minute),
+    Number(parts.second),
+  );
+}
+
+function parseMySQLDateTime(mysqlDateTime) {
+  const match = String(mysqlDateTime || "").match(
+    /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/,
+  );
+  if (!match) return null;
+  return new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+    Number(match[4]),
+    Number(match[5]),
+    Number(match[6]),
+  );
 }
 
 function extractCurrentMaND(req) {
@@ -768,10 +809,28 @@ const DatPhongController = {
       }
 
       const ngayHenXemMySQL = normalizeMySQLDateTime(NgayHenXem);
-      if (!ngayHenXemMySQL) {
+      const ngayHenDate = parseMySQLDateTime(ngayHenXemMySQL);
+      if (!ngayHenXemMySQL || !ngayHenDate) {
         return res.status(400).json({
           success: false,
           message: "Thời gian hẹn xem phòng không hợp lệ.",
+        });
+      }
+
+      const vnNow = getVietnamNow();
+      const maxAllowedVisit = new Date(
+        vnNow.getFullYear(),
+        vnNow.getMonth(),
+        vnNow.getDate() + MAX_HOLD_DAYS,
+        23,
+        59,
+        59,
+        999,
+      );
+      if (ngayHenDate < vnNow || ngayHenDate > maxAllowedVisit) {
+        return res.status(400).json({
+          success: false,
+          message: `Thời gian hẹn xem phòng phải từ thời điểm hiện tại và trong tối đa ${MAX_HOLD_DAYS} ngày kể từ ngày đặt cọc.`,
         });
       }
 
@@ -1228,6 +1287,7 @@ const DatPhongController = {
           "DaDatCoc",
           "DaHoanCoc_ChotThue",
           "DaHoanCoc_KhongThue",
+          "QuaHanMatCoc",
           "TrungLapCanHoan",
         ].includes(booking.TrangThai);
         return res.status(200).json({
@@ -1591,6 +1651,8 @@ const DatPhongController = {
         });
       }
 
+      const wasOverdue = existing.TrangThai === "QuaHanMatCoc";
+
       const result = await DatPhongModel.confirmRefundTransaction({
         maDP,
         ketQua,
@@ -1634,14 +1696,19 @@ const DatPhongController = {
 
       await dispatchBookingEmail("REFUND", updatedBooking);
 
+      const successMessage = wasOverdue
+        ? ketQua === "ChotThue"
+          ? "Đã xác nhận hoàn cọc bổ sung (Chốt thuê) và giữ trạng thái phòng để lập hợp đồng thuê."
+          : "Đã xác nhận hoàn cọc bổ sung 100% cho đơn quá hạn giữ phòng."
+        : ketQua === "ChotThue"
+          ? "Đã xác nhận hoàn cọc và giữ trạng thái phòng để lập hợp đồng thuê."
+          : ketQua === "KhongThue"
+            ? "Đã xác nhận hoàn cọc và mở lại phòng về trạng thái Trống."
+            : "Đã xác nhận hoàn cọc 100% cho đơn trùng lặp.";
+
       return res.status(200).json({
         success: true,
-        message:
-          ketQua === "ChotThue"
-            ? "Đã xác nhận hoàn cọc và giữ trạng thái phòng để lập hợp đồng thuê."
-            : ketQua === "KhongThue"
-              ? "Đã xác nhận hoàn cọc và mở lại phòng về trạng thái Trống."
-              : "Đã xác nhận hoàn cọc 100% cho đơn trùng lặp.",
+        message: successMessage,
         data: {
           ...updatedBooking,
           SoTienCoc: Number(updatedBooking.SoTienCoc) || 0,

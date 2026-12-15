@@ -7,12 +7,41 @@ const { emitThongBaoMoi, getIO } = require('../services/socket.service');
 let isRunning = false;
 let scheduledTask = null;
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function formatVND(amount) {
   return `${Math.round(Number(amount || 0)).toLocaleString('vi-VN')}đ`;
 }
 
+function formatDateTimeVN(raw) {
+  if (!raw) return '';
+  if (typeof raw === 'string') {
+    const match = raw
+      .trim()
+      .match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})/);
+    if (match && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(raw)) {
+      const [, yyyy, mm, dd, hh, min] = match;
+      return `${hh}:${min} ${dd}/${mm}/${yyyy}`;
+    }
+  }
+  const d = new Date(raw);
+  if (Number.isNaN(d.getTime())) return String(raw);
+  return d.toLocaleString('vi-VN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Ho_Chi_Minh',
+  });
+}
+
+function isValidEmail(value) {
+  return EMAIL_REGEX.test(String(value || '').trim());
+}
+
 /**
- * Hàm quét & xử lý các đơn đặt phòng quá hạn (QR quá 15p & đơn giữ phòng quá hạn)
+ * Hàm quét & xử lý các đơn đặt phòng quá hạn (QR quá 15p & đơn giữ phòng quá hạn 7 ngày)
  */
 async function runDatPhongCleanup(io = null) {
   if (isRunning) {
@@ -33,31 +62,34 @@ async function runDatPhongCleanup(io = null) {
 
     if (cancelledQrCount > 0 || expiredList.length > 0) {
       console.log(
-        `[DatPhong Cron] Đã hủy ${cancelledQrCount} đơn QR quá hạn 15p | Chuyển quá hạn mất cọc & mở lại phòng cho ${expiredList.length} đơn.`
+        `[DatPhong Cron] Đã hủy ${cancelledQrCount} đơn QR quá hạn 15p | Chuyển quá hạn giữ phòng (chờ hoàn cọc) & mở lại phòng trống cho ${expiredList.length} đơn.`
       );
     }
 
+    const activeIO = io || (typeof getIO === 'function' ? getIO() : null);
 
     for (const item of expiredList) {
-      // 1. Tạo thông báo nội bộ (MaLTB = 6, gửi Chủ trọ + Quản lý khu)
+      const formattedDeadline = formatDateTimeVN(item.ThoiGianHetHanGiu);
+
+      // 1. Tạo thông báo nội bộ (MaLTB = 6) gửi trực tiếp cho Quản lý khu + Chủ trọ
       try {
-        const tieuDe = `[Hết hạn giữ phòng] Phòng ${item.TenPhong} - ${item.TenKhu} (${item.MaTraCuu})`;
-        const noiDung = `Đơn đặt cọc ${item.MaTraCuu} của khách ${item.HoTenKhach} (${
-          item.SDT
+        const tieuDe = `[Quá hạn giữ phòng - Cần xác nhận hoàn cọc] Phòng ${item.TenPhong} - ${item.TenKhu} (${item.MaTraCuu})`;
+        const noiDung = `Đơn đặt cọc ${item.MaTraCuu} của khách ${item.HoTenKhach} (SĐT: ${
+          item.SDT || '—'
         }, cọc ${formatVND(item.SoTienCoc)}) cho phòng ${item.TenPhong} (${
           item.TenKhu
-        }) đã quá hạn giữ chỗ${
-          item.ThoiGianHetHanGiu ? ` lúc ${item.ThoiGianHetHanGiu}` : ''
-        }. Hệ thống đã chuyển sang QuaHanMatCoc và mở lại phòng về trạng thái Trống.`;
+        }) đã quá thời hạn giữ phòng${
+          formattedDeadline ? ` lúc ${formattedDeadline}` : ''
+        }. Hệ thống đã mở lại phòng về trạng thái Trống. Vui lòng liên hệ hoàn 100% cọc cho khách hoặc vào mục Quản lý Đặt phòng để bấm xác nhận bổ sung nếu bạn đã hoàn cọc trước đó.`;
 
         let maTB = null;
         let dsNguoiNhan = Array.from(
           new Set([1, ...(item.MaQuanLyKhu ? [Number(item.MaQuanLyKhu)] : [])])
         );
 
-        // Gọi đúng hàm tạo thông báo hiện có trong DatPhongModel
         if (typeof DatPhongModel.createBookingNotification === 'function') {
           const noti = await DatPhongModel.createBookingNotification({
+            maLTB: 6,
             maQuanLyKhu: item.MaQuanLyKhu,
             tieuDe,
             noiDung,
@@ -66,7 +98,9 @@ async function runDatPhongCleanup(io = null) {
           if (Array.isArray(noti?.dsNguoiNhan) && noti.dsNguoiNhan.length > 0) {
             dsNguoiNhan = noti.dsNguoiNhan;
           }
-        } else if (typeof DatPhongModel.createInternalNotification === 'function') {
+        } else if (
+          typeof DatPhongModel.createInternalNotification === 'function'
+        ) {
           maTB = await DatPhongModel.createInternalNotification({
             maLTB: 6,
             maQuanLyKhu: item.MaQuanLyKhu,
@@ -75,9 +109,9 @@ async function runDatPhongCleanup(io = null) {
           });
         }
 
-        // 2. Đẩy thông báo realtime qua Socket.io
-        if (dsNguoiNhan.length > 0 && typeof emitThongBaoMoi === 'function') {
-          emitThongBaoMoi(dsNguoiNhan, {
+        // 2. Đẩy thông báo realtime qua Socket.io cho Quản lý khu & Chủ trọ
+        if (maTB && dsNguoiNhan.length > 0) {
+          const socketPayload = {
             MaTB: maTB,
             MaTBGoc: null,
             NDGui: 1,
@@ -89,7 +123,16 @@ async function runDatPhongCleanup(io = null) {
             NoiDung: noiDung,
             NgayGui: new Date().toISOString(),
             TrangThai: 'ChuaDoc',
-          });
+          };
+
+          if (typeof emitThongBaoMoi === 'function') {
+            emitThongBaoMoi(dsNguoiNhan, socketPayload);
+          } else if (activeIO) {
+            dsNguoiNhan.forEach((ndId) => {
+              activeIO.to(`user_${ndId}`).emit('NEW_NOTIFICATION', socketPayload);
+              activeIO.to(`user_${ndId}`).emit('thong_bao_moi', socketPayload);
+            });
+          }
         }
       } catch (notiErr) {
         console.error(
@@ -98,13 +141,31 @@ async function runDatPhongCleanup(io = null) {
         );
       }
 
-      // 3. Gửi Email thông báo hết hạn cho khách
-      if (item.Email && typeof MailUtil.sendBookingExpiredEmail === 'function') {
+      // 3. Gửi Email thông báo quá hạn + hướng dẫn liên hệ quản lý nhận lại 100% cọc cho khách
+      if (
+        isValidEmail(item.Email) &&
+        typeof MailUtil.sendBookingExpiredEmail === 'function'
+      ) {
         try {
           await MailUtil.sendBookingExpiredEmail(item);
         } catch (mailErr) {
           console.error(
-            `[DatPhong Cron] Lỗi gửi email quá hạn cho ${item.MaTraCuu}:`,
+            `[DatPhong Cron] Lỗi gửi email quá hạn cho khách (${item.MaTraCuu}):`,
+            mailErr.message
+          );
+        }
+      }
+
+      // 4. Gửi thêm Email nhắc việc cho Quản lý khu phụ trách phòng đó
+      if (
+        isValidEmail(item.EmailQuanLy) &&
+        typeof MailUtil.sendManagerBookingExpiredEmail === 'function'
+      ) {
+        try {
+          await MailUtil.sendManagerBookingExpiredEmail(item);
+        } catch (mailErr) {
+          console.error(
+            `[DatPhong Cron] Lỗi gửi email nhắc Quản lý khu (${item.MaTraCuu}):`,
             mailErr.message
           );
         }
@@ -119,7 +180,6 @@ async function runDatPhongCleanup(io = null) {
     isRunning = false;
   }
 }
-
 
 function startDatPhongCron(io = null) {
   if (scheduledTask) {
@@ -141,7 +201,9 @@ function startDatPhongCron(io = null) {
     runDatPhongCleanup(io);
   }, 10000);
 
-  console.log(`[DatPhong Cron] Đã khởi động tác vụ tự động (lịch: ${cronExpr}).`);
+  console.log(
+    `[DatPhong Cron] Đã khởi động tác vụ tự động (lịch: ${cronExpr}).`
+  );
   return scheduledTask;
 }
 

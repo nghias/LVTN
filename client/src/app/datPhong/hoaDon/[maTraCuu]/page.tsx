@@ -110,7 +110,7 @@ const STATUS_META: Record<
   DaDatCoc: {
     label: 'Đã đặt cọc — Đang giữ phòng',
     badgeClass: 'bg-white/95 text-teal-900 border-teal-400 shadow-2xs',
-    note: 'Phòng đang được giữ chỗ riêng cho bạn. Vui lòng mang mã biên lai này khi đến xem phòng để được hoàn 100% tiền cọc.',
+    note: 'Phòng đang được giữ chỗ riêng cho bạn. Vui lòng mang mã biên lai này khi đến xem phòng để được hoàn 100% tiền cọc. Nếu quá thời hạn giữ phòng (7 ngày), phòng sẽ được mở lại trống và bạn vẫn có thể liên hệ quản lý cơ sở để nhận lại 100% tiền cọc.',
   },
   DaHoanCoc_ChotThue: {
     label: 'Đã hoàn cọc — Chốt thuê phòng',
@@ -128,9 +128,9 @@ const STATUS_META: Record<
     note: 'Phòng đã được khách khác thanh toán ngay trước đó vài giây. Quản lý cơ sở sẽ liên hệ hoàn lại 100% số tiền cọc cho bạn.',
   },
   QuaHanMatCoc: {
-    label: 'Quá hạn giữ chỗ (Mất cọc)',
-    badgeClass: 'bg-white/90 text-slate-700 border-slate-300 shadow-2xs',
-    note: 'Đơn đã quá thời hạn giữ phòng mà khách không đến xem phòng.',
+    label: 'Quá hạn giữ phòng — Chờ hoàn 100% cọc',
+    badgeClass: 'bg-amber-50 text-amber-800 border-amber-300 shadow-2xs',
+    note: 'Đơn đã quá thời hạn giữ phòng (7 ngày) và hệ thống đã mở lại phòng về trạng thái trống. Khoản tiền đặt cọc của bạn vẫn được hoàn lại 100% — vui lòng liên hệ trực tiếp Quản lý cơ sở bên dưới để nhận lại cọc (hoặc nhắc quản lý xác nhận trên hệ thống nếu bạn đã nhận lại cọc trước đó).',
   },
   DaHuy: {
     label: 'Đã hủy (Quá hạn QR)',
@@ -227,6 +227,7 @@ function HoaDonDatCocContent() {
   const managerPhone = getSafePhone(booking?.SDTQuanLy);
   const managerEmail = getSafeEmail(booking?.EmailQuanLy);
   const cleanManagerPhone = getCleanDialPhone(booking?.SDTQuanLy);
+  const isOverduePendingRefund = booking?.TrangThai === 'QuaHanMatCoc';
   const confirmedTransactions = (booking?.LichSuGiaoDich || []).filter(
     (gd) => gd.TrangThai === 'ThanhCong'
   );
@@ -238,6 +239,7 @@ function HoaDonDatCocContent() {
   const handleDownloadInvoice = () => {
     if (!booking) return;
     const status = STATUS_META[booking.TrangThai];
+    const isOverdue = booking.TrangThai === 'QuaHanMatCoc';
     const txRowsHtml = confirmedTransactions
       .map(
         (gd) => `
@@ -250,6 +252,23 @@ function HoaDonDatCocContent() {
       )
       .join('');
 
+    const refundBoxHtml = booking.ThoiGianHoanCoc
+      ? `<div class="refund-box">
+          <h3>Thông tin xác nhận hoàn cọc</h3>
+          <p>Số tiền đã hoàn: <b>${escapeHtml(formatVND(booking.SoTienHoan))}</b> (${
+            booking.PhuongThucHoan === 'ChuyenKhoan' ? 'Chuyển khoản' : 'Tiền mặt'
+          })</p>
+          <p>Thời gian hoàn: <b>${escapeHtml(formatDateTimeVN(booking.ThoiGianHoanCoc))}</b> • Người xử lý: <b>${escapeHtml(
+            booking.TenNguoiXuLy || 'Quản lý'
+          )}</b></p>
+          ${
+            booking.GhiChuHoanCoc
+              ? `<p>Ghi chú: ${escapeHtml(booking.GhiChuHoanCoc)}</p>`
+              : ''
+          }
+        </div>`
+      : '';
+
     const htmlContent = `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -261,9 +280,9 @@ function HoaDonDatCocContent() {
     .header { background: #00ffcc; color: #0f172a; padding: 24px 28px; border-bottom: 1px solid #5eead4; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
     h1 { margin: 0 0 6px; font-size: 24px; font-weight: 700; letter-spacing: -0.025em; color: #0f172a; }
     .sub { margin: 0; font-size: 13px; color: #1e293b; }
-    .badge { background: #ffffff; color: #0f766e; border: 1px solid #2dd4bf; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: bold; white-space: nowrap; }
+    .badge { background: ${isOverdue ? '#fffbeb' : '#ffffff'}; color: ${isOverdue ? '#92400e' : '#0f766e'}; border: 1px solid ${isOverdue ? '#fcd34d' : '#2dd4bf'}; padding: 6px 14px; border-radius: 999px; font-size: 12px; font-weight: bold; white-space: nowrap; }
     .body { padding: 28px; }
-    .note { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px; font-size: 13px; color: #334155; margin-bottom: 20px; }
+    .note { background: ${isOverdue ? '#fffbeb' : '#f0fdfa'}; border: 1px solid ${isOverdue ? '#fcd34d' : '#99f6e4'}; border-radius: 12px; padding: 14px 16px; font-size: 13px; color: ${isOverdue ? '#78350f' : '#334155'}; margin-bottom: 20px; line-height: 1.55; }
     .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-bottom: 20px; }
     .card { border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; font-size: 13px; }
     .card h2 { margin: 0 0 12px; font-size: 11px; text-transform: uppercase; color: #0f766e; letter-spacing: 0.5px; }
@@ -274,6 +293,9 @@ function HoaDonDatCocContent() {
     td.val { text-align: right; font-weight: bold; }
     tr.total td { background: rgba(0, 255, 204, 0.25); font-size: 15px; color: #0f172a; border-top: 1px solid #5eead4; }
     tr.total td.val { color: #0f766e; font-size: 18px; }
+    .refund-box { margin-top: 20px; background: #ecfdf5; border: 1px solid #a7f3d0; border-radius: 12px; padding: 14px 16px; font-size: 13px; color: #065f46; }
+    .refund-box h3 { margin: 0 0 6px; font-size: 13px; color: #064e3b; }
+    .refund-box p { margin: 4px 0; }
     .footer { margin-top: 20px; padding-top: 14px; border-top: 1px dashed #cbd5e1; display: flex; justify-content: space-between; font-size: 12px; color: #64748b; }
     @media print { body { background: #fff; padding: 0; } .sheet { border: none; max-width: 100%; } }
   </style>
@@ -326,6 +348,7 @@ function HoaDonDatCocContent() {
         ${txRowsHtml}
         <tr class="total"><td><b>SỐ TIỀN ĐÃ ĐẶT CỌC</b></td><td class="val">${escapeHtml(formatVND(actualDepositDisplay))}</td></tr>
       </table>
+      ${refundBoxHtml}
       <div class="footer">
         <span>Biên lai điện tử có giá trị đối soát trực tiếp tại cơ sở Xóm Trọ.</span>
         <span>Ngày tạo đơn: ${escapeHtml(formatDateTimeVN(booking.ThoiGianTao))}</span>
@@ -455,7 +478,13 @@ function HoaDonDatCocContent() {
             </div>
 
             <div className="p-6 sm:p-8 space-y-6">
-              <div className="rounded-2xl border border-teal-200 bg-[#00FFCC]/10 px-5 py-3.5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+              <div
+                className={`rounded-2xl border px-5 py-3.5 text-xs sm:text-sm leading-relaxed ${
+                  isOverduePendingRefund
+                    ? 'border-amber-300 bg-amber-50 text-amber-950'
+                    : 'border-teal-200 bg-[#00FFCC]/10 text-slate-700'
+                }`}
+              >
                 {statusMeta.note}
               </div>
 
@@ -513,10 +542,22 @@ function HoaDonDatCocContent() {
               </div>
 
               {/* Khối thông tin liên hệ quản lý */}
-              <div className="rounded-2xl border border-teal-200 bg-[#00FFCC]/15 p-5 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-4">
+              <div
+                className={`rounded-2xl border p-5 text-xs sm:text-sm flex flex-wrap items-center justify-between gap-4 ${
+                  isOverduePendingRefund
+                    ? 'border-amber-300 bg-amber-50/80'
+                    : 'border-teal-200 bg-[#00FFCC]/15'
+                }`}
+              >
                 <div className="space-y-1">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-teal-900">
-                    Thông tin liên hệ Quản lý cơ sở hỗ trợ &amp; giải quyết
+                  <p
+                    className={`text-[11px] font-bold uppercase tracking-wider ${
+                      isOverduePendingRefund ? 'text-amber-900' : 'text-teal-900'
+                    }`}
+                  >
+                    {isOverduePendingRefund
+                      ? 'Vui lòng liên hệ Quản lý cơ sở để nhận lại 100% tiền cọc'
+                      : 'Thông tin liên hệ Quản lý cơ sở hỗ trợ & giải quyết'}
                   </p>
                   <p className="text-slate-900">
                     Quản lý: <b>{booking.TenQuanLy || 'Ban quản lý'}</b> • SĐT:{' '}

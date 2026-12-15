@@ -42,6 +42,14 @@ function formatDateTimeVN(raw) {
   });
 }
 
+function normalizeDialDigits(phone) {
+  let digits = String(phone || "").replace(/[^\d]/g, "");
+  if (digits.startsWith("84") && digits.length === 11) {
+    digits = `0${digits.slice(2)}`;
+  }
+  return digits;
+}
+
 /**
  * Khung HTML chuẩn hỗ trợ cả Light Mode & Dark Mode (Gmail Android/iOS, Apple Mail, Outlook)
  */
@@ -127,6 +135,11 @@ function wrapEmailDocument({
         background-color: #0f2926 !important;
         border-color: #115e59 !important;
         color: #e2e8f0 !important;
+      }
+      .email-warn-box {
+        background-color: #2b2111 !important;
+        border-color: #92400e !important;
+        color: #fde68a !important;
       }
       .email-note-box {
         background-color: #1e293b !important;
@@ -304,8 +317,10 @@ const sendBookingReceiptEmail = async (booking) => {
     receiptUrl,
   } = booking;
 
+  if (!Email) return null;
+
   const diaChiHienThi = DiaChiKhu || DiaChi || "";
-  const cleanPhone = String(SDTQuanLy || "").replace(/[^\d]/g, "");
+  const cleanPhone = normalizeDialDigits(SDTQuanLy);
 
   const bodyHtml = `
     <p style="margin-top: 0;">Xin chào <strong>${escapeHtml(HoTenKhach)}</strong>,</p>
@@ -380,7 +395,7 @@ const sendBookingReceiptEmail = async (booking) => {
     </div>
 
     <div class="email-note-box" style="background-color: #f8fafc; border-left: 4px solid #0d9488; padding: 12px 14px; font-size: 13px; color: #334155; margin-bottom: 20px;">
-      <strong>Lưu ý hoàn cọc 100%:</strong> Khi đến xem phòng đúng hẹn, vui lòng xuất trình mã <strong>${escapeHtml(MaTraCuu)}</strong> để quản lý hoàn lại <strong>100% tiền cọc</strong> (kể cả khi bạn không thuê).
+      <strong>Lưu ý hoàn cọc 100%:</strong> Khi đến xem phòng, vui lòng xuất trình mã <strong>${escapeHtml(MaTraCuu)}</strong> để quản lý hoàn lại <strong>100% tiền cọc</strong> (kể cả khi bạn không thuê). Sau thời hạn giữ phòng (7 ngày), phòng sẽ được mở lại trống và bạn vẫn có thể liên hệ Quản lý cơ sở để nhận lại 100% tiền cọc.
     </div>
 
     ${
@@ -432,6 +447,8 @@ const sendBookingDuplicateEmail = async (booking) => {
     SDTQuanLy,
     receiptUrl,
   } = booking;
+
+  if (!Email) return null;
 
   const bodyHtml = `
     <p style="margin-top: 0;">Xin chào <strong>${escapeHtml(HoTenKhach)}</strong>,</p>
@@ -491,6 +508,8 @@ const sendBookingRefundEmail = async (booking) => {
     TenNguoiXuLy,
     receiptUrl,
   } = booking;
+
+  if (!Email) return null;
 
   const isChotThue = TrangThai === "DaHoanCoc_ChotThue";
   const methodLabel =
@@ -565,7 +584,7 @@ const sendBookingRefundEmail = async (booking) => {
 };
 
 /**
- * 5. Email thông báo đơn giữ phòng đã quá hạn (Cron Job kích hoạt)
+ * 5. Email thông báo hết hạn giữ phòng (Hoàn 100% cọc - liên hệ Quản lý)
  */
 const sendBookingExpiredEmail = async (booking) => {
   const {
@@ -576,32 +595,60 @@ const sendBookingExpiredEmail = async (booking) => {
     TenKhu,
     SoTienCoc,
     ThoiGianHetHanGiu,
+    TenQuanLy,
+    SDTQuanLy,
+    EmailQuanLy,
   } = booking;
+
   if (!Email) return null;
+
+  const cleanPhone = normalizeDialDigits(SDTQuanLy);
 
   const bodyHtml = `
     <p style="margin-top: 0;">Xin chào <strong>${escapeHtml(HoTenKhach)}</strong>,</p>
     <p>
       Đơn đặt cọc giữ chỗ <strong>${escapeHtml(MaTraCuu)}</strong> cho phòng
-      <strong>${escapeHtml(TenPhong)} (${escapeHtml(TenKhu)})</strong> đã quá thời hạn giữ phòng
+      <strong>${escapeHtml(TenPhong)} (${escapeHtml(TenKhu)})</strong> đã quá thời hạn giữ phòng 7 ngày
       (<strong>${escapeHtml(formatDateTimeVN(ThoiGianHetHanGiu))}</strong>).
     </p>
     <p>
-      Theo quy định đặt cọc giữ chỗ, hệ thống đã tự động chuyển trạng thái đơn sang
-      <strong>Quá hạn mất cọc</strong> (${escapeHtml(formatVND(SoTienCoc))}) và mở lại phòng
-      <strong>${escapeHtml(TenPhong)}</strong> về trạng thái <strong>Trống</strong>.
+      Hệ thống đã tự động mở lại phòng <strong>${escapeHtml(TenPhong)}</strong> về trạng thái
+      <strong>Trống</strong>. Tuy nhiên, khoản tiền đặt cọc
+      <strong>${escapeHtml(formatVND(SoTienCoc))}</strong> của bạn
+      <strong>vẫn sẽ được hoàn lại 100%</strong>.
     </p>
+
+    <div class="email-info-box" style="background-color: #f0fdfa; border: 1px solid #99f6e4; border-radius: 12px; padding: 14px 16px; margin: 18px 0; font-size: 13px; color: #1e293b;">
+      <p class="email-accent-text" style="margin: 0 0 6px 0; font-weight: bold; color: #0f766e; text-transform: uppercase; font-size: 11px;">
+        Vui lòng liên hệ Quản lý phòng để nhận lại tiền cọc
+      </p>
+      <p style="margin: 4px 0;">Quản lý phụ trách: <strong>${escapeHtml(TenQuanLy || "Quản lý cơ sở")}</strong></p>
+      <p style="margin: 4px 0;">
+        Số điện thoại:
+        ${
+          cleanPhone
+            ? `<a href="tel:${escapeHtml(cleanPhone)}" class="email-accent-text" style="color: #0f766e; font-weight: bold; text-decoration: none;">${escapeHtml(SDTQuanLy)}</a>
+               &nbsp;|&nbsp; <a href="https://zalo.me/${escapeHtml(cleanPhone)}" target="_blank" style="color: #0284c7; font-weight: bold; text-decoration: none;">Nhắn Zalo</a>`
+            : `<strong>${escapeHtml(SDTQuanLy || "Đang cập nhật")}</strong>`
+        }
+      </p>
+      ${
+        EmailQuanLy
+          ? `<p style="margin: 4px 0;">Email quản lý: <a href="mailto:${escapeHtml(EmailQuanLy)}" class="email-accent-text" style="color: #0f766e; font-weight: bold; text-decoration: none;">${escapeHtml(EmailQuanLy)}</a></p>`
+          : ""
+      }
+    </div>
+
     <p class="email-muted" style="font-size: 13px; color: #64748b; margin-bottom: 0;">
-      Nếu có sự cố nhầm lẫn hoặc bạn đã đến xem phòng trước thời điểm trên, vui lòng liên hệ trực tiếp quản lý cơ sở để được hỗ trợ kiểm tra.
+      Nếu bạn đã đến xem phòng và đã nhận lại tiền cọc từ quản lý trước thời điểm trên, vui lòng bỏ qua thông báo này hoặc nhắc quản lý xác nhận hoàn cọc trên hệ thống.
     </p>
   `;
 
   const html = wrapEmailDocument({
-    title: `Thông báo hết hạn giữ phòng ${TenPhong}`,
-    maxWidth: 580,
-    borderColor: "#cbd5e1",
+    title: `Thông báo hết hạn giữ phòng ${TenPhong} - Hướng dẫn nhận lại cọc`,
+    maxWidth: 600,
     headerBg: "#334155",
-    accentBorder: "#94a3b8",
+    accentBorder: "#14b8a6",
     eyebrow: "HỆ THỐNG NHÀ TRỌ XÓM TRỌ",
     eyebrowColor: "#cbd5e1",
     heading: `THÔNG BÁO HẾT HẠN GIỮ PHÒNG ${escapeHtml(TenPhong)}`,
@@ -611,7 +658,70 @@ const sendBookingExpiredEmail = async (booking) => {
   return sendEmail({
     to: Email,
     toName: HoTenKhach,
-    subject: `[Xóm Trọ] Đơn đặt cọc ${MaTraCuu} (${TenPhong}) đã hết hạn giữ chỗ`,
+    subject: `[Xóm Trọ] Hết hạn giữ phòng ${TenPhong} (${MaTraCuu}) — Hướng dẫn nhận lại tiền cọc`,
+    html,
+  });
+};
+
+/**
+ * 6. Email thông báo cho Quản lý khu khi có đơn đặt cọc quá hạn giữ phòng
+ */
+const sendManagerBookingExpiredEmail = async (booking) => {
+  const {
+    EmailQuanLy,
+    TenQuanLy,
+    MaTraCuu,
+    TenPhong,
+    TenKhu,
+    HoTenKhach,
+    SDT,
+    SoTienCoc,
+    ThoiGianHetHanGiu,
+  } = booking;
+
+  if (!EmailQuanLy) return null;
+
+  const cleanGuestPhone = normalizeDialDigits(SDT);
+
+  const bodyHtml = `
+    <p style="margin-top: 0;">Xin chào <strong>${escapeHtml(TenQuanLy || "Quản lý cơ sở")}</strong>,</p>
+    <p>
+      Đơn đặt cọc <strong>${escapeHtml(MaTraCuu)}</strong> của khách
+      <strong>${escapeHtml(HoTenKhach)}</strong>
+      (SĐT: ${
+        cleanGuestPhone
+          ? `<a href="tel:${escapeHtml(cleanGuestPhone)}" class="email-accent-text" style="color: #0f766e; font-weight: bold; text-decoration: none;">${escapeHtml(SDT)}</a>`
+          : `<strong>${escapeHtml(SDT || "—")}</strong>`
+      })
+      cho phòng <strong>${escapeHtml(TenPhong)} (${escapeHtml(TenKhu)})</strong>
+      đã quá thời hạn giữ phòng lúc <strong>${escapeHtml(formatDateTimeVN(ThoiGianHetHanGiu))}</strong>.
+    </p>
+
+    <div class="email-warn-box" style="background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 12px; padding: 14px 16px; margin: 16px 0; font-size: 13px; color: #78350f;">
+      <p style="margin: 0 0 8px 0; font-weight: bold;">
+        Cần kiểm tra &amp; xác nhận hoàn cọc (${escapeHtml(formatVND(SoTienCoc))}):
+      </p>
+      <p style="margin: 4px 0;">• Hệ thống đã tự động mở lại phòng <strong>${escapeHtml(TenPhong)}</strong> về trạng thái <strong>Trống</strong>.</p>
+      <p style="margin: 4px 0;">• Nếu khách đã đến xem phòng và bạn đã hoàn cọc nhưng <strong>quên xác nhận</strong>, vui lòng truy cập trang <strong>Quản lý Đặt phòng</strong> để bấm xác nhận bổ sung.</p>
+      <p style="margin: 4px 0 0 0;">• Nếu khách chưa nhận lại cọc, vui lòng hỗ trợ hoàn trả 100% khi khách liên hệ.</p>
+    </div>
+  `;
+
+  const html = wrapEmailDocument({
+    title: `Đơn đặt cọc quá hạn - ${TenPhong} (${MaTraCuu})`,
+    maxWidth: 600,
+    headerBg: "#0f766e",
+    accentBorder: "#f59e0b",
+    eyebrow: "THÔNG BÁO DÀNH CHO QUẢN LÝ KHU",
+    eyebrowColor: "#fef3c7",
+    heading: `ĐƠN QUÁ HẠN GIỮ PHÒNG ${escapeHtml(TenPhong)}`,
+    bodyHtml,
+  });
+
+  return sendEmail({
+    to: EmailQuanLy,
+    toName: TenQuanLy || "Quản lý cơ sở",
+    subject: `[Xóm Trọ - Quản lý] Đơn ${MaTraCuu} (${TenPhong}) quá hạn giữ phòng — Cần xác nhận hoàn cọc`,
     html,
   });
 };
@@ -623,4 +733,5 @@ module.exports = {
   sendBookingDuplicateEmail,
   sendBookingRefundEmail,
   sendBookingExpiredEmail,
+  sendManagerBookingExpiredEmail,
 };

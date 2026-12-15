@@ -67,8 +67,8 @@ const STATUS_BADGE: Record<
     className: 'bg-sky-50 text-sky-700 border-sky-200',
   },
   QuaHanMatCoc: {
-    text: 'Quá hạn mất cọc',
-    className: 'bg-slate-100 text-slate-700 border-slate-300',
+    text: 'Quá hạn — Chờ hoàn cọc',
+    className: 'bg-amber-50 text-amber-800 border-amber-300',
   },
   DaHuy: {
     text: 'Đã hủy (Hết hạn QR)',
@@ -193,14 +193,19 @@ export default function QuanLyDatPhongPage() {
 
   const openRefundModal = (item: DatPhongItem, ketQua: KetQuaHoanCoc) => {
     const refundAmount = getActualRefundAmount(item);
+    const isOverdue = item.TrangThai === 'QuaHanMatCoc';
     setRefundTarget({ item, ketQua });
     setPhuongThucHoan(ketQua === 'TrungLap' ? 'ChuyenKhoan' : 'TienMat');
     setGhiChuHoanCoc(
-      ketQua === 'ChotThue'
-        ? `Hoàn 100% cọc giữ chỗ (${formatVND(refundAmount)}) và lập hợp đồng thuê phòng ${item.TenPhong}`
-        : ketQua === 'KhongThue'
-          ? `Khách xem phòng không thuê, đã hoàn 100% cọc giữ chỗ (${formatVND(refundAmount)})`
-          : `Đã hoàn 100% tiền cọc (${formatVND(refundAmount)}) do giao dịch trùng lặp`
+      isOverdue
+        ? ketQua === 'ChotThue'
+          ? `Xác nhận hoàn cọc bổ sung (${formatVND(refundAmount)}) cho đơn quá hạn và chốt thuê phòng ${item.TenPhong}`
+          : `Xác nhận đã hoàn cọc (${formatVND(refundAmount)}) cho đơn quá hạn giữ phòng ${item.TenPhong}`
+        : ketQua === 'ChotThue'
+          ? `Hoàn cọc giữ chỗ (${formatVND(refundAmount)}) và lập hợp đồng thuê phòng ${item.TenPhong}`
+          : ketQua === 'KhongThue'
+            ? `Khách xem phòng không thuê, đã hoàn cọc giữ chỗ (${formatVND(refundAmount)})`
+            : `Đã hoàn tiền cọc (${formatVND(refundAmount)}) do giao dịch trùng lặp`
     );
   };
 
@@ -243,6 +248,8 @@ export default function QuanLyDatPhongPage() {
       setDeletingTxId(null);
     }
   };
+
+  const isOverdueRefund = refundTarget?.item.TrangThai === 'QuaHanMatCoc';
 
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
@@ -305,11 +312,11 @@ export default function QuanLyDatPhongPage() {
                   {thongKe.daHoanCoc}
                 </p>
               </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
-                <span className="text-[11px] font-semibold text-slate-500">
-                  Quá hạn mất cọc
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 shadow-2xs">
+                <span className="text-[11px] font-semibold text-amber-800">
+                  Quá hạn chờ hoàn cọc
                 </span>
-                <p className="mt-1 text-xl font-bold text-slate-700">
+                <p className="mt-1 text-xl font-bold text-amber-800">
                   {thongKe.quaHanMatCoc}
                 </p>
               </div>
@@ -356,6 +363,7 @@ export default function QuanLyDatPhongPage() {
                   <option value="ALL">Tất cả trạng thái</option>
                   <option value="TrungLapCanHoan">Trùng lặp cần hoàn</option>
                   <option value="DaDatCoc">Đang giữ phòng</option>
+                  <option value="QuaHanMatCoc">Quá hạn — Chờ hoàn cọc</option>
                   <option value="ChoThanhToan">Chờ thanh toán QR</option>
                   <option value="DaHoanCoc_ChotThue">
                     Đã hoàn — Chốt thuê
@@ -363,7 +371,6 @@ export default function QuanLyDatPhongPage() {
                   <option value="DaHoanCoc_KhongThue">
                     Đã hoàn — Không thuê
                   </option>
-                  <option value="QuaHanMatCoc">Quá hạn mất cọc</option>
                   <option value="DaHuy">Đã hủy</option>
                 </select>
               </div>
@@ -384,7 +391,9 @@ export default function QuanLyDatPhongPage() {
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
                       <tr>
-                        <th className="px-4 py-3 font-bold">Mã tra cứu / PayOS</th>
+                        <th className="px-4 py-3 font-bold">
+                          Mã tra cứu / PayOS
+                        </th>
                         <th className="px-4 py-3 font-bold">Phòng & Cơ sở</th>
                         <th className="px-4 py-3 font-bold">Khách đặt phòng</th>
                         <th className="px-4 py-3 font-bold">
@@ -564,6 +573,31 @@ export default function QuanLyDatPhongPage() {
                                   </>
                                 )}
 
+                                {item.TrangThai === 'QuaHanMatCoc' && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        openRefundModal(item, 'KhongThue')
+                                      }
+                                      className="rounded-lg bg-amber-500 hover:bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                    >
+                                      Xác nhận đã hoàn cọc
+                                    </button>
+                                    {item.TrangThaiPhong === 'Trong' && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openRefundModal(item, 'ChotThue')
+                                        }
+                                        className="rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 cursor-pointer"
+                                      >
+                                        Xác nhận hoàn — Chốt thuê
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+
                                 {item.TrangThai === 'TrungLapCanHoan' && (
                                   <button
                                     type="button"
@@ -666,7 +700,8 @@ export default function QuanLyDatPhongPage() {
 
                           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                             <span>
-                              Thời gian: <b>{formatDateTime(gd.ThoiGianGiaoDich)}</b>
+                              Thời gian:{' '}
+                              <b>{formatDateTime(gd.ThoiGianGiaoDich)}</b>
                             </span>
                             <span>
                               Xử lý: <b>{gd.TenNguoiXuLy || 'Hệ thống'}</b>
@@ -675,7 +710,8 @@ export default function QuanLyDatPhongPage() {
 
                           {gd.OrderCode && (
                             <div className="text-[11px] text-slate-500">
-                              Mã GD PayOS: <b className="text-slate-700">{gd.OrderCode}</b>
+                              Mã GD PayOS:{' '}
+                              <b className="text-slate-700">{gd.OrderCode}</b>
                             </div>
                           )}
 
@@ -720,15 +756,26 @@ export default function QuanLyDatPhongPage() {
                 className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-xl space-y-4"
               >
                 <div className="border-b border-slate-100 pb-3">
-                  <span className="inline-block rounded-full bg-[#00FFCC]/30 border border-teal-300 px-2.5 py-0.5 text-[11px] font-bold text-slate-900">
+                  <span
+                    className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
+                      isOverdueRefund
+                        ? 'bg-amber-50 border-amber-300 text-amber-800'
+                        : 'bg-[#00FFCC]/30 border-teal-300 text-slate-900'
+                    }`}
+                  >
                     {refundTarget.item.MaTraCuu} • {refundTarget.item.TenPhong}
+                    {isOverdueRefund ? ' • Quá hạn giữ phòng' : ''}
                   </span>
                   <h3 className="mt-1.5 text-base font-bold text-slate-900">
-                    {refundTarget.ketQua === 'ChotThue'
-                      ? 'Xác nhận Hoàn cọc & Chốt thuê'
-                      : refundTarget.ketQua === 'KhongThue'
-                        ? 'Xác nhận Hoàn cọc & Mở lại phòng trống'
-                        : 'Xác nhận Hoàn 100% đơn trùng lặp'}
+                    {isOverdueRefund
+                      ? refundTarget.ketQua === 'ChotThue'
+                        ? 'Xác nhận hoàn cọc & Chốt thuê (Bổ sung)'
+                        : 'Xác nhận đã hoàn cọc (Đơn quá hạn)'
+                      : refundTarget.ketQua === 'ChotThue'
+                        ? 'Xác nhận Hoàn cọc & Chốt thuê'
+                        : refundTarget.ketQua === 'KhongThue'
+                          ? 'Xác nhận Hoàn cọc & Mở lại phòng trống'
+                          : 'Xác nhận Hoàn 100% đơn trùng lặp'}
                   </h3>
                 </div>
 
@@ -744,11 +791,15 @@ export default function QuanLyDatPhongPage() {
                     </b>
                   </p>
                   <p className="text-[11px] text-slate-500 pt-1">
-                    {refundTarget.ketQua === 'ChotThue'
-                      ? 'Hệ thống sẽ ghi nhận hoàn cọc chốt thuê và giữ chỗ phòng cho tới khi bạn lập Hợp đồng thuê (khách khác không thể đặt đè).'
-                      : refundTarget.ketQua === 'KhongThue'
-                        ? 'Phòng sẽ tự động mở lại khả dụng để khách khác đặt phòng và hệ thống gửi Email xác nhận hoàn cọc.'
-                        : 'Phòng vẫn giữ chỗ cho khách thanh toán trước đó; hệ thống sẽ gửi Email xác nhận đã hoàn tiền cho đơn trùng lặp này.'}
+                    {isOverdueRefund
+                      ? refundTarget.ketQua === 'ChotThue'
+                        ? 'Hệ thống sẽ ghi nhận hoàn cọc bổ sung, chuyển đơn sang Chốt thuê và giữ phòng để bạn tiến hành lập Hợp đồng thuê.'
+                        : 'Hệ thống sẽ ghi nhận hoàn 100% tiền cọc (kể cả khi quản lý đã hoàn tiền trực tiếp trước đó nhưng quên xác nhận) và gửi Email biên nhận hoàn cọc cho khách.'
+                      : refundTarget.ketQua === 'ChotThue'
+                        ? 'Hệ thống sẽ ghi nhận hoàn cọc chốt thuê và giữ chỗ phòng cho tới khi bạn lập Hợp đồng thuê (khách khác không thể đặt đè).'
+                        : refundTarget.ketQua === 'KhongThue'
+                          ? 'Phòng sẽ tự động mở lại khả dụng để khách khác đặt phòng và hệ thống gửi Email xác nhận hoàn cọc.'
+                          : 'Phòng vẫn giữ chỗ cho khách thanh toán trước đó; hệ thống sẽ gửi Email xác nhận đã hoàn tiền cho đơn trùng lặp này.'}
                   </p>
                 </div>
 
