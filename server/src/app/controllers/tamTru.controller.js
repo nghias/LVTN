@@ -881,7 +881,7 @@ const TamTruController = {
   xoaTamTru: async (req, res) => {
     try {
       const maHSTT = Number(req.params.maHSTT);
-      if (!Number.isInteger(maHSTT) || maCTHDT <= 0) {
+      if (!Number.isInteger(maHSTT) || maHSTT <= 0) {
         return res.status(400).json({
           success: false,
           message: 'Thông tin tạm trú không hợp lệ.',
