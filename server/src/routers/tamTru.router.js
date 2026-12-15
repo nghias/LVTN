@@ -26,5 +26,6 @@ router.use(authorizeRoles('ChuTro', 'QuanLy'));
 router.get('/danh-sach', TamTruController.getDanhSachQuanLy);
 router.patch('/xac-nhan', TamTruController.xacNhanDaTamTru);
 router.patch('/huy', TamTruController.xacNhanDaHuy);
+router.delete('/:maHSTT', TamTruController.xoaTamTru);
 
 module.exports = router;

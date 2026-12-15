@@ -289,4 +289,6 @@ export const tamTruService = {
       body: JSON.stringify(body),
     });
   },
+  delete: (maHSTT: number | string) =>
+    requestJson<null>(`/${maHSTT}`, { method: 'DELETE' }),
 };

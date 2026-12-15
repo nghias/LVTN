@@ -878,6 +878,37 @@ const TamTruController = {
       });
     }
   },
+  xoaTamTru: async (req, res) => {
+    try {
+      const maHSTT = Number(req.params.maHSTT);
+      if (!Number.isInteger(maHSTT) || maHSTT <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: 'Thông tin tiện ích không hợp lệ.',
+        });
+      }
+
+      const delRes = await TienIchModel.safeDelete(maHSTT);
+
+      if (delRes.reason === 'NOT_FOUND') {
+        return res.status(404).json({
+          success: false,
+          message: 'Không tìm thấy tạm trú cần xóa.',
+        });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Đã xóa tạm trú thành công!',
+      });
+    } catch (error) {
+      logServerError('TamTruController.xoaTamTru', req, error);
+      return res.status(500).json({
+        success: false,
+        message: GENERIC_SERVER_ERROR_MESSAGE,
+      });
+    }
+  },
 };
 
 module.exports = TamTruController;

@@ -115,6 +115,11 @@ export default function ChuTroTamTruPage() {
     );
   };
 
+  const handleDelete = async (item: TamTruItem) => {
+    if (item.MaHSTT == null) return;
+    const res = await tamTruService.delete(item.MaHSTT);
+  };
+
   const copyText = (label: string, val?: string) => {
     if (!val) return;
     navigator.clipboard.writeText(val);
@@ -560,12 +565,12 @@ export default function ChuTroTamTruPage() {
                                         : "Xử lý & Lịch sử"
                                     : "Xem lịch sử"}
                                 </Link>
-                                {!item.CanHuyTamTru && !item.HopDongDangHieuLuc ? '' :<Link
-                                  href={`/chuTro/tamTru/${item.MaCTHDT}`}
-                                  className= "rounded-xl px-3.5 py-1.5 text-xs font-bold no-underline transition border border-teal-300 bg-[#00FFCC] text-slate-900 hover:bg-[#00e6b8]"
+                                {!item.CanHuyTamTru && !item.HopDongDangHieuLuc ? '' :<button
+                                  onClick={() => handleDelete(item)}
+                                  className="rounded-xl px-3.5 py-1.5 text-xs font-bold no-underline transition border border-teal-300 bg-[#00FFCC] text-slate-900 hover:bg-[#00e6b8]"
                                 >
                                   Xóa tạm trú
-                                </Link>}
+                                </button>}
                               </div>
                             </td>
                           </tr>
