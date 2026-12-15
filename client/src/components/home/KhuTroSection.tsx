@@ -62,9 +62,9 @@ export default function KhuTroSection({
                   <User className="w-3.5 h-3.5 text-teal-600 shrink-0" />
                   <span>
                     Quản lý:{" "}
-                    <strong className="">
+                    <p className="text-slate-900">
                       {khu.TenQuanLy || "Ban quản lý"}
-                    </strong>
+                    </p>
                   </span>
                 </span>
 
