@@ -94,7 +94,7 @@ const congThemThang = (chuoiNgay: string, soThang: number): string => {
   const soNgayToiDa = new Date(
     thangDich.getFullYear(),
     thangDich.getMonth() + 1,
-    0
+    0,
   ).getDate();
   thangDich.setDate(Math.min(ngay, soNgayToiDa));
 
@@ -113,6 +113,15 @@ const dinhDangSoCoDauCham = (giaTri: string | number): string => {
   return soSach.replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 };
 
+const dinhDangSoCoKiTu = (
+  giaTri: string | number | null | undefined,
+): string => {
+  if (giaTri === null || giaTri === undefined || giaTri === "") return "";
+  const so = Number(giaTri);
+  if (!Number.isFinite(so)) return "";
+  return dinhDangSoCoDauCham(Math.round(so));
+};
+
 const chuyenChuoiThanhSo = (chuoiHienThi: string): number => {
   const chuoiSo = chuoiHienThi.replace(/\D/g, "");
   return chuoiSo ? Number(chuoiSo) : 0;
@@ -120,7 +129,7 @@ const chuyenChuoiThanhSo = (chuoiHienThi: string): number => {
 
 const laDaChuyenDiThucTe = (
   ngayDi?: string | null,
-  mocHienTai?: string
+  mocHienTai?: string,
 ): boolean => {
   if (!ngayDi) return false;
   const todayStr = mocHienTai || dinhDangNgayLocal();
@@ -226,7 +235,7 @@ const parseDichVuBanDau = (
           }
       >
     | undefined,
-  catalog: PhiDichVuItem[]
+  catalog: PhiDichVuItem[],
 ): Record<number, DichVuChonState> => {
   const map: Record<number, DichVuChonState> = {};
   if (!Array.isArray(rawList)) return map;
@@ -276,7 +285,7 @@ const parseDichVuBanDau = (
 const tinhSoLuongHieuLuc = (
   pdv: PhiDichVuItem,
   soLuongState: number,
-  soNguoiDangO: number
+  soNguoiDangO: number,
 ): number => {
   if (pdv.CachTinh === "TheoPhong") return 1;
   if (pdv.CachTinh === "TheoNguoi") return Math.max(1, soNguoiDangO);
@@ -341,24 +350,24 @@ export default function HopDongForm({
   const today = dinhDangNgayLocal();
 
   const [maPhong, setMaPhong] = useState<number | "">(
-    initialData?.maPhong ?? ""
+    initialData?.maPhong ?? "",
   );
   const [maHDTCu, setMaHDTCu] = useState<number | "">(
-    initialData?.maHDTCu ?? ""
+    initialData?.maHDTCu ?? "",
   );
   const [giaPhongHienThi, setGiaPhongHienThi] = useState<string>(
     initialData?.giaPhongThoaThuan !== undefined
-      ? dinhDangSoCoDauCham(initialData.giaPhongThoaThuan)
-      : ""
+      ? dinhDangSoCoKiTu(initialData.giaPhongThoaThuan)
+      : "",
   );
   const [ngayKy, setNgayKy] = useState<string>(initialData?.ngayKy || today);
   const [ngayBD, setNgayBD] = useState<string>(initialData?.ngayBD || today);
   const [ngayKT, setNgayKT] = useState<string>(initialData?.ngayKT || "");
   const [tienCocHienThi, setTienCocHienThi] = useState<string>(
-    dinhDangSoCoDauCham(initialData?.tienCoc || 0)
+    dinhDangSoCoKiTu(initialData?.tienCoc || 0),
   );
   const [tienCocChuyenTiepHienThi, setTienCocChuyenTiepHienThi] =
-    useState<string>(dinhDangSoCoDauCham(initialData?.tienCocChuyenTiep || 0));
+    useState<string>(dinhDangSoCoKiTu(initialData?.tienCocChuyenTiep || 0));
   const [trangThaiHD, setTrangThaiHD] = useState<string>(() => {
     if (mode === "edit") return initialData?.trangThai || "ConHieuLuc";
     const initBD = initialData?.ngayBD || today;
@@ -368,17 +377,19 @@ export default function HopDongForm({
   const [chiSoDienBanGiao, setChiSoDienBanGiao] = useState<string>(
     initialData?.chiSoDienBanGiao !== undefined
       ? String(initialData.chiSoDienBanGiao)
-      : "0"
+      : "0",
   );
   const [chiSoNuocBanGiao, setChiSoNuocBanGiao] = useState<string>(
     initialData?.chiSoNuocBanGiao !== undefined
       ? String(initialData.chiSoNuocBanGiao)
-      : "0"
+      : "0",
   );
 
   const [thanhVienChon, setThanhVienChon] = useState<ThanhVienForm[]>(
-    initialData?.thanhVienList || []
+    initialData?.thanhVienList || [],
   );
+
+  const [tuKhoaTK, setTuKhoaTK] = useState<Record<number, string>>({});
 
   const [dichVuChonMap, setDichVuChonMap] = useState<
     Record<number, DichVuChonState>
@@ -387,8 +398,8 @@ export default function HopDongForm({
       initialData?.dichVuList?.length
         ? initialData.dichVuList
         : initialData?.maPDVList,
-      danhSachPhiDichVu
-    )
+      danhSachPhiDichVu,
+    ),
   );
 
   const [attemptedSubmit, setAttemptedSubmit] = useState<boolean>(false);
@@ -402,24 +413,24 @@ export default function HopDongForm({
     if (initialData.maPhong !== undefined) setMaPhong(initialData.maPhong);
     if (initialData.maHDTCu !== undefined) setMaHDTCu(initialData.maHDTCu);
     if (initialData.giaPhongThoaThuan !== undefined) {
-      setGiaPhongHienThi(dinhDangSoCoDauCham(initialData.giaPhongThoaThuan));
+      setGiaPhongHienThi(dinhDangSoCoKiTu(initialData.giaPhongThoaThuan));
     }
     if (initialData.ngayKy) setNgayKy(initialData.ngayKy);
     if (initialData.ngayBD) {
       setNgayBD(initialData.ngayBD);
       if (mode === "create") {
         setTrangThaiHD(
-          initialData.ngayBD > today ? "ChoHieuLuc" : "ConHieuLuc"
+          initialData.ngayBD > today ? "ChoHieuLuc" : "ConHieuLuc",
         );
       }
     }
     if (initialData.ngayKT) setNgayKT(initialData.ngayKT);
     if (initialData.tienCoc !== undefined) {
-      setTienCocHienThi(dinhDangSoCoDauCham(initialData.tienCoc));
+      setTienCocHienThi(dinhDangSoCoKiTu(initialData.tienCoc));
     }
     if (initialData.tienCocChuyenTiep !== undefined) {
       setTienCocChuyenTiepHienThi(
-        dinhDangSoCoDauCham(initialData.tienCocChuyenTiep)
+        dinhDangSoCoKiTu(initialData.tienCocChuyenTiep),
       );
     }
     if (mode === "edit" && initialData.trangThai) {
@@ -436,7 +447,7 @@ export default function HopDongForm({
         initialData.thanhVienList.map((tv) => ({
           ...tv,
           NgayDi: tv.NgayDi || "",
-        }))
+        })),
       );
     }
     if (initialData.dichVuList || initialData.maPDVList) {
@@ -445,15 +456,15 @@ export default function HopDongForm({
           initialData.dichVuList?.length
             ? initialData.dichVuList
             : initialData.maPDVList,
-          danhSachPhiDichVu
-        )
+          danhSachPhiDichVu,
+        ),
       );
     }
   }, [initialData, mode, danhSachPhiDichVu, today]);
 
   const phongDangChon = useMemo(
     () => danhSachPhong.find((p) => Number(p.MaPhong) === Number(maPhong)),
-    [danhSachPhong, maPhong]
+    [danhSachPhong, maPhong],
   );
 
   const giaDienNuocApDung = useMemo(() => {
@@ -471,7 +482,7 @@ export default function HopDongForm({
         dv.MaKhu === null ||
         dv.MaKhu === undefined ||
         Number(dv.MaKhu) === targetMaKhu ||
-        Boolean(dichVuChonMap[layMaDV(dv)])
+        Boolean(dichVuChonMap[layMaDV(dv)]),
     );
   }, [danhSachPhiDichVu, phongDangChon, dichVuChonMap]);
 
@@ -480,16 +491,16 @@ export default function HopDongForm({
     return danhSachHopDongCu.filter(
       (hd) =>
         Number(hd.MaPhong) === Number(maPhong) &&
-        (!currentMaHDT || Number(hd.MaHDT) !== Number(currentMaHDT))
+        (!currentMaHDT || Number(hd.MaHDT) !== Number(currentMaHDT)),
     );
   }, [danhSachHopDongCu, maPhong, currentMaHDT]);
 
   const soThanhVienDangO = useMemo(
     () =>
       thanhVienChon.filter(
-        (tv) => Number(tv.MaND) > 0 && !laDaChuyenDiThucTe(tv.NgayDi, today)
+        (tv) => Number(tv.MaND) > 0 && !laDaChuyenDiThucTe(tv.NgayDi, today),
       ).length,
-    [thanhVienChon, today]
+    [thanhVienChon, today],
   );
 
   const { soDichVuDaChon, tongPhiDichVuThang } = useMemo(() => {
@@ -525,14 +536,14 @@ export default function HopDongForm({
 
   const daDatSucChuaToiDa = Boolean(
     phongDangChon?.SoNguoiToiDa &&
-      soThanhVienDangO >= Number(phongDangChon.SoNguoiToiDa)
+    soThanhVienDangO >= Number(phongDangChon.SoNguoiToiDa),
   );
 
   const xuLyChonPhong = (idPhong: number) => {
     setMaPhong(idPhong || "");
     if (maHDTCu) {
       const hdCuObj = danhSachHopDongCu.find(
-        (hd) => Number(hd.MaHDT) === Number(maHDTCu)
+        (hd) => Number(hd.MaHDT) === Number(maHDTCu),
       );
       if (!hdCuObj || Number(hdCuObj.MaPhong) !== idPhong) {
         setMaHDTCu("");
@@ -562,9 +573,9 @@ export default function HopDongForm({
       });
 
       if (mode === "create") {
-        setGiaPhongHienThi(dinhDangSoCoDauCham(phongMoi.Gia || 0));
+        setGiaPhongHienThi(dinhDangSoCoKiTu(phongMoi.Gia || 0));
         if (phongMoi.Gia && chuyenChuoiThanhSo(tienCocHienThi) === 0) {
-          setTienCocHienThi(dinhDangSoCoDauCham(phongMoi.Gia));
+          setTienCocHienThi(dinhDangSoCoKiTu(phongMoi.Gia));
         }
         setChiSoDienBanGiao(String(Number(phongMoi.ChiSoDienGanNhat) || 0));
         setChiSoNuocBanGiao(String(Number(phongMoi.ChiSoNuocGanNhat) || 0));
@@ -588,15 +599,15 @@ export default function HopDongForm({
     const hdCuObj = danhSachHopDongCu.find((h) => Number(h.MaHDT) === idCu);
     if (hdCuObj && mode === "create") {
       const cocCu = Math.max(0, Number(hdCuObj.TienCoc) || 0);
-      setTienCocChuyenTiepHienThi(dinhDangSoCoDauCham(cocCu));
+      setTienCocChuyenTiepHienThi(dinhDangSoCoKiTu(cocCu));
       if (chuyenChuoiThanhSo(tienCocHienThi) < cocCu) {
-        setTienCocHienThi(dinhDangSoCoDauCham(cocCu));
+        setTienCocHienThi(dinhDangSoCoKiTu(cocCu));
       }
     }
   };
 
   const xuLyNhapGiaPhong = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = dinhDangSoCoDauCham(e.target.value);
+    const formatted = dinhDangSoCoKiTu(e.target.value);
     setGiaPhongHienThi(formatted);
     setLoiForm((prev) => ({
       ...prev,
@@ -609,7 +620,7 @@ export default function HopDongForm({
   };
 
   const xuLyNhapTienCoc = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = dinhDangSoCoDauCham(e.target.value);
+    const formatted = dinhDangSoCoKiTu(e.target.value);
     setTienCocHienThi(formatted);
     setLoiForm((prev) => ({
       ...prev,
@@ -628,7 +639,7 @@ export default function HopDongForm({
   };
 
   const xuLyNhapTienCocChuyenTiep = (
-    e: React.ChangeEvent<HTMLInputElement>
+    e: React.ChangeEvent<HTMLInputElement>,
   ) => {
     const formatted = dinhDangSoCoDauCham(e.target.value);
     setTienCocChuyenTiepHienThi(formatted);
@@ -668,8 +679,8 @@ export default function HopDongForm({
       prev.map((tv) =>
         tv.NgayVao === ngayBDCu || !tv.NgayVao
           ? { ...tv, NgayVao: ngayMoi }
-          : tv
-      )
+          : tv,
+      ),
     );
 
     let loiNgayBD: string | undefined;
@@ -696,7 +707,7 @@ export default function HopDongForm({
       ngayKT < mocToiThieu
     ) {
       loiNgayKT = `Thời hạn hợp đồng tối thiểu 01 tháng (từ ${hienThiNgayVN(
-        mocToiThieu
+        mocToiThieu,
       )} trở đi)!`;
     } else if (ngayKT) {
       loiNgayKT = undefined;
@@ -725,7 +736,7 @@ export default function HopDongForm({
       ngayMoi < ngayKTToiThieu
     ) {
       loiNgayKT = `Thời hạn hợp đồng phải ít nhất 01 tháng (tối thiểu từ ${hienThiNgayVN(
-        ngayKTToiThieu
+        ngayKTToiThieu,
       )})!`;
     } else if (trangThaiHD === "ConHieuLuc" && ngayMoi < today) {
       loiNgayKT =
@@ -745,7 +756,7 @@ export default function HopDongForm({
           'Khi chuyển sang "Còn hiệu lực", vui lòng gia hạn Ngày kết thúc >= hôm nay!';
       } else if (ngayKT && ngayKTToiThieu && ngayKT < ngayKTToiThieu) {
         loiNgayKT = `Thời hạn hợp đồng tối thiểu 01 tháng (từ ${hienThiNgayVN(
-          ngayKTToiThieu
+          ngayKTToiThieu,
         )})!`;
       }
     } else if (ngayBD && ngayKT && ngayKT <= ngayBD) {
@@ -777,7 +788,8 @@ export default function HopDongForm({
 
     setThanhVienChon((prev) => {
       const coDaiDienDangO = prev.some(
-        (tv) => tv.VaiTro === "DaiDien" && !laDaChuyenDiThucTe(tv.NgayDi, today)
+        (tv) =>
+          tv.VaiTro === "DaiDien" && !laDaChuyenDiThucTe(tv.NgayDi, today),
       );
       return [
         ...prev,
@@ -796,7 +808,7 @@ export default function HopDongForm({
   const capNhatThanhVienForm = (
     index: number,
     field: keyof ThanhVienForm,
-    value: any
+    value: any,
   ) => {
     if (field === "VaiTro" && dangHieuLucKhiSua) {
       setLoiForm((prev) => ({
@@ -852,7 +864,7 @@ export default function HopDongForm({
       const conLai = prev.filter((_, idx) => idx !== index);
       if (conLai.length > 0 && !conLai.some((tv) => tv.VaiTro === "DaiDien")) {
         const idxDangO = conLai.findIndex(
-          (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today)
+          (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today),
         );
         const targetIdx = idxDangO >= 0 ? idxDangO : 0;
         conLai[targetIdx] = { ...conLai[targetIdx], VaiTro: "DaiDien" };
@@ -883,7 +895,7 @@ export default function HopDongForm({
 
   const capNhatDichVuField = (
     maDV: number,
-    patch: Partial<DichVuChonState>
+    patch: Partial<DichVuChonState>,
   ) => {
     setDichVuChonMap((prev) => {
       const current = prev[maDV];
@@ -947,7 +959,7 @@ export default function HopDongForm({
       ngayKT < mocToiThieu1Thang
     ) {
       loiMoi.ngayKT = `Thời hạn hợp đồng phải tối thiểu 01 tháng (từ ${hienThiNgayVN(
-        mocToiThieu1Thang
+        mocToiThieu1Thang,
       )})!`;
     } else if (trangThaiHD === "ConHieuLuc" && ngayKT < today) {
       loiMoi.ngayKT =
@@ -977,7 +989,7 @@ export default function HopDongForm({
     const coDongChuaChon = thanhVienChon.some((tv) => Number(tv.MaND) <= 0);
     const dsHopLe = thanhVienChon.filter((tv) => Number(tv.MaND) > 0);
     const dsDangO = dsHopLe.filter(
-      (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today)
+      (tv) => !laDaChuyenDiThucTe(tv.NgayDi, today),
     );
     const maNDDangO = dsDangO.map((tv) => Number(tv.MaND));
 
@@ -1012,7 +1024,7 @@ export default function HopDongForm({
       loiMoi.thanhVien = `Phòng ${phongDangChon.TenPhong} chỉ cho phép tối đa ${phongDangChon.SoNguoiToiDa} người đang lưu trú (hiện có ${dsDangO.length} người)!`;
     } else {
       const tvSaiNgayVao = dsHopLe.find(
-        (tv) => !tv.NgayVao || tv.NgayVao < ngayBD || tv.NgayVao > ngayKT
+        (tv) => !tv.NgayVao || tv.NgayVao < ngayBD || tv.NgayVao > ngayKT,
       );
       if (tvSaiNgayVao) {
         loiMoi.thanhVien =
@@ -1021,7 +1033,7 @@ export default function HopDongForm({
         const tvSaiNgayDi = dsHopLe.find(
           (tv) =>
             tv.NgayDi &&
-            (tv.NgayDi < tv.NgayVao || (ngayKT && tv.NgayDi > ngayKT))
+            (tv.NgayDi < tv.NgayVao || (ngayKT && tv.NgayDi > ngayKT)),
         );
         if (tvSaiNgayDi) {
           loiMoi.thanhVien =
@@ -1049,38 +1061,35 @@ export default function HopDongForm({
         NgayDi: tv.NgayDi ? tv.NgayDi : null,
       }));
 
-    const danhSachDichVuGuiLen: DichVuHopDongPayload[] =
-      danhSachDichVuKhaDung
-        .filter((pdv) => Boolean(dichVuChonMap[layMaDV(pdv)]))
-        .map((pdv) => {
-          const id = layMaDV(pdv);
-          const picked = dichVuChonMap[id];
-          const soLuong = tinhSoLuongHieuLuc(
-            pdv,
-            picked.SoLuong,
-            soThanhVienDangO
-          );
-          const donGiaApDung =
-            picked.CoCheGia === "TheoBangGiaChung"
-              ? layDonGiaDanhMuc(pdv)
-              : picked.DonGiaApDung;
+    const danhSachDichVuGuiLen: DichVuHopDongPayload[] = danhSachDichVuKhaDung
+      .filter((pdv) => Boolean(dichVuChonMap[layMaDV(pdv)]))
+      .map((pdv) => {
+        const id = layMaDV(pdv);
+        const picked = dichVuChonMap[id];
+        const soLuong = tinhSoLuongHieuLuc(
+          pdv,
+          picked.SoLuong,
+          soThanhVienDangO,
+        );
+        const donGiaApDung =
+          picked.CoCheGia === "TheoBangGiaChung"
+            ? layDonGiaDanhMuc(pdv)
+            : picked.DonGiaApDung;
 
-          return {
-            MaDV: id,
-            SoLuong: soLuong,
-            DonGiaApDung: donGiaApDung,
-            CoCheGia: picked.CoCheGia,
-            GhiChu: picked.GhiChu.trim() || null,
-          };
-        });
+        return {
+          MaDV: id,
+          SoLuong: soLuong,
+          DonGiaApDung: donGiaApDung,
+          CoCheGia: picked.CoCheGia,
+          GhiChu: picked.GhiChu.trim() || null,
+        };
+      });
 
     if (mode === "create") {
       const payloadCreate: TaoHopDongPayload = {
         MaPhong: Number(maPhong),
         MaHDTCu: maHDTCu ? Number(maHDTCu) : null,
-        LoaiLienKet: maHDTCu
-          ? initialData?.loaiLienKet || "GiaHan"
-          : "KhoiTao",
+        LoaiLienKet: maHDTCu ? initialData?.loaiLienKet || "GiaHan" : "KhoiTao",
         GiaPhongThoaThuan: chuyenChuoiThanhSo(giaPhongHienThi),
         MaGiaLucKy: giaDienNuocApDung?.MaGia || null,
         NgayKy: ngayKy,
@@ -1108,7 +1117,11 @@ export default function HopDongForm({
       NgayKT: ngayKT,
       TienCoc: tienCocSo,
       TienCocChuyenTiep: maHDTCu ? tienCocChuyenTiepSo : 0,
-      TrangThai: trangThaiHD as "ChoHieuLuc" | "ConHieuLuc" | "HetHan" | "DaHuy",
+      TrangThai: trangThaiHD as
+        | "ChoHieuLuc"
+        | "ConHieuLuc"
+        | "HetHan"
+        | "DaHuy",
       DanhSachThanhVien: dsHopLe,
       DanhSachDichVu: danhSachDichVuGuiLen,
     };
@@ -1137,8 +1150,7 @@ export default function HopDongForm({
             <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
               Giá điện/nước chụp lúc ký:{" "}
               <strong>{dinhDangTienVN(giaDienNuocApDung.GiaDien)}đ/kWh</strong>{" "}
-              •{" "}
-              <strong>{dinhDangTienVN(giaDienNuocApDung.GiaNuoc)}đ/m³</strong>
+              • <strong>{dinhDangTienVN(giaDienNuocApDung.GiaNuoc)}đ/m³</strong>
               {giaDienNuocApDung.TenKhu
                 ? ` (${giaDienNuocApDung.TenKhu})`
                 : " (Toàn hệ thống)"}
@@ -1155,7 +1167,7 @@ export default function HopDongForm({
                 disabled={dangHieuLucKhiSua}
                 onChange={(e) => xuLyChonPhong(Number(e.target.value))}
                 className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900 transition focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600 ${inputErrorClass(
-                  loiForm.maPhong
+                  loiForm.maPhong,
                 )}`}
               >
                 <option value="">-- Chọn phòng --</option>
@@ -1214,7 +1226,7 @@ export default function HopDongForm({
                   value={giaPhongHienThi}
                   onChange={xuLyNhapGiaPhong}
                   className={`w-full rounded-xl border bg-white py-2.5 pr-14 pl-3.5 text-sm font-medium text-slate-900 transition focus:outline-none ${inputErrorClass(
-                    loiForm.giaPhongThoaThuan
+                    loiForm.giaPhongThoaThuan,
                   )}`}
                 />
                 <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-xs font-medium text-slate-600">
@@ -1223,7 +1235,7 @@ export default function HopDongForm({
               </div>
             </FormField>
             <small className="mt-1.5 block text-[11px] text-slate-500">
-              Giá chụp cố định cho hợp đồng này, không bị lệch khi đổi giá niêm
+              Giá cố định cho hợp đồng, không bị lệch khi đổi giá niêm
               yết phòng sau này.
             </small>
           </div>
@@ -1272,7 +1284,7 @@ export default function HopDongForm({
                   value={tienCocHienThi}
                   onChange={xuLyNhapTienCoc}
                   className={`w-full rounded-xl border bg-white py-2.5 pr-14 pl-3.5 text-sm font-medium text-teal-700 transition focus:outline-none ${inputErrorClass(
-                    loiForm.tienCoc
+                    loiForm.tienCoc,
                   )}`}
                 />
                 <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-teal-200 bg-teal-50 px-1.5 py-0.5 text-xs font-medium text-teal-700">
@@ -1317,7 +1329,7 @@ export default function HopDongForm({
                     value={tienCocChuyenTiepHienThi}
                     onChange={xuLyNhapTienCocChuyenTiep}
                     className={`w-full rounded-xl border bg-white py-2.5 pr-14 pl-3.5 text-sm font-medium text-indigo-700 transition focus:outline-none ${inputErrorClass(
-                      loiForm.tienCocChuyenTiep
+                      loiForm.tienCocChuyenTiep,
                     )}`}
                   />
                   <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-indigo-200 bg-indigo-50 px-1.5 py-0.5 text-xs font-medium text-indigo-700">
@@ -1341,7 +1353,7 @@ export default function HopDongForm({
               value={ngayKy}
               onChange={(e) => xuLyDoiNgayKy(e.target.value)}
               className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                loiForm.ngayKy
+                loiForm.ngayKy,
               )}`}
             />
           </FormField>
@@ -1358,7 +1370,7 @@ export default function HopDongForm({
                 value={ngayBD}
                 onChange={(e) => xuLyDoiNgayBD(e.target.value)}
                 className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                  loiForm.ngayBD
+                  loiForm.ngayBD,
                 )}`}
               />
             </FormField>
@@ -1391,7 +1403,7 @@ export default function HopDongForm({
                 value={ngayKT}
                 onChange={(e) => xuLyDoiNgayKT(e.target.value)}
                 className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                  loiForm.ngayKT
+                  loiForm.ngayKT,
                 )}`}
               />
             </FormField>
@@ -1456,7 +1468,7 @@ export default function HopDongForm({
                     }}
                     placeholder="VD: 1250"
                     className={`w-full rounded-xl border bg-white py-2.5 pr-14 pl-3.5 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                      loiForm.chiSoDien
+                      loiForm.chiSoDien,
                     )}`}
                   />
                   <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-xs font-medium text-amber-800">
@@ -1488,7 +1500,7 @@ export default function HopDongForm({
                     }}
                     placeholder="VD: 85"
                     className={`w-full rounded-xl border bg-white py-2.5 pr-14 pl-3.5 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                      loiForm.chiSoNuoc
+                      loiForm.chiSoNuoc,
                     )}`}
                   />
                   <span className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-800">
@@ -1585,10 +1597,10 @@ export default function HopDongForm({
               thanhVienChon
                 .filter(
                   (item, i) =>
-                    i !== idx && !laDaChuyenDiThucTe(item.NgayDi, today)
+                    i !== idx && !laDaChuyenDiThucTe(item.NgayDi, today),
                 )
                 .map((item) => Number(item.MaND))
-                .filter((id) => id > 0)
+                .filter((id) => id > 0),
             );
 
             const missingMember =
@@ -1601,7 +1613,7 @@ export default function HopDongForm({
                 tv.NgayVao < ngayBD ||
                 (ngayKT && tv.NgayVao > ngayKT))
                 ? `Phải từ ${hienThiNgayVN(ngayBD)} đến ${hienThiNgayVN(
-                    ngayKT
+                    ngayKT,
                   )}.`
                 : null;
             const invalidNgayDi =
@@ -1610,6 +1622,20 @@ export default function HopDongForm({
               (tv.NgayDi < tv.NgayVao || (ngayKT && tv.NgayDi > ngayKT))
                 ? "Phải >= Ngày vào và <= Ngày kết thúc HĐ."
                 : null;
+            //code tìm kiếm
+            //chuyển từ khóa thành chữ thường
+            const tuKhoa = (tuKhoaTK[idx] || "").trim().toLowerCase();
+
+            const danhSachKhachLoc = danhSachKhachThue.filter((kt) => {
+              if (!tuKhoa) return true;
+
+              if (Number(kt.MaND) === Number(tv.MaND)) return true;
+
+              const ten = (kt.HoTen || "").toLowerCase();
+              const cccd = (kt.CCCD || "").toLowerCase();
+
+              return ten.includes(tuKhoa) || cccd.includes(tuKhoa);
+            });
 
             return (
               <div
@@ -1673,20 +1699,37 @@ export default function HopDongForm({
                     <label className="mb-1 block text-xs font-medium text-slate-600">
                       Khách thuê <span className="text-red-500">*</span>
                     </label>
+                    <input
+                      type="text"
+                      value={tuKhoaTK[idx] || ""}
+                      onChange={(e) =>
+                        setTuKhoaTK({ ...tuKhoaTK, [idx]: e.target.value })
+                      }
+                      placeholder="Nhập tên hoạc CCCD để tìm"
+                      className="mb-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none"
+                    />
                     <select
                       value={tv.MaND}
                       disabled={khoaXoaViTamTru || khoaDaiDienDangHieuLuc}
                       onChange={(e) =>
-                        capNhatThanhVienForm(idx, "MaND", Number(e.target.value))
+                        capNhatThanhVienForm(
+                          idx,
+                          "MaND",
+                          Number(e.target.value),
+                        )
                       }
                       className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 transition focus:outline-none disabled:bg-slate-100 disabled:text-slate-600 ${inputErrorClass(
-                        missingMember
+                        missingMember,
                       )}`}
                     >
-                      <option value={0}>-- Chọn khách thuê --</option>
-                      {danhSachKhachThue.map((kt) => {
+                      <option value={0}>
+                        {danhSachKhachLoc.length === 0
+                          ? "-- Không tìm thấy khách thuê --"
+                          : "-- Chọn khách thuê --"}
+                      </option>
+                      {danhSachKhachLoc.map((kt) => {
                         const daChonChoKhac = maNDChonODongKhac.has(
-                          Number(kt.MaND)
+                          Number(kt.MaND),
                         );
                         return (
                           <option
@@ -1752,7 +1795,7 @@ export default function HopDongForm({
                         capNhatThanhVienForm(idx, "NgayVao", e.target.value)
                       }
                       className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 transition focus:outline-none ${inputErrorClass(
-                        invalidNgayVao
+                        invalidNgayVao,
                       )}`}
                     />
                     <FormError message={invalidNgayVao} />
@@ -1785,7 +1828,7 @@ export default function HopDongForm({
                         capNhatThanhVienForm(idx, "NgayDi", e.target.value)
                       }
                       className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 transition focus:outline-none disabled:bg-slate-100 disabled:text-slate-500 ${inputErrorClass(
-                        invalidNgayDi
+                        invalidNgayDi,
                       )}`}
                     />
                     <FormError message={invalidNgayDi} />
@@ -1840,12 +1883,11 @@ export default function HopDongForm({
             const soLuongHieuLuc = picked
               ? tinhSoLuongHieuLuc(pdv, picked.SoLuong, soThanhVienDangO)
               : 1;
-            const coCheGia: CoCheGiaDichVu =
-              picked?.CoCheGia || "CoDinhTheoHD";
+            const coCheGia: CoCheGiaDichVu = picked?.CoCheGia || "CoDinhTheoHD";
             const donGiaApDung =
               coCheGia === "TheoBangGiaChung"
                 ? donGiaDanhMuc
-                : picked?.DonGiaApDung ?? donGiaDanhMuc;
+                : (picked?.DonGiaApDung ?? donGiaDanhMuc);
             const khoaSoLuong =
               pdv.CachTinh === "TheoPhong" || pdv.CachTinh === "TheoNguoi";
 
@@ -1981,8 +2023,8 @@ export default function HopDongForm({
                                     1,
                                     Math.min(
                                       50,
-                                      Math.floor(Number(e.target.value)) || 1
-                                    )
+                                      Math.floor(Number(e.target.value)) || 1,
+                                    ),
                                   ),
                                 })
                               }
