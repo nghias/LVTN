@@ -76,17 +76,35 @@ const STATUS_BADGE: Record<
   },
 };
 
-const TX_STATUS_BADGE: Record<
-  GiaoDichDatCocItem['TrangThai'],
-  { label: string; className: string }
-> = {
+const DEFAULT_TX_STATUS_BADGE = {
+  label: 'Không xác định',
+  className: 'bg-slate-100 text-slate-600 border-slate-200',
+};
+
+const TX_STATUS_BADGE: Record<string, { label: string; className: string }> = {
   ChoXacNhan: {
     label: 'Chờ xác nhận',
+    className: 'bg-amber-50 text-amber-700 border-amber-200',
+  },
+  ChoThanhToan: {
+    label: 'Chờ thanh toán',
     className: 'bg-amber-50 text-amber-700 border-amber-200',
   },
   ThanhCong: {
     label: 'Thành công',
     className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  },
+  HetHan: {
+    label: 'Hết hạn QR',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
+  },
+  DaHuy: {
+    label: 'Đã hủy',
+    className: 'bg-slate-100 text-slate-600 border-slate-200',
+  },
+  ThatBai: {
+    label: 'Thất bại',
+    className: 'bg-rose-50 text-rose-600 border-rose-200',
   },
   TuChoi: {
     label: 'Đã hủy / Từ chối',
@@ -94,10 +112,11 @@ const TX_STATUS_BADGE: Record<
   },
 };
 
-const TX_METHOD_LABEL: Record<GiaoDichDatCocItem['PhuongThuc'], string> = {
+const TX_METHOD_LABEL: Record<string, string> = {
   PayOS: 'PayOS VietQR',
   ChuyenKhoan: 'Chuyển khoản',
   TienMat: 'Tiền mặt',
+  ViDienTu: 'Ví điện tử',
 };
 
 export default function QuanLyDatPhongPage() {
@@ -170,9 +189,16 @@ export default function QuanLyDatPhongPage() {
       setThongKe(res.data.thongKe);
       setKhuTroList(res.data.khuTroList || []);
 
-      // Đồng bộ lại modal lịch sử giao dịch nếu đang mở
+      // Đồng bộ lại modal lịch sử giao dịch nếu đang mở (ẩn nếu đơn là ChoThanhToan / DaHuy)
       setHistoryTarget((prev) =>
-        prev ? list.find((item) => item.MaDP === prev.MaDP) || null : null
+        prev
+          ? list.find(
+              (item) =>
+                item.MaDP === prev.MaDP &&
+                item.TrangThai !== 'ChoThanhToan' &&
+                item.TrangThai !== 'DaHuy'
+            ) || null
+          : null
       );
     } catch (err: any) {
       showError(err?.message || 'Không thể tải danh sách đặt cọc giữ phòng.');
@@ -410,7 +436,11 @@ export default function QuanLyDatPhongPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {danhSach.map((item) => {
-                        const badge = STATUS_BADGE[item.TrangThai];
+                        const badge = STATUS_BADGE[item.TrangThai] || {
+                          text: item.TrangThai,
+                          className:
+                            'bg-slate-50 text-slate-600 border-slate-200',
+                        };
                         const roomStatusText =
                           ROOM_STATUS_LABEL[item.TrangThaiPhong] ||
                           item.TrangThaiPhong;
@@ -422,6 +452,10 @@ export default function QuanLyDatPhongPage() {
                           Boolean(item.SoTienThucThu) &&
                           Number(item.SoTienThucThu) > Number(item.SoTienCoc);
                         const txCount = item.LichSuGiaoDich?.length || 0;
+                        const canShowHistory =
+                          txCount > 0 &&
+                          item.TrangThai !== 'ChoThanhToan' &&
+                          item.TrangThai !== 'DaHuy';
 
                         return (
                           <tr
@@ -529,7 +563,7 @@ export default function QuanLyDatPhongPage() {
                                     </a>
                                   )}
 
-                                  {txCount > 0 && (
+                                  {canShowHistory && (
                                     <button
                                       type="button"
                                       onClick={() => setHistoryTarget(item)}
@@ -666,7 +700,10 @@ export default function QuanLyDatPhongPage() {
                     </p>
                   ) : (
                     historyTarget.LichSuGiaoDich.map((gd) => {
-                      const txBadge = TX_STATUS_BADGE[gd.TrangThai];
+                      const txBadge = TX_STATUS_BADGE[gd.TrangThai] || {
+                        ...DEFAULT_TX_STATUS_BADGE,
+                        label: gd.TrangThai || DEFAULT_TX_STATUS_BADGE.label,
+                      };
                       const isThu = gd.LoaiGiaoDich === 'ThuCoc';
                       return (
                         <div
