@@ -69,6 +69,13 @@ const PHONG_STATUS_LABELS: Record<string, string> = {
   BaoTri: "Bảo trì",
 };
 
+const PHONG_STATUS_ORDER: Record<string, number> = {
+  Trong: 1,     // Lên đầu tiên
+  BaoTri: 2,    // Tiếp theo
+  DaDatCoc: 3,  // Phòng đang cọc (nếu có)
+  DangThue: 4,  // Cuối cùng
+};
+
 const HOP_DONG_STATUS_LABELS: Record<string, string> = {
   ChoHieuLuc: "Chờ hiệu lực",
   ConHieuLuc: "Còn hiệu lực",
@@ -466,6 +473,31 @@ export default function HopDongForm({
     () => danhSachPhong.find((p) => Number(p.MaPhong) === Number(maPhong)),
     [danhSachPhong, maPhong],
   );
+
+const danhSachPhongDaSapXep = useMemo(() => {
+  return [...danhSachPhong].sort((a, b) => {
+    const thuTuA = PHONG_STATUS_ORDER[String(a.TrangThai || "").trim()] ?? 99;
+    const thuTuB = PHONG_STATUS_ORDER[String(b.TrangThai || "").trim()] ?? 99;
+
+    if (thuTuA !== thuTuB) {
+      return thuTuA - thuTuB;
+    }
+
+    // Nếu cùng trạng thái thì sắp theo Tên khu -> Tên phòng (VD: P101, P102...)
+    const soSanhKhu = String(a.TenKhu || "").localeCompare(
+      String(b.TenKhu || ""),
+      "vi",
+      { numeric: true },
+    );
+    if (soSanhKhu !== 0) return soSanhKhu;
+
+    return String(a.TenPhong || "").localeCompare(
+      String(b.TenPhong || ""),
+      "vi",
+      { numeric: true },
+    );
+  });
+}, [danhSachPhong]);
 
   const giaDienNuocApDung = useMemo(() => {
     if (phongDangChon && giaDienNuocTheoKhu[Number(phongDangChon.MaKhu)]) {
@@ -1171,7 +1203,7 @@ export default function HopDongForm({
                 )}`}
               >
                 <option value="">-- Chọn phòng --</option>
-                {danhSachPhong.map((p) => {
+                {danhSachPhongDaSapXep.map((p) => {
                   const isBaoTri =
                     mode === "create" && String(p.TrangThai) === "BaoTri";
                   const nhanTrangThaiPhong =
