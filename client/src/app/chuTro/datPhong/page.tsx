@@ -23,10 +23,16 @@ import {
 const formatVND = (amount?: number | null) =>
   `${Math.round(Number(amount || 0)).toLocaleString('vi-VN')}đ`;
 
+const parseMySQLDateTime = (raw?: string | null): Date | null => {
+  if (!raw) return null;
+  const d = new Date(raw.replace(' ', 'T'));
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 const formatDateTime = (raw?: string | null) => {
   if (!raw) return '—';
-  const d = new Date(raw.replace(' ', 'T'));
-  if (Number.isNaN(d.getTime())) return raw;
+  const d = parseMySQLDateTime(raw);
+  if (!d) return raw;
   return d.toLocaleString('vi-VN', {
     hour: '2-digit',
     minute: '2-digit',
@@ -34,6 +40,52 @@ const formatDateTime = (raw?: string | null) => {
     month: '2-digit',
     year: 'numeric',
   });
+};
+
+const formatDateOnly = (raw?: string | null) => {
+  const d = parseMySQLDateTime(raw);
+  if (!d) return '—';
+  return d.toLocaleDateString('vi-VN', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  });
+};
+
+// Kiểm tra đã đến ngày hẹn xem phòng hay chưa (tính từ 00:00 của ngày hẹn)
+const isViewingDateReached = (
+  ngayHenXem?: string | null,
+  now: Date = new Date()
+): boolean => {
+  const visitDate = parseMySQLDateTime(ngayHenXem);
+  if (!visitDate) return true;
+  const visitDayStart = new Date(
+    visitDate.getFullYear(),
+    visitDate.getMonth(),
+    visitDate.getDate(),
+    0,
+    0,
+    0,
+    0
+  );
+  return now.getTime() >= visitDayStart.getTime();
+};
+
+// Kiểm tra đơn DaDatCoc đã quá hạn giữ phòng 7 ngày hay chưa
+const isOverdue7Days = (
+  item: DatPhongItem,
+  now: Date = new Date()
+): boolean => {
+  if (item.TrangThai !== 'DaDatCoc') return false;
+  const expireDate = parseMySQLDateTime(item.ThoiGianHetHanGiu);
+  if (expireDate) {
+    return now.getTime() >= expireDate.getTime();
+  }
+  const baseDate = parseMySQLDateTime(
+    item.ThoiGianThanhToan || item.ThoiGianTao
+  );
+  if (!baseDate) return false;
+  return now.getTime() >= baseDate.getTime() + 7 * 24 * 60 * 60 * 1000;
 };
 
 const ROOM_STATUS_LABEL: Record<string, string> = {
@@ -59,7 +111,7 @@ const STATUS_BADGE: Record<
     className: 'bg-rose-50 text-rose-700 border-rose-300 animate-pulse',
   },
   DaHoanCoc_ChotThue: {
-    text: 'Đã hoàn — Chốt thuê',
+    text: 'Đã hoàn — Nhận phòng',
     className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
   DaHoanCoc_KhongThue: {
@@ -67,8 +119,8 @@ const STATUS_BADGE: Record<
     className: 'bg-sky-50 text-sky-700 border-sky-200',
   },
   QuaHanMatCoc: {
-    text: 'Quá hạn — Chờ hoàn cọc',
-    className: 'bg-amber-50 text-amber-800 border-amber-300',
+    text: 'Quá hạn mất cọc',
+    className: 'bg-rose-50 text-rose-800 border-rose-300',
   },
   DaHuy: {
     text: 'Đã hủy (Hết hạn QR)',
@@ -76,35 +128,17 @@ const STATUS_BADGE: Record<
   },
 };
 
-const DEFAULT_TX_STATUS_BADGE = {
-  label: 'Không xác định',
-  className: 'bg-slate-100 text-slate-600 border-slate-200',
-};
-
-const TX_STATUS_BADGE: Record<string, { label: string; className: string }> = {
+const TX_STATUS_BADGE: Record<
+  GiaoDichDatCocItem['TrangThai'],
+  { label: string; className: string }
+> = {
   ChoXacNhan: {
     label: 'Chờ xác nhận',
-    className: 'bg-amber-50 text-amber-700 border-amber-200',
-  },
-  ChoThanhToan: {
-    label: 'Chờ thanh toán',
     className: 'bg-amber-50 text-amber-700 border-amber-200',
   },
   ThanhCong: {
     label: 'Thành công',
     className: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  },
-  HetHan: {
-    label: 'Hết hạn QR',
-    className: 'bg-slate-100 text-slate-600 border-slate-200',
-  },
-  DaHuy: {
-    label: 'Đã hủy',
-    className: 'bg-slate-100 text-slate-600 border-slate-200',
-  },
-  ThatBai: {
-    label: 'Thất bại',
-    className: 'bg-rose-50 text-rose-600 border-rose-200',
   },
   TuChoi: {
     label: 'Đã hủy / Từ chối',
@@ -112,16 +146,16 @@ const TX_STATUS_BADGE: Record<string, { label: string; className: string }> = {
   },
 };
 
-const TX_METHOD_LABEL: Record<string, string> = {
+const TX_METHOD_LABEL: Record<GiaoDichDatCocItem['PhuongThuc'], string> = {
   PayOS: 'PayOS VietQR',
   ChuyenKhoan: 'Chuyển khoản',
   TienMat: 'Tiền mặt',
-  ViDienTu: 'Ví điện tử',
 };
 
 export default function QuanLyDatPhongPage() {
   const { showSuccess, showError } = useAlertModal();
 
+  const [now, setNow] = useState<Date>(() => new Date());
   const [loading, setLoading] = useState(true);
   const [danhSach, setDanhSach] = useState<DatPhongItem[]>([]);
   const [khuTroList, setKhuTroList] = useState<KhuTroBrief[]>([]);
@@ -148,10 +182,11 @@ export default function QuanLyDatPhongPage() {
   const [debouncedKeyword, setDebouncedKeyword] = useState<string>('');
   const [keywordSynced, setKeywordSynced] = useState<boolean>(false);
 
-  // Modal xác nhận hoàn cọc
+  // Modal xác nhận hoàn cọc / xác nhận mất cọc
   const [refundTarget, setRefundTarget] = useState<{
     item: DatPhongItem;
     ketQua: KetQuaHoanCoc;
+    isOverdueAction?: boolean;
   } | null>(null);
   const [phuongThucHoan, setPhuongThucHoan] =
     useState<PhuongThucHoanCoc>('TienMat');
@@ -164,6 +199,11 @@ export default function QuanLyDatPhongPage() {
 
   // Modal xóa đơn đặt phòng
   const [deleteTarget, setDeleteTarget] = useState<DatPhongItem | null>(null);
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 60 * 1000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     if (!isReady) return;
@@ -189,16 +229,9 @@ export default function QuanLyDatPhongPage() {
       setThongKe(res.data.thongKe);
       setKhuTroList(res.data.khuTroList || []);
 
-      // Đồng bộ lại modal lịch sử giao dịch nếu đang mở (ẩn nếu đơn là ChoThanhToan / DaHuy)
+      // Đồng bộ lại modal lịch sử giao dịch nếu đang mở
       setHistoryTarget((prev) =>
-        prev
-          ? list.find(
-              (item) =>
-                item.MaDP === prev.MaDP &&
-                item.TrangThai !== 'ChoThanhToan' &&
-                item.TrangThai !== 'DaHuy'
-            ) || null
-          : null
+        prev ? list.find((item) => item.MaDP === prev.MaDP) || null : null
       );
     } catch (err: any) {
       showError(err?.message || 'Không thể tải danh sách đặt cọc giữ phòng.');
@@ -217,22 +250,38 @@ export default function QuanLyDatPhongPage() {
       ? item.SoTienThucThu
       : item.SoTienCoc;
 
-  const openRefundModal = (item: DatPhongItem, ketQua: KetQuaHoanCoc) => {
+  const openRefundModal = (
+    item: DatPhongItem,
+    ketQua: KetQuaHoanCoc,
+    isOverdueAction = false
+  ) => {
     const refundAmount = getActualRefundAmount(item);
-    const isOverdue = item.TrangThai === 'QuaHanMatCoc';
-    setRefundTarget({ item, ketQua });
-    setPhuongThucHoan(ketQua === 'TrungLap' ? 'ChuyenKhoan' : 'TienMat');
-    setGhiChuHoanCoc(
-      isOverdue
-        ? ketQua === 'ChotThue'
-          ? `Xác nhận hoàn cọc bổ sung (${formatVND(refundAmount)}) cho đơn quá hạn và chốt thuê phòng ${item.TenPhong}`
-          : `Xác nhận đã hoàn cọc (${formatVND(refundAmount)}) cho đơn quá hạn giữ phòng ${item.TenPhong}`
-        : ketQua === 'ChotThue'
-          ? `Hoàn cọc giữ chỗ (${formatVND(refundAmount)}) và lập hợp đồng thuê phòng ${item.TenPhong}`
-          : ketQua === 'KhongThue'
-            ? `Khách xem phòng không thuê, đã hoàn cọc giữ chỗ (${formatVND(refundAmount)})`
-            : `Đã hoàn tiền cọc (${formatVND(refundAmount)}) do giao dịch trùng lặp`
+    setRefundTarget({ item, ketQua, isOverdueAction });
+    setPhuongThucHoan(
+      ketQua === 'TrungLap' || isOverdueAction ? 'ChuyenKhoan' : 'TienMat'
     );
+
+    if (ketQua === 'MatCoc') {
+      setGhiChuHoanCoc(
+        `Quá 7 ngày giữ phòng ${item.TenPhong} khách không đến xem nhà — Xác nhận mất cọc (${formatVND(refundAmount)})`
+      );
+    } else if (ketQua === 'KhongThue' && isOverdueAction) {
+      setGhiChuHoanCoc(
+        `Khách không đến xem phòng ${item.TenPhong} và yêu cầu hoàn cọc sau 7 ngày (${formatVND(refundAmount)})`
+      );
+    } else if (ketQua === 'ChotThue') {
+      setGhiChuHoanCoc(
+        `Hoàn cọc giữ chỗ (${formatVND(refundAmount)}) và lập hợp đồng thuê phòng ${item.TenPhong}`
+      );
+    } else if (ketQua === 'KhongThue') {
+      setGhiChuHoanCoc(
+        `Khách xem phòng không thuê, đã hoàn cọc giữ chỗ (${formatVND(refundAmount)})`
+      );
+    } else {
+      setGhiChuHoanCoc(
+        `Đã hoàn tiền cọc (${formatVND(refundAmount)}) do giao dịch trùng lặp`
+      );
+    }
   };
 
   const handleConfirmRefund = async (e: React.FormEvent) => {
@@ -241,16 +290,32 @@ export default function QuanLyDatPhongPage() {
 
     try {
       setSubmittingRefund(true);
-      const res = await datPhongService.xacNhanHoanCoc(refundTarget.item.MaDP, {
-        ketQua: refundTarget.ketQua,
-        phuongThucHoan,
-        ghiChuHoanCoc: ghiChuHoanCoc.trim(),
-      });
-      showSuccess(res.message || 'Xác nhận hoàn cọc thành công!');
+      const payload =
+        refundTarget.ketQua === 'MatCoc'
+          ? {
+              ketQua: 'MatCoc' as KetQuaHoanCoc,
+              ghiChuHoanCoc: ghiChuHoanCoc.trim(),
+            }
+          : {
+              ketQua: refundTarget.ketQua,
+              phuongThucHoan,
+              ghiChuHoanCoc: ghiChuHoanCoc.trim(),
+            };
+
+      const res = await datPhongService.xacNhanHoanCoc(
+        refundTarget.item.MaDP,
+        payload
+      );
+      showSuccess(
+        res.message ||
+          (refundTarget.ketQua === 'MatCoc'
+            ? 'Đã xác nhận mất cọc thành công!'
+            : 'Xác nhận hoàn cọc thành công!')
+      );
       setRefundTarget(null);
       await loadData();
     } catch (err: any) {
-      showError(err?.message || 'Không thể xác nhận hoàn cọc.');
+      showError(err?.message || 'Không thể xử lý yêu cầu đặt cọc.');
     } finally {
       setSubmittingRefund(false);
     }
@@ -275,7 +340,9 @@ export default function QuanLyDatPhongPage() {
     }
   };
 
-  const isOverdueRefund = refundTarget?.item.TrangThai === 'QuaHanMatCoc';
+  const isForfeitModal = refundTarget?.ketQua === 'MatCoc';
+  const isOverdueRefundModal =
+    refundTarget?.ketQua === 'KhongThue' && refundTarget?.isOverdueAction;
 
   return (
     <ProtectedRoute allowedRoles={['ChuTro', 'QuanLy']}>
@@ -291,8 +358,8 @@ export default function QuanLyDatPhongPage() {
                   Quản Lý Đặt Cọc Giữ Phòng
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                  Theo dõi giao dịch cọc PayOS VietQR, đối soát biên lai khi
-                  khách đến xem phòng và xác nhận hoàn cọc 100%.
+                  Theo dõi giao dịch cọc PayOS VietQR, đối soát biên lai khi đến
+                  ngày hẹn xem phòng và xử lý đơn quá hạn 7 ngày.
                 </p>
               </div>
               <button
@@ -338,11 +405,11 @@ export default function QuanLyDatPhongPage() {
                   {thongKe.daHoanCoc}
                 </p>
               </div>
-              <div className="rounded-2xl border border-amber-200 bg-amber-50/70 p-3.5 shadow-2xs">
-                <span className="text-[11px] font-semibold text-amber-800">
-                  Quá hạn chờ hoàn cọc
+              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-2xs">
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Quá hạn mất cọc
                 </span>
-                <p className="mt-1 text-xl font-bold text-amber-800">
+                <p className="mt-1 text-xl font-bold text-slate-700">
                   {thongKe.quaHanMatCoc}
                 </p>
               </div>
@@ -388,15 +455,15 @@ export default function QuanLyDatPhongPage() {
                 >
                   <option value="ALL">Tất cả trạng thái</option>
                   <option value="TrungLapCanHoan">Trùng lặp cần hoàn</option>
-                  <option value="DaDatCoc">Đang giữ phòng</option>
-                  <option value="QuaHanMatCoc">Quá hạn — Chờ hoàn cọc</option>
+                  <option value="DaDatCoc">Đang giữ phòng / Chờ xử lý</option>
                   <option value="ChoThanhToan">Chờ thanh toán QR</option>
                   <option value="DaHoanCoc_ChotThue">
-                    Đã hoàn — Chốt thuê
+                    Đã hoàn — Nhận phòng
                   </option>
                   <option value="DaHoanCoc_KhongThue">
                     Đã hoàn — Không thuê
                   </option>
+                  <option value="QuaHanMatCoc">Quá hạn mất cọc</option>
                   <option value="DaHuy">Đã hủy</option>
                 </select>
               </div>
@@ -436,11 +503,19 @@ export default function QuanLyDatPhongPage() {
                     </thead>
                     <tbody className="divide-y divide-slate-100">
                       {danhSach.map((item) => {
-                        const badge = STATUS_BADGE[item.TrangThai] || {
-                          text: item.TrangThai,
-                          className:
-                            'bg-slate-50 text-slate-600 border-slate-200',
-                        };
+                        const overdue7Days = isOverdue7Days(item, now);
+                        const viewingReached = isViewingDateReached(
+                          item.NgayHenXem,
+                          now
+                        );
+                        const badge = overdue7Days
+                          ? {
+                              text: 'Quá hạn 7 ngày — Chờ xác nhận',
+                              className:
+                                'bg-amber-50 text-amber-800 border-amber-300',
+                            }
+                          : STATUS_BADGE[item.TrangThai];
+
                         const roomStatusText =
                           ROOM_STATUS_LABEL[item.TrangThaiPhong] ||
                           item.TrangThaiPhong;
@@ -452,10 +527,9 @@ export default function QuanLyDatPhongPage() {
                           Boolean(item.SoTienThucThu) &&
                           Number(item.SoTienThucThu) > Number(item.SoTienCoc);
                         const txCount = item.LichSuGiaoDich?.length || 0;
-                        const canShowHistory =
+                        const showTxButton =
                           txCount > 0 &&
-                          item.TrangThai !== 'ChoThanhToan' &&
-                          item.TrangThai !== 'DaHuy';
+                          !['ChoThanhToan', 'DaHuy'].includes(item.TrangThai);
 
                         return (
                           <tr
@@ -563,7 +637,7 @@ export default function QuanLyDatPhongPage() {
                                     </a>
                                   )}
 
-                                  {canShowHistory && (
+                                  {showTxButton && (
                                     <button
                                       type="button"
                                       onClick={() => setHistoryTarget(item)}
@@ -584,53 +658,64 @@ export default function QuanLyDatPhongPage() {
                                   )}
                                 </div>
 
-                                {item.TrangThai === 'DaDatCoc' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openRefundModal(item, 'ChotThue')
-                                      }
-                                      className="rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 cursor-pointer"
-                                    >
-                                      Hoàn cọc — Chốt thuê
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openRefundModal(item, 'KhongThue')
-                                      }
-                                      className="rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 cursor-pointer"
-                                    >
-                                      Hoàn cọc — Không thuê
-                                    </button>
-                                  </>
-                                )}
-
-                                {item.TrangThai === 'QuaHanMatCoc' && (
-                                  <>
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        openRefundModal(item, 'KhongThue')
-                                      }
-                                      className="rounded-lg bg-amber-500 hover:bg-amber-600 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
-                                    >
-                                      Xác nhận đã hoàn cọc
-                                    </button>
-                                    {item.TrangThaiPhong === 'Trong' && (
+                                {/* 1. Trong hạn 7 ngày: chỉ hiện 2 nút khi ĐẾN NGÀY HẸN XEM PHÒNG */}
+                                {item.TrangThai === 'DaDatCoc' &&
+                                  !overdue7Days &&
+                                  (viewingReached ? (
+                                    <>
                                       <button
                                         type="button"
                                         onClick={() =>
                                           openRefundModal(item, 'ChotThue')
                                         }
-                                        className="rounded-lg border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 px-2.5 py-1 text-[11px] font-bold text-emerald-800 cursor-pointer"
+                                        className="rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 cursor-pointer"
                                       >
-                                        Xác nhận hoàn — Chốt thuê
+                                        Hoàn cọc — Nhận phòng
                                       </button>
-                                    )}
-                                  </>
-                                )}
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openRefundModal(item, 'KhongThue')
+                                        }
+                                        className="rounded-lg border border-sky-200 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 cursor-pointer"
+                                      >
+                                        Hoàn cọc — Không thuê
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span className="inline-flex rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-500">
+                                      Chờ đến ngày hẹn ({formatDateOnly(item.NgayHenXem)})
+                                    </span>
+                                  ))}
+
+                                {/* 2. Sau 7 ngày: hiện nút Xác nhận mất cọc & nút Hoàn cọc (không đến xem) */}
+                                {item.TrangThai === 'DaDatCoc' &&
+                                  overdue7Days && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openRefundModal(item, 'MatCoc', true)
+                                        }
+                                        className="rounded-lg bg-rose-600 hover:bg-rose-700 px-2.5 py-1 text-[11px] font-bold text-white cursor-pointer"
+                                      >
+                                        Xác nhận mất cọc
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          openRefundModal(
+                                            item,
+                                            'KhongThue',
+                                            true
+                                          )
+                                        }
+                                        className="rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 px-2.5 py-1 text-[11px] font-bold text-sky-800 cursor-pointer"
+                                      >
+                                        Hoàn cọc — Không đến xem
+                                      </button>
+                                    </>
+                                  )}
 
                                 {item.TrangThai === 'TrungLapCanHoan' && (
                                   <button
@@ -700,10 +785,7 @@ export default function QuanLyDatPhongPage() {
                     </p>
                   ) : (
                     historyTarget.LichSuGiaoDich.map((gd) => {
-                      const txBadge = TX_STATUS_BADGE[gd.TrangThai] || {
-                        ...DEFAULT_TX_STATUS_BADGE,
-                        label: gd.TrangThai || DEFAULT_TX_STATUS_BADGE.label,
-                      };
+                      const txBadge = TX_STATUS_BADGE[gd.TrangThai];
                       const isThu = gd.LoaiGiaoDich === 'ThuCoc';
                       return (
                         <div
@@ -781,7 +863,7 @@ export default function QuanLyDatPhongPage() {
             </div>
           )}
 
-          {/* MODAL XÁC NHẬN HOÀN CỌC */}
+          {/* MODAL XÁC NHẬN HOÀN CỌC / XÁC NHẬN MẤT CỌC */}
           {refundTarget && (
             <div
               className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 backdrop-blur-xs p-4"
@@ -795,24 +877,26 @@ export default function QuanLyDatPhongPage() {
                 <div className="border-b border-slate-100 pb-3">
                   <span
                     className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-bold ${
-                      isOverdueRefund
-                        ? 'bg-amber-50 border-amber-300 text-amber-800'
-                        : 'bg-[#00FFCC]/30 border-teal-300 text-slate-900'
+                      isForfeitModal
+                        ? 'bg-rose-50 border-rose-300 text-rose-800'
+                        : isOverdueRefundModal
+                          ? 'bg-amber-50 border-amber-300 text-amber-800'
+                          : 'bg-[#00FFCC]/30 border-teal-300 text-slate-900'
                     }`}
                   >
                     {refundTarget.item.MaTraCuu} • {refundTarget.item.TenPhong}
-                    {isOverdueRefund ? ' • Quá hạn giữ phòng' : ''}
+                    {refundTarget.isOverdueAction ? ' • Quá hạn 7 ngày' : ''}
                   </span>
                   <h3 className="mt-1.5 text-base font-bold text-slate-900">
-                    {isOverdueRefund
-                      ? refundTarget.ketQua === 'ChotThue'
-                        ? 'Xác nhận hoàn cọc & Chốt thuê (Bổ sung)'
-                        : 'Xác nhận đã hoàn cọc (Đơn quá hạn)'
-                      : refundTarget.ketQua === 'ChotThue'
-                        ? 'Xác nhận Hoàn cọc & Chốt thuê'
-                        : refundTarget.ketQua === 'KhongThue'
-                          ? 'Xác nhận Hoàn cọc & Mở lại phòng trống'
-                          : 'Xác nhận Hoàn 100% đơn trùng lặp'}
+                    {isForfeitModal
+                      ? 'Xác nhận Mất cọc (Quá hạn 7 ngày)'
+                      : isOverdueRefundModal
+                        ? 'Xác nhận Hoàn cọc (Khách không đến xem)'
+                        : refundTarget.ketQua === 'ChotThue'
+                          ? 'Xác nhận Hoàn cọc & Nhận phòng'
+                          : refundTarget.ketQua === 'KhongThue'
+                            ? 'Xác nhận Hoàn cọc & Mở lại phòng trống'
+                            : 'Xác nhận Hoàn 100% đơn trùng lặp'}
                   </h3>
                 </div>
 
@@ -822,59 +906,73 @@ export default function QuanLyDatPhongPage() {
                     {refundTarget.item.SDT})
                   </p>
                   <p>
-                    Số tiền hoàn lại 100%:{' '}
-                    <b className="text-teal-700 text-sm">
+                    {isForfeitModal
+                      ? 'Số tiền cọc bị mất:'
+                      : 'Số tiền hoàn lại 100%:'}{' '}
+                    <b
+                      className={`text-sm ${
+                        isForfeitModal ? 'text-rose-700' : 'text-teal-700'
+                      }`}
+                    >
                       {formatVND(getActualRefundAmount(refundTarget.item))}
                     </b>
                   </p>
                   <p className="text-[11px] text-slate-500 pt-1">
-                    {isOverdueRefund
-                      ? refundTarget.ketQua === 'ChotThue'
-                        ? 'Hệ thống sẽ ghi nhận hoàn cọc bổ sung, chuyển đơn sang Chốt thuê và giữ phòng để bạn tiến hành lập Hợp đồng thuê.'
-                        : 'Hệ thống sẽ ghi nhận hoàn 100% tiền cọc (kể cả khi quản lý đã hoàn tiền trực tiếp trước đó nhưng quên xác nhận) và gửi Email biên nhận hoàn cọc cho khách.'
-                      : refundTarget.ketQua === 'ChotThue'
-                        ? 'Hệ thống sẽ ghi nhận hoàn cọc chốt thuê và giữ chỗ phòng cho tới khi bạn lập Hợp đồng thuê (khách khác không thể đặt đè).'
-                        : refundTarget.ketQua === 'KhongThue'
-                          ? 'Phòng sẽ tự động mở lại khả dụng để khách khác đặt phòng và hệ thống gửi Email xác nhận hoàn cọc.'
-                          : 'Phòng vẫn giữ chỗ cho khách thanh toán trước đó; hệ thống sẽ gửi Email xác nhận đã hoàn tiền cho đơn trùng lặp này.'}
+                    {isForfeitModal
+                      ? 'Khách không đến xem phòng sau thời hạn 7 ngày. Hệ thống sẽ chuyển đơn sang trạng thái Quá hạn mất cọc và gửi Email thông báo cho khách.'
+                      : isOverdueRefundModal
+                        ? 'Khách không đến xem phòng và yêu cầu hoàn cọc sau 7 ngày. Hệ thống sẽ ghi nhận hoàn 100% tiền cọc và gửi Email biên nhận cho khách.'
+                        : refundTarget.ketQua === 'ChotThue'
+                          ? 'Hệ thống sẽ ghi nhận hoàn cọc nhận phòng và giữ chỗ phòng cho tới khi bạn lập Hợp đồng thuê (khách khác không thể đặt đè).'
+                          : refundTarget.ketQua === 'KhongThue'
+                            ? 'Phòng sẽ tự động mở lại khả dụng để khách khác đặt phòng và hệ thống gửi Email xác nhận hoàn cọc.'
+                            : 'Phòng vẫn giữ chỗ cho khách thanh toán trước đó; hệ thống sẽ gửi Email xác nhận đã hoàn tiền cho đơn trùng lặp này.'}
                   </p>
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                    Phương thức đã hoàn tiền *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {(['TienMat', 'ChuyenKhoan'] as PhuongThucHoanCoc[]).map(
-                      (method) => (
-                        <button
-                          key={method}
-                          type="button"
-                          onClick={() => setPhuongThucHoan(method)}
-                          className={`rounded-xl border px-3 py-2.5 text-xs font-bold cursor-pointer transition ${
-                            phuongThucHoan === method
-                              ? 'border-teal-400 bg-[#00FFCC]/25 text-slate-900'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                          }`}
-                        >
-                          {method === 'TienMat'
-                            ? '💵 Tiền mặt'
-                            : '🏦 Chuyển khoản'}
-                        </button>
-                      )
-                    )}
+                {!isForfeitModal && (
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                      Phương thức đã hoàn tiền *
+                    </label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {(['TienMat', 'ChuyenKhoan'] as PhuongThucHoanCoc[]).map(
+                        (method) => (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => setPhuongThucHoan(method)}
+                            className={`rounded-xl border px-3 py-2.5 text-xs font-bold cursor-pointer transition ${
+                              phuongThucHoan === method
+                                ? 'border-teal-400 bg-[#00FFCC]/25 text-slate-900'
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                            }`}
+                          >
+                            {method === 'TienMat'
+                              ? '💵 Tiền mặt'
+                              : '🏦 Chuyển khoản'}
+                          </button>
+                        )
+                      )}
+                    </div>
                   </div>
-                </div>
+                )}
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Ghi chú hoàn cọc
+                    {isForfeitModal
+                      ? 'Ghi chú xác nhận mất cọc'
+                      : 'Ghi chú hoàn cọc'}
                   </label>
                   <textarea
                     rows={3}
                     value={ghiChuHoanCoc}
                     onChange={(e) => setGhiChuHoanCoc(e.target.value)}
-                    placeholder="VD: Đã chuyển khoản hoàn 100% qua MB Bank..."
+                    placeholder={
+                      isForfeitModal
+                        ? 'VD: Quá 7 ngày khách không đến xem phòng, đã liên hệ nhưng không phản hồi...'
+                        : 'VD: Đã chuyển khoản hoàn 100% qua MB Bank...'
+                    }
                     className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-900 focus:border-teal-500 focus:bg-white focus:outline-none"
                   />
                 </div>
@@ -890,9 +988,17 @@ export default function QuanLyDatPhongPage() {
                   <button
                     type="submit"
                     disabled={submittingRefund}
-                    className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-4 py-2 text-xs font-bold text-slate-900 disabled:opacity-60 cursor-pointer"
+                    className={`rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60 cursor-pointer ${
+                      isForfeitModal
+                        ? 'bg-rose-600 hover:bg-rose-700 text-white'
+                        : 'bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 text-slate-900'
+                    }`}
                   >
-                    {submittingRefund ? 'Đang lưu...' : 'Xác nhận đã hoàn tiền'}
+                    {submittingRefund
+                      ? 'Đang lưu...'
+                      : isForfeitModal
+                        ? 'Xác nhận mất cọc'
+                        : 'Xác nhận đã hoàn tiền'}
                   </button>
                 </div>
               </form>

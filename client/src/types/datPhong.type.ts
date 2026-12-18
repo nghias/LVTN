@@ -9,7 +9,7 @@ export type TrangThaiDatPhong =
   | 'DaHuy';
 
 export type PhuongThucHoanCoc = 'TienMat' | 'ChuyenKhoan';
-export type KetQuaHoanCoc = 'ChotThue' | 'KhongThue' | 'TrungLap';
+export type KetQuaHoanCoc = 'ChotThue' | 'KhongThue' | 'TrungLap' | 'MatCoc';
 
 export type LoaiGiaoDichDatCoc = 'ThuCoc' | 'HoanCoc';
 export type PhuongThucGiaoDichDatCoc = 'PayOS' | 'ChuyenKhoan' | 'TienMat';

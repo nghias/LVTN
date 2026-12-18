@@ -171,14 +171,14 @@ export const datPhongService = {
   },
 
   // 5. [ChuTro, QuanLy] Xác nhận hoàn cọc (ChotThue | KhongThue | TrungLap)
-  xacNhanHoanCoc: async (
-    maDP: number,
-    payload: {
-      ketQua: KetQuaHoanCoc;
-      phuongThucHoan: PhuongThucHoanCoc;
-      ghiChuHoanCoc?: string;
-      maHDT?: number | null;
-    }
+xacNhanHoanCoc: async (
+  maDP: number,
+  payload: {
+    ketQua: KetQuaHoanCoc;
+    phuongThucHoan?: PhuongThucHoanCoc;
+    ghiChuHoanCoc?: string;
+    maHDT?: number;
+  }
   ): Promise<{ success: boolean; message: string; data: DatPhongItem }> => {
     const res = await fetch(`${getApiBaseUrl()}/dat-phong/${maDP}/hoan-coc`, {
       method: 'PUT',

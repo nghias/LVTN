@@ -21,9 +21,13 @@ const decryptBookingContacts = (row) => {
     SDT: row.SDT ? safeDecrypt(row.SDT) : row.SDT,
     Email: row.Email ? safeDecrypt(row.Email) : row.Email,
     SDTQuanLy: row.SDTQuanLy ? safeDecrypt(row.SDTQuanLy) : row.SDTQuanLy,
-    EmailQuanLy: row.EmailQuanLy ? safeDecrypt(row.EmailQuanLy) : row.EmailQuanLy,
+    EmailQuanLy: row.EmailQuanLy
+      ? safeDecrypt(row.EmailQuanLy)
+      : row.EmailQuanLy,
     SDTChuTro: row.SDTChuTro ? safeDecrypt(row.SDTChuTro) : row.SDTChuTro,
-    EmailChuTro: row.EmailChuTro ? safeDecrypt(row.EmailChuTro) : row.EmailChuTro,
+    EmailChuTro: row.EmailChuTro
+      ? safeDecrypt(row.EmailChuTro)
+      : row.EmailChuTro,
   };
 };
 
@@ -33,7 +37,11 @@ const normalizePhuongThuc = (value, fallback = "ChuyenKhoan") => {
   if (["TienMat", "ChuyenKhoan", "ViDienTu"].includes(raw)) return raw;
   const lower = raw.toLowerCase();
   if (lower.includes("tienmat") || lower.includes("tiền mặt")) return "TienMat";
-  if (lower.includes("vi") || lower.includes("momo") || lower.includes("zalo")) {
+  if (
+    lower.includes("vi") ||
+    lower.includes("momo") ||
+    lower.includes("zalo")
+  ) {
     return "ViDienTu";
   }
   return fallback;
@@ -470,7 +478,9 @@ const DatPhongModel = {
         Number(activeDpRows[0]?.cnt || 0) === 0;
 
       const finalPaidAmount =
-        paidAmount !== null && paidAmount !== undefined && Number(paidAmount) > 0
+        paidAmount !== null &&
+        paidAmount !== undefined &&
+        Number(paidAmount) > 0
           ? Math.round(Number(paidAmount))
           : Number(booking.SoTienCocYeuCau ?? booking.SoTienCoc ?? 0);
 
@@ -581,8 +591,7 @@ const DatPhongModel = {
     }
   },
 
-  // 9. TRANSACTION XÁC NHẬN HOÀN CỌC (ChotThue | KhongThue | TrungLap)
-  // Hỗ trợ xác nhận hoàn cọc cho cả đơn đang giữ chỗ (DaDatCoc) và đơn quá hạn (QuaHanMatCoc)
+  // 9. TRANSACTION XÁC NHẬN HOÀN CỌC / XÁC NHẬN MẤT CỌC (ChotThue | KhongThue | TrungLap | MatCoc)
   confirmRefundTransaction: async ({
     maDP,
     ketQua,
@@ -596,7 +605,16 @@ const DatPhongModel = {
       await conn.beginTransaction();
 
       const [dpRows] = await conn.execute(
-        `SELECT * FROM DatPhong WHERE MaDP = ? FOR UPDATE`,
+        `SELECT
+           dp.*,
+           COALESCE(CURDATE() >= DATE(dp.NgayHenXem), 1) AS IsViewingDateReached,
+           (
+             (dp.ThoiGianHetHanGiu IS NOT NULL AND dp.ThoiGianHetHanGiu <= NOW())
+             OR (dp.ThoiGianHetHanGiu IS NULL AND DATE_ADD(dp.ThoiGianTao, INTERVAL 7 DAY) <= NOW())
+           ) AS IsOverdue7Days
+         FROM DatPhong dp
+         WHERE dp.MaDP = ?
+         FOR UPDATE`,
         [Number(maDP)],
       );
       const booking = dpRows[0];
@@ -604,6 +622,73 @@ const DatPhongModel = {
       if (!booking) {
         await conn.rollback();
         return { error: "NOT_FOUND" };
+      }
+
+      const isViewingDateReached = Boolean(
+        Number(booking.IsViewingDateReached),
+      );
+      const isOverdue7Days = Boolean(Number(booking.IsOverdue7Days));
+
+      // Chống xử lý trùng nếu đơn đã từng hoàn cọc thành công
+      const [existingRefund] = await conn.execute(
+        `SELECT MaGD FROM GiaoDichDatCoc
+         WHERE MaDP = ? AND LoaiGD = 'HoanCoc' AND TrangThai = 'ThanhCong'
+         LIMIT 1`,
+        [Number(maDP)],
+      );
+      if (existingRefund.length > 0) {
+        await conn.rollback();
+        return {
+          error: "INVALID_STATUS",
+          currentStatus: booking.TrangThai,
+          message: "Đơn đặt phòng này đã có giao dịch hoàn cọc thành công.",
+        };
+      }
+
+      // Nhánh mới: Xác nhận mất cọc sau 7 ngày (khách không đến xem nhà)
+      if (ketQua === "MatCoc") {
+        if (booking.TrangThai !== "DaDatCoc") {
+          await conn.rollback();
+          return {
+            error: "INVALID_STATUS",
+            currentStatus: booking.TrangThai,
+            message:
+              "Chỉ đơn đang giữ phòng đã quá hạn 7 ngày mới có thể xác nhận mất cọc.",
+          };
+        }
+
+        if (!isOverdue7Days) {
+          await conn.rollback();
+          return {
+            error: "INVALID_STATUS",
+            currentStatus: booking.TrangThai,
+            message:
+              "Chưa quá thời hạn giữ phòng 7 ngày, chưa thể xác nhận mất cọc.",
+          };
+        }
+
+        const forfeitNote =
+          ghiChuHoanCoc ||
+          "Quá 7 ngày khách không đến xem phòng — Quản lý xác nhận mất cọc";
+
+        await conn.execute(
+          `UPDATE DatPhong
+           SET TrangThai = 'QuaHanMatCoc',
+               GhiChu = CASE
+                 WHEN GhiChu IS NULL OR TRIM(GhiChu) = '' THEN ?
+                 ELSE CONCAT(GhiChu, ' | ', ?)
+               END
+           WHERE MaDP = ? AND TrangThai = 'DaDatCoc'`,
+          [forfeitNote, forfeitNote, Number(maDP)],
+        );
+
+        await conn.commit();
+        return {
+          success: true,
+          nextBookingStatus: "QuaHanMatCoc",
+          reopenedRoom: false,
+          isForfeited: true,
+        };
       }
 
       let nextBookingStatus = "";
@@ -620,95 +705,55 @@ const DatPhongModel = {
         }
         nextBookingStatus = "DaHoanCoc_KhongThue";
       } else if (ketQua === "KhongThue") {
-        if (!["DaDatCoc", "QuaHanMatCoc"].includes(booking.TrangThai)) {
+        if (booking.TrangThai !== "DaDatCoc") {
           await conn.rollback();
           return {
             error: "INVALID_STATUS",
             currentStatus: booking.TrangThai,
-            message:
-              "Chỉ đơn đang giữ phòng hoặc quá hạn chờ hoàn cọc mới có thể xác nhận hoàn cọc.",
+            message: "Chỉ đơn đang giữ phòng mới có thể xác nhận hoàn cọc.",
+          };
+        }
+        if (!isViewingDateReached && !isOverdue7Days) {
+          await conn.rollback();
+          return {
+            error: "INVALID_STATUS",
+            currentStatus: booking.TrangThai,
+            message: "Chưa đến ngày hẹn xem phòng, chưa thể xác nhận hoàn cọc.",
           };
         }
         nextBookingStatus = "DaHoanCoc_KhongThue";
       } else if (ketQua === "ChotThue") {
-        if (!["DaDatCoc", "QuaHanMatCoc"].includes(booking.TrangThai)) {
+        if (booking.TrangThai !== "DaDatCoc") {
           await conn.rollback();
           return {
             error: "INVALID_STATUS",
             currentStatus: booking.TrangThai,
             message:
-              "Chỉ đơn đang giữ phòng hoặc quá hạn chờ hoàn cọc mới có thể xác nhận hoàn cọc chốt thuê.",
+              "Chỉ đơn đang giữ phòng mới có thể xác nhận hoàn cọc nhận phòng.",
           };
         }
-
-        // Nếu xác nhận bù Chốt thuê cho đơn đã quá hạn -> kiểm tra phòng có bị người khác đặt/thuê chưa
-        if (booking.TrangThai === "QuaHanMatCoc" && !maHDT) {
-          const [roomRows] = await conn.execute(
-            `SELECT MaPhong, TenPhong, TrangThai
-             FROM Phong
-             WHERE MaPhong = ?
-             FOR UPDATE`,
-            [Number(booking.MaPhong)],
-          );
-          const room = roomRows[0];
-
-          const [[activeHdRows], [activeDpRows]] = await Promise.all([
-            conn.execute(
-              `SELECT COUNT(*) AS cnt
-               FROM HopDongThue
-               WHERE MaPhong = ? AND TrangThai = 'ConHieuLuc'`,
-              [Number(booking.MaPhong)],
-            ),
-            conn.execute(
-              `SELECT COUNT(*) AS cnt
-               FROM DatPhong
-               WHERE MaPhong = ?
-                 AND MaDP != ?
-                 AND (
-                   (TrangThai = 'DaDatCoc' AND (ThoiGianHetHanGiu IS NULL OR ThoiGianHetHanGiu > NOW()))
-                   OR (TrangThai = 'DaHoanCoc_ChotThue' AND MaHDT IS NULL)
-                 )`,
-              [Number(booking.MaPhong), Number(maDP)],
-            ),
-          ]);
-
-          const isRoomStillAvailable =
-            room &&
-            String(room.TrangThai).trim() === "Trong" &&
-            Number(activeHdRows[0]?.cnt || 0) === 0 &&
-            Number(activeDpRows[0]?.cnt || 0) === 0;
-
-          if (!isRoomStillAvailable) {
-            await conn.rollback();
-            return {
-              error: "INVALID_STATUS",
-              currentStatus: booking.TrangThai,
-              message:
-                "Phòng hiện đã có khách khác đặt cọc hoặc đang thuê. Vui lòng chọn 'Xác nhận đã hoàn cọc' (Không thuê) thay vì Chốt thuê.",
-            };
-          }
+        if (!isViewingDateReached) {
+          await conn.rollback();
+          return {
+            error: "INVALID_STATUS",
+            currentStatus: booking.TrangThai,
+            message:
+              "Chỉ có thể xác nhận hoàn cọc nhận phòng khi đã đến ngày hẹn xem phòng.",
+          };
         }
-
+        if (isOverdue7Days) {
+          await conn.rollback();
+          return {
+            error: "INVALID_STATUS",
+            currentStatus: booking.TrangThai,
+            message:
+              "Đơn đã quá hạn giữ phòng 7 ngày, không thể chốt nhận phòng. Vui lòng chọn Xác nhận mất cọc hoặc Hoàn cọc (Không đến xem).",
+          };
+        }
         nextBookingStatus = "DaHoanCoc_ChotThue";
       } else {
         await conn.rollback();
         return { error: "INVALID_ACTION" };
-      }
-
-      // Chống hoàn cọc trùng 2 lần
-      const [existingRefund] = await conn.execute(
-        `SELECT MaGD FROM GiaoDichDatCoc
-         WHERE MaDP = ? AND LoaiGD = 'HoanCoc' AND TrangThai = 'ThanhCong'
-         LIMIT 1`,
-        [Number(maDP)],
-      );
-      if (existingRefund.length > 0) {
-        await conn.rollback();
-        return {
-          error: "INVALID_STATUS",
-          currentStatus: booking.TrangThai,
-          message: "Đơn đặt phòng này đã có giao dịch hoàn cọc thành công.",
-        };
       }
 
       // Kiểm tra MaHDT nếu chốt thuê và có truyền kèm mã hợp đồng
@@ -718,7 +763,10 @@ const DatPhongModel = {
           `SELECT MaHDT, MaPhong FROM HopDongThue WHERE MaHDT = ? LIMIT 1`,
           [Number(maHDT)],
         );
-        if (!hdRows[0] || Number(hdRows[0].MaPhong) !== Number(booking.MaPhong)) {
+        if (
+          !hdRows[0] ||
+          Number(hdRows[0].MaPhong) !== Number(booking.MaPhong)
+        ) {
           await conn.rollback();
           return {
             error: "INVALID_CONTRACT",
@@ -770,7 +818,8 @@ const DatPhongModel = {
       return {
         success: true,
         nextBookingStatus,
-        reopenedRoom: ketQua === "KhongThue" && booking.TrangThai === "DaDatCoc",
+        reopenedRoom: ketQua === "KhongThue" && !isOverdue7Days,
+        isForfeited: false,
       };
     } catch (error) {
       await conn.rollback();
@@ -872,11 +921,11 @@ const DatPhongModel = {
 
     sql += `
       ORDER BY
-        CASE dp.TrangThai
-          WHEN 'TrungLapCanHoan' THEN 1
-          WHEN 'DaDatCoc' THEN 2
-          WHEN 'QuaHanMatCoc' THEN 3
-          WHEN 'ChoThanhToan' THEN 4
+        CASE
+          WHEN dp.TrangThai = 'TrungLapCanHoan' THEN 1
+          WHEN dp.TrangThai = 'DaDatCoc' AND dp.ThoiGianHetHanGiu IS NOT NULL AND dp.ThoiGianHetHanGiu <= NOW() THEN 2
+          WHEN dp.TrangThai = 'DaDatCoc' THEN 3
+          WHEN dp.TrangThai = 'ChoThanhToan' THEN 4
           ELSE 5
         END ASC,
         dp.ThoiGianTao DESC,
@@ -891,12 +940,24 @@ const DatPhongModel = {
       const kw = String(keyword).trim().toLowerCase();
       decrypted = decrypted.filter(
         (item) =>
-          String(item.MaTraCuu || "").toLowerCase().includes(kw) ||
-          String(item.HoTenKhach || "").toLowerCase().includes(kw) ||
-          String(item.SDT || "").toLowerCase().includes(kw) ||
-          String(item.Email || "").toLowerCase().includes(kw) ||
-          String(item.TenPhong || "").toLowerCase().includes(kw) ||
-          String(item.TenKhu || "").toLowerCase().includes(kw),
+          String(item.MaTraCuu || "")
+            .toLowerCase()
+            .includes(kw) ||
+          String(item.HoTenKhach || "")
+            .toLowerCase()
+            .includes(kw) ||
+          String(item.SDT || "")
+            .toLowerCase()
+            .includes(kw) ||
+          String(item.Email || "")
+            .toLowerCase()
+            .includes(kw) ||
+          String(item.TenPhong || "")
+            .toLowerCase()
+            .includes(kw) ||
+          String(item.TenKhu || "")
+            .toLowerCase()
+            .includes(kw),
       );
     }
 
@@ -1048,6 +1109,8 @@ const DatPhongModel = {
         }
       }
 
+      const OVERDUE_MARKER = "[Quá hạn 7 ngày - Chờ quản lý xác nhận]";
+
       const [expiredHoldRows] = await conn.execute(
         `SELECT dp.MaDP, dp.MaTraCuu, dp.MaPhong, dp.HoTenKhach, dp.SDT, dp.Email,
                 dp.SoTienCocYeuCau AS SoTienCoc,
@@ -1065,8 +1128,24 @@ const DatPhongModel = {
          WHERE dp.TrangThai = 'DaDatCoc'
            AND dp.ThoiGianHetHanGiu IS NOT NULL
            AND dp.ThoiGianHetHanGiu <= NOW()
+           AND (dp.GhiChu IS NULL OR dp.GhiChu NOT LIKE ?)
          FOR UPDATE`,
+        [`%${OVERDUE_MARKER}%`],
       );
+
+      // Giữ nguyên TrangThai = 'DaDatCoc' để quản lý bấm "Xác nhận mất cọc" hoặc "Hoàn cọc — Không đến xem"
+      // Phòng đã tự động mở lại Trống nhờ điều kiện ThoiGianHetHanGiu > NOW()
+      for (const row of expiredHoldRows) {
+        await conn.execute(
+          `UPDATE DatPhong
+           SET GhiChu = CASE
+                 WHEN GhiChu IS NULL OR TRIM(GhiChu) = '' THEN ?
+                 ELSE CONCAT(GhiChu, ' | ', ?)
+               END
+           WHERE MaDP = ? AND TrangThai = 'DaDatCoc'`,
+          [OVERDUE_MARKER, OVERDUE_MARKER, Number(row.MaDP)],
+        );
+      }
 
       const holdReason =
         "Quá thời hạn giữ phòng (7 ngày), phòng đã mở lại trống — Chờ quản lý kiểm tra/xác nhận hoàn cọc";
@@ -1084,7 +1163,9 @@ const DatPhongModel = {
       }
 
       await conn.commit();
-      const decryptedExpiredHoldRows = expiredHoldRows.map(decryptBookingContacts);
+      const decryptedExpiredHoldRows = expiredHoldRows.map(
+        decryptBookingContacts,
+      );
       return {
         cancelledQrCount,
         expiredHoldRows: decryptedExpiredHoldRows,
@@ -1131,8 +1212,7 @@ const DatPhongModel = {
           deleted: false,
           statusCode: 409,
           code: "CONFLICT_LINKED_CONTRACT",
-          message:
-            "Không thể xóa đơn đặt phòng đã liên kết với Hợp đồng thuê.",
+          message: "Không thể xóa đơn đặt phòng đã liên kết với Hợp đồng thuê.",
         };
       }
 

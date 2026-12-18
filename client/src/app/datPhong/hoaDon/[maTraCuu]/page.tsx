@@ -151,6 +151,7 @@ function HoaDonDatCocContent() {
   const [loading, setLoading] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [isManager, setIsManager] = useState<boolean>(false);
+  const [downloaded, setDownloaded] = useState<boolean>(false);
 
   useEffect(() => {
     let isMounted = true;
@@ -228,6 +229,9 @@ function HoaDonDatCocContent() {
   const managerEmail = getSafeEmail(booking?.EmailQuanLy);
   const cleanManagerPhone = getCleanDialPhone(booking?.SDTQuanLy);
   const isOverduePendingRefund = booking?.TrangThai === 'QuaHanMatCoc';
+  const isPaidBooking = Boolean(
+    booking && !['ChoThanhToan', 'DaHuy'].includes(booking.TrangThai)
+  );
   const confirmedTransactions = (booking?.LichSuGiaoDich || []).filter(
     (gd) => gd.TrangThai === 'ThanhCong'
   );
@@ -235,6 +239,12 @@ function HoaDonDatCocContent() {
     booking?.SoTienThucThu && booking.SoTienThucThu > 0
       ? booking.SoTienThucThu
       : booking?.SoTienCoc || 0;
+
+  const handlePrintInvoice = () => {
+    if (typeof window !== 'undefined') {
+      window.print();
+    }
+  };
 
   const handleDownloadInvoice = () => {
     if (!booking) return;
@@ -367,6 +377,9 @@ function HoaDonDatCocContent() {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
+
+    setDownloaded(true);
+    setTimeout(() => setDownloaded(false), 3000);
   };
 
   const statusMeta = booking ? STATUS_META[booking.TrangThai] : null;
@@ -418,16 +431,65 @@ function HoaDonDatCocContent() {
               </Link>
             )}
             {booking && (
-              <button
-                type="button"
-                onClick={handleDownloadInvoice}
-                className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xs transition cursor-pointer"
-              >
-                ⬇ Tải hóa đơn về máy
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handlePrintInvoice}
+                  className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xs transition cursor-pointer"
+                >
+                  🖨 In / Lưu PDF
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadInvoice}
+                  className="rounded-xl border border-teal-300 bg-[#00FFCC] hover:bg-[#00e6b8] px-4 py-2 text-xs font-bold text-slate-900 shadow-2xs transition cursor-pointer"
+                >
+                  {downloaded ? '✓ Đã tải hóa đơn' : '⬇ Tải hóa đơn về máy'}
+                </button>
+              </>
             )}
           </div>
         </div>
+
+        {/* Khối hướng dẫn tải & lưu hóa đơn ngay sau khi chuyển khoản */}
+        {!loading && booking && isPaidBooking && !isManager && (
+          <div className="no-print rounded-2xl border border-teal-300 bg-teal-50/90 p-5 text-xs sm:text-sm text-slate-800 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="font-bold text-teal-950 text-sm">
+                Hướng dẫn lưu &amp; tải hóa đơn sau khi đã chuyển khoản
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadInvoice}
+                  className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-400 px-3.5 py-1.5 text-xs font-bold text-slate-900 cursor-pointer transition"
+                >
+                  {downloaded ? '✓ Đã lưu về máy' : '⬇ Tải hóa đơn ngay'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrintInvoice}
+                  className="rounded-xl bg-white hover:bg-slate-50 border border-slate-300 px-3.5 py-1.5 text-xs font-bold text-slate-800 cursor-pointer transition"
+                >
+                  🖨 Lưu dạng PDF
+                </button>
+              </div>
+            </div>
+
+            <ol className="list-decimal pl-5 space-y-1 text-xs leading-relaxed text-slate-700">
+              <li>
+                <b>Lưu trực tiếp về thiết bị:</b> Bấm <b>&ldquo;⬇ Tải hóa đơn ngay&rdquo;</b> để tải tệp biên lai (<code>HoaDonDatCoc_{booking.MaTraCuu}.html</code>), hoặc bấm <b>&ldquo;🖨 Lưu dạng PDF&rdquo;</b> rồi chọn <i>Lưu dưới dạng PDF</i>.
+              </li>
+              <li>
+                <b>Chụp ảnh màn hình dự phòng:</b> Chụp lại màn hình hiển thị rõ <b>Mã tra cứu ({booking.MaTraCuu})</b> để xuất trình nhanh cho quản lý khi đến xem phòng và nhận hoàn cọc 100%.
+              </li>
+              <li>
+                <b>Kiểm tra Email đã đăng ký:</b> Hóa đơn cũng đã được gửi tới{' '}
+                <b className="text-slate-900 break-all">{guestEmail || 'Email của bạn'}</b>. Nếu chưa thấy trong Hộp thư đến, hãy kiểm tra mục <b>Spam / Thư rác</b> — trường hợp lỡ nhập nhầm Email, bạn vẫn có thể dùng bản đã tải này và liên hệ Quản lý cơ sở bên dưới để đối soát qua SĐT.
+              </li>
+            </ol>
+          </div>
+        )}
 
         {loading && (
           <div className="rounded-3xl border border-slate-200 bg-white p-14 text-center space-y-3 shadow-xs">

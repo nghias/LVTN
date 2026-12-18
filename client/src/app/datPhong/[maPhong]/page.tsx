@@ -55,6 +55,127 @@ const VIETNAM_PHONE_REGEX =
   /^(0|\+84)(3[2-9]|5[25689]|7[06-9]|8[1-9]|9[0-9])[0-9]{7}$/;
 const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
 
+// Danh sách tên miền phổ biến & bản đồ các lỗi gõ nhầm thường gặp
+const COMMON_EMAIL_DOMAINS = [
+  'gmail.com',
+  'yahoo.com',
+  'yahoo.com.vn',
+  'outlook.com',
+  'hotmail.com',
+  'icloud.com',
+  'live.com',
+] as const;
+
+const EMAIL_DOMAIN_TYPO_MAP: Record<string, string> = {
+  'gamil.com': 'gmail.com',
+  'gmial.com': 'gmail.com',
+  'gnail.com': 'gmail.com',
+  'gmal.com': 'gmail.com',
+  'gmai.com': 'gmail.com',
+  'gmali.com': 'gmail.com',
+  'gmaill.com': 'gmail.com',
+  'gimail.com': 'gmail.com',
+  'gamail.com': 'gmail.com',
+  'gmail.co': 'gmail.com',
+  'gmail.con': 'gmail.com',
+  'gmail.cm': 'gmail.com',
+  'gmail.om': 'gmail.com',
+  'gmail.cmo': 'gmail.com',
+  'gmail.ocm': 'gmail.com',
+  'gmail.vn': 'gmail.com',
+  'gmail.com.vn': 'gmail.com',
+  'yaho.com': 'yahoo.com',
+  'yhoo.com': 'yahoo.com',
+  'yahoo.con': 'yahoo.com',
+  'yahoo.co': 'yahoo.com',
+  'yahoo.cm': 'yahoo.com',
+  'yahoo.vn': 'yahoo.com.vn',
+  'hotmal.com': 'hotmail.com',
+  'hotmial.com': 'hotmail.com',
+  'hotmail.con': 'hotmail.com',
+  'hotmail.co': 'hotmail.com',
+  'outlok.com': 'outlook.com',
+  'outllok.com': 'outlook.com',
+  'outloo.com': 'outlook.com',
+  'outlook.con': 'outlook.com',
+  'outlook.co': 'outlook.com',
+  'iclod.com': 'icloud.com',
+  'icoud.com': 'icloud.com',
+  'icloud.con': 'icloud.com',
+  'icloud.co': 'icloud.com',
+};
+
+const levenshteinDistance = (a: string, b: string): number => {
+  const m = a.length;
+  const n = b.length;
+  const dp: number[][] = Array.from({ length: m + 1 }, () =>
+    Array(n + 1).fill(0)
+  );
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(
+        dp[i - 1][j] + 1,
+        dp[i][j - 1] + 1,
+        dp[i - 1][j - 1] + cost
+      );
+    }
+  }
+  return dp[m][n];
+};
+
+const getEmailDomainSuggestion = (
+  rawEmail: string
+): { typedDomain: string; suggestedDomain: string; suggestedEmail: string } | null => {
+  const cleaned = rawEmail.trim().toLowerCase();
+  const atIndex = cleaned.lastIndexOf('@');
+  if (atIndex <= 0) return null;
+
+  const localPart = cleaned.slice(0, atIndex);
+  const domain = cleaned.slice(atIndex + 1);
+  if (!domain || !domain.includes('.')) return null;
+
+  if ((COMMON_EMAIL_DOMAINS as readonly string[]).includes(domain)) {
+    return null;
+  }
+
+  if (EMAIL_DOMAIN_TYPO_MAP[domain]) {
+    const suggestedDomain = EMAIL_DOMAIN_TYPO_MAP[domain];
+    return {
+      typedDomain: domain,
+      suggestedDomain,
+      suggestedEmail: `${localPart}@${suggestedDomain}`,
+    };
+  }
+
+  // So khớp gần đúng (lệch 1-2 ký tự) với các tên miền phổ biến
+  if (domain.length >= 6) {
+    let bestDomain: string | null = null;
+    let bestDist = Infinity;
+
+    for (const candidate of COMMON_EMAIL_DOMAINS) {
+      const dist = levenshteinDistance(domain, candidate);
+      if (dist > 0 && dist <= 2 && dist < bestDist) {
+        bestDist = dist;
+        bestDomain = candidate;
+      }
+    }
+
+    if (bestDomain) {
+      return {
+        typedDomain: domain,
+        suggestedDomain: bestDomain,
+        suggestedEmail: `${localPart}@${bestDomain}`,
+      };
+    }
+  }
+
+  return null;
+};
+
 const pad2 = (n: number) => String(n).padStart(2, '0');
 
 const toLocalDateString = (d: Date) =>
@@ -115,7 +236,13 @@ const normalizePhone = (raw: string) => {
   return cleaned;
 };
 
-type FieldName = 'hoTenKhach' | 'sdt' | 'email' | 'ngayHenXem' | 'ghiChu';
+type FieldName =
+  | 'hoTenKhach'
+  | 'sdt'
+  | 'email'
+  | 'confirmEmail'
+  | 'ngayHenXem'
+  | 'ghiChu';
 type FieldErrors = Partial<Record<FieldName, string>>;
 
 export default function DatPhongPage() {
@@ -134,6 +261,8 @@ export default function DatPhongPage() {
   const [hoTenKhach, setHoTenKhach] = useState('');
   const [sdt, setSdt] = useState('');
   const [email, setEmail] = useState('');
+  const [confirmEmail, setConfirmEmail] = useState('');
+  const [pasteBlockedNotice, setPasteBlockedNotice] = useState(false);
   const [ngayHen, setNgayHen] = useState('');
   const [gioHen, setGioHen] = useState('09:00');
   const [ghiChu, setGhiChu] = useState('');
@@ -145,6 +274,7 @@ export default function DatPhongPage() {
     hoTenKhach: useRef<HTMLInputElement>(null),
     sdt: useRef<HTMLInputElement>(null),
     email: useRef<HTMLInputElement>(null),
+    confirmEmail: useRef<HTMLInputElement>(null),
     ngayHenXem: useRef<HTMLInputElement>(null),
     ghiChu: useRef<HTMLTextAreaElement>(null),
   };
@@ -189,6 +319,21 @@ export default function DatPhongPage() {
     return room.SoTienCocQuyDinh ?? calculateFixedDeposit(room.Gia);
   }, [room]);
 
+  const emailDomainSuggestion = useMemo(
+    () => getEmailDomainSuggestion(email),
+    [email]
+  );
+
+  const isEmailMatched = useMemo(() => {
+    const cleanEmail = email.trim().toLowerCase();
+    const cleanConfirm = confirmEmail.trim().toLowerCase();
+    return (
+      Boolean(cleanEmail) &&
+      EMAIL_REGEX.test(cleanEmail) &&
+      cleanEmail === cleanConfirm
+    );
+  }, [email, confirmEmail]);
+
   const { minVisitDate, maxVisitDate } = useMemo(() => {
     if (!now) return { minVisitDate: '', maxVisitDate: '' };
 
@@ -226,6 +371,7 @@ export default function DatPhongPage() {
       hoTenKhach?: string;
       sdt?: string;
       email?: string;
+      confirmEmail?: string;
       ngayHen?: string;
       gioHen?: string;
       ghiChu?: string;
@@ -234,6 +380,7 @@ export default function DatPhongPage() {
     const valHoTen = overrides?.hoTenKhach ?? hoTenKhach;
     const valSdt = overrides?.sdt ?? sdt;
     const valEmail = overrides?.email ?? email;
+    const valConfirmEmail = overrides?.confirmEmail ?? confirmEmail;
     const valNgay = overrides?.ngayHen ?? ngayHen;
     const valGio = overrides?.gioHen ?? gioHen;
     const valGhiChu = overrides?.ghiChu ?? ghiChu;
@@ -268,6 +415,18 @@ export default function DatPhongPage() {
         if (cleaned.length > 150) return 'Email không được vượt quá 150 ký tự.';
         if (/\s/.test(cleaned) || !EMAIL_REGEX.test(cleaned)) {
           return 'Định dạng Email không hợp lệ (VD: nguyenvana@gmail.com).';
+        }
+        return undefined;
+      }
+
+      case 'confirmEmail': {
+        const cleanedConfirm = valConfirmEmail.trim().toLowerCase();
+        const cleanedEmail = valEmail.trim().toLowerCase();
+        if (!cleanedConfirm) {
+          return 'Vui lòng nhập lại Email để xác nhận chính xác.';
+        }
+        if (cleanedConfirm !== cleanedEmail) {
+          return 'Email xác nhận không khớp với Email nhận hóa đơn phía trên.';
         }
         return undefined;
       }
@@ -331,6 +490,24 @@ export default function DatPhongPage() {
     setErrors((prev) => ({ ...prev, [field]: validateField(field) }));
   };
 
+  const handleApplyEmailSuggestion = (suggestedEmail: string) => {
+    setEmail(suggestedEmail);
+    setSubmitError(null);
+    setTouched((prev) => ({ ...prev, email: true }));
+    setErrors((prev) => ({
+      ...prev,
+      email: validateField('email', { email: suggestedEmail }),
+      ...(touched.confirmEmail || confirmEmail
+        ? {
+            confirmEmail: validateField('confirmEmail', {
+              email: suggestedEmail,
+              confirmEmail,
+            }),
+          }
+        : {}),
+    }));
+  };
+
   const handleDateChange = (newDate: string) => {
     setNgayHen(newDate);
     setSubmitError(null);
@@ -383,6 +560,7 @@ export default function DatPhongPage() {
       'hoTenKhach',
       'sdt',
       'email',
+      'confirmEmail',
       'ngayHenXem',
       'ghiChu',
     ];
@@ -466,7 +644,9 @@ export default function DatPhongPage() {
     : false;
 
   const unavailableLabel =
-    room?.DangDuocGiuCoc || room?.DangChoLapHopDong || room?.TrangThai === 'DaDatCoc'
+    room?.DangDuocGiuCoc ||
+    room?.DangChoLapHopDong ||
+    room?.TrangThai === 'DaDatCoc'
       ? 'Đang được giữ chỗ'
       : room?.TrangThai === 'DangThue'
         ? 'Đang cho thuê'
@@ -564,6 +744,7 @@ export default function DatPhongPage() {
                   </div>
                 )}
 
+                {/* Họ tên & Số điện thoại */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label
@@ -647,137 +828,269 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="email"
-                      className="block text-xs font-bold text-slate-700 mb-1"
-                    >
-                      Email nhận hóa đơn <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      ref={fieldRefs.email}
-                      id="email"
-                      type="email"
-                      maxLength={150}
-                      autoComplete="email"
-                      placeholder="ban@gmail.com"
-                      value={email}
-                      aria-invalid={Boolean(touched.email && errors.email)}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setEmail(val);
-                        setSubmitError(null);
-                        if (touched.email) {
-                          setErrors((prev) => ({
-                            ...prev,
-                            email: validateField('email', { email: val }),
-                          }));
-                        }
-                      }}
-                      onBlur={() => handleBlur('email')}
-                      className={getInputClass(
-                        Boolean(touched.email && errors.email)
-                      )}
-                    />
-                    {touched.email && errors.email && (
-                      <p className="mt-1 text-xs font-medium text-rose-600">
-                        {errors.email}
-                      </p>
-                    )}
+                {/* Khối cảnh báo tầm quan trọng của Email + 2 ô nhập & xác nhận Email */}
+                <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-4 space-y-3">
+                  <div
+                    role="note"
+                    className="flex items-start gap-2.5 text-xs text-amber-950 leading-relaxed"
+                  >
+                    <span className="shrink-0 mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-200 text-amber-900 font-extrabold text-[11px]">
+                      !
+                    </span>
+                    <p>
+                      <b className="text-amber-950">
+                        Email rất quan trọng trong quá trình đặt cọc — vui lòng nhập thật chính xác:
+                      </b>{' '}
+                      Hệ thống sẽ gửi <b>Biên lai đặt cọc điện tử</b>, <b>Mã tra cứu hoàn cọc 100%</b>,
+                      thông tin liên hệ Quản lý cơ sở và các thông báo hoàn tiền/hết hạn giữ phòng về địa
+                      chỉ Email này. Nhập sai Email có thể khiến bạn không nhận được hóa đơn đối soát.
+                    </p>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="ngayHen"
-                      className="block text-xs font-bold text-slate-700 mb-1"
-                    >
-                      Ngày &amp; giờ hẹn xem phòng{' '}
-                      <span className="text-rose-500">*</span>
-                    </label>
-                    <div className="grid grid-cols-12 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                      <label
+                        htmlFor="email"
+                        className="block text-xs font-bold text-slate-700 mb-1"
+                      >
+                        Email nhận hóa đơn <span className="text-rose-500">*</span>
+                      </label>
                       <input
-                        ref={fieldRefs.ngayHenXem}
-                        id="ngayHen"
-                        type="date"
-                        min={minVisitDate}
-                        max={maxVisitDate}
-                        value={ngayHen}
-                        aria-invalid={Boolean(
-                          touched.ngayHenXem && errors.ngayHenXem
+                        ref={fieldRefs.email}
+                        id="email"
+                        type="email"
+                        maxLength={150}
+                        autoComplete="email"
+                        spellCheck={false}
+                        placeholder="ban@gmail.com"
+                        value={email}
+                        aria-invalid={Boolean(touched.email && errors.email)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setEmail(val);
+                          setSubmitError(null);
+                          if (touched.email) {
+                            setErrors((prev) => ({
+                              ...prev,
+                              email: validateField('email', { email: val }),
+                            }));
+                          }
+                          if (touched.confirmEmail || confirmEmail) {
+                            setErrors((prev) => ({
+                              ...prev,
+                              confirmEmail: validateField('confirmEmail', {
+                                email: val,
+                                confirmEmail,
+                              }),
+                            }));
+                          }
+                        }}
+                        onBlur={() => handleBlur('email')}
+                        className={getInputClass(
+                          Boolean(touched.email && errors.email),
+                          'bg-white'
                         )}
-                        onChange={(e) => handleDateChange(e.target.value)}
-                        onBlur={() => handleBlur('ngayHenXem')}
-                        className={`col-span-7 ${getInputClass(
-                          Boolean(touched.ngayHenXem && errors.ngayHenXem)
-                        )}`}
                       />
 
-                      <select
-                        id="gioHen"
-                        aria-label="Giờ hẹn xem phòng"
-                        value={gioHen}
-                        disabled={availableSlotsForSelectedDate.length === 0}
-                        aria-invalid={Boolean(
-                          touched.ngayHenXem && errors.ngayHenXem
-                        )}
-                        onChange={(e) => handleTimeChange(e.target.value)}
-                        onBlur={() => handleBlur('ngayHenXem')}
-                        className={`col-span-5 font-semibold ${getInputClass(
-                          Boolean(touched.ngayHenXem && errors.ngayHenXem),
-                          'px-2.5 cursor-pointer disabled:opacity-60'
-                        )}`}
-                      >
-                        {availableSlotsForSelectedDate.length === 0 ? (
-                          <option value="">Không khả dụng</option>
-                        ) : (
-                          <>
-                            <optgroup label="Buổi sáng (08:00 - 11:30)">
-                              {MORNING_SLOTS.map((slot) => {
-                                const allowed =
-                                  availableSlotsForSelectedDate.includes(slot);
-                                return (
-                                  <option
-                                    key={slot}
-                                    value={slot}
-                                    disabled={!allowed}
-                                  >
-                                    {slot} {!allowed ? '(Đã qua)' : ''}
-                                  </option>
-                                );
-                              })}
-                            </optgroup>
-                            <optgroup label="Buổi chiều (13:30 - 17:30)">
-                              {AFTERNOON_SLOTS.map((slot) => {
-                                const allowed =
-                                  availableSlotsForSelectedDate.includes(slot);
-                                return (
-                                  <option
-                                    key={slot}
-                                    value={slot}
-                                    disabled={!allowed}
-                                  >
-                                    {slot} {!allowed ? '(Đã qua)' : ''}
-                                  </option>
-                                );
-                              })}
-                            </optgroup>
-                          </>
-                        )}
-                      </select>
+                      {touched.email && errors.email && (
+                        <p className="mt-1 text-xs font-medium text-rose-600">
+                          {errors.email}
+                        </p>
+                      )}
+
+                      {/* Cảnh báo gõ nhầm tên miền Email */}
+                      {emailDomainSuggestion && (
+                        <div
+                          role="alert"
+                          className="mt-2 rounded-xl border border-amber-400 bg-white px-3 py-2 text-xs text-amber-950 shadow-2xs space-y-1.5"
+                        >
+                          <p className="leading-snug">
+                            Có vẻ bạn gõ nhầm tên miền{' '}
+                            <b className="text-rose-600">
+                              @{emailDomainSuggestion.typedDomain}
+                            </b>
+                            . Ý bạn là{' '}
+                            <b className="text-teal-700 break-all">
+                              {emailDomainSuggestion.suggestedEmail}
+                            </b>
+                            ?
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleApplyEmailSuggestion(
+                                emailDomainSuggestion.suggestedEmail
+                              )
+                            }
+                            className="inline-flex items-center rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 cursor-pointer transition"
+                          >
+                            Sửa thành {emailDomainSuggestion.suggestedEmail}
+                          </button>
+                        </div>
+                      )}
                     </div>
-                    {touched.ngayHenXem && errors.ngayHenXem ? (
-                      <p className="mt-1 text-xs font-medium text-rose-600">
-                        {errors.ngayHenXem}
-                      </p>
-                    ) : (
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        Giờ hành chính: 08:00–11:30 &amp; 13:30–17:30 (phút 00 hoặc 30, tối đa {MAX_VISIT_DAYS} ngày kể từ hôm nay).
-                      </p>
-                    )}
+
+                    <div>
+                      <label
+                        htmlFor="confirmEmail"
+                        className="block text-xs font-bold text-slate-700 mb-1"
+                      >
+                        Xác nhận lại Email <span className="text-rose-500">*</span>
+                      </label>
+                      <input
+                        ref={fieldRefs.confirmEmail}
+                        id="confirmEmail"
+                        type="email"
+                        maxLength={150}
+                        autoComplete="off"
+                        spellCheck={false}
+                        placeholder="Nhập lại đúng địa chỉ Email bên trái"
+                        value={confirmEmail}
+                        aria-invalid={Boolean(
+                          touched.confirmEmail && errors.confirmEmail
+                        )}
+                        onPaste={(e) => {
+                          e.preventDefault();
+                          setPasteBlockedNotice(true);
+                        }}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setConfirmEmail(val);
+                          setPasteBlockedNotice(false);
+                          setSubmitError(null);
+                          if (touched.confirmEmail || val.length > 0) {
+                            setTouched((prev) => ({
+                              ...prev,
+                              confirmEmail: true,
+                            }));
+                            setErrors((prev) => ({
+                              ...prev,
+                              confirmEmail: validateField('confirmEmail', {
+                                confirmEmail: val,
+                              }),
+                            }));
+                          }
+                        }}
+                        onBlur={() => handleBlur('confirmEmail')}
+                        className={getInputClass(
+                          Boolean(touched.confirmEmail && errors.confirmEmail),
+                          'bg-white'
+                        )}
+                      />
+
+                      {touched.confirmEmail && errors.confirmEmail ? (
+                        <p className="mt-1 text-xs font-medium text-rose-600">
+                          {errors.confirmEmail}
+                        </p>
+                      ) : pasteBlockedNotice ? (
+                        <p className="mt-1 text-[11px] font-semibold text-amber-800">
+                          Vui lòng tự gõ lại địa chỉ Email (không sao chép/dán) để tránh sai chính tả.
+                        </p>
+                      ) : isEmailMatched ? (
+                        <p className="mt-1 text-[11px] font-bold text-emerald-700">
+                          ✓ Địa chỉ Email xác nhận đã khớp.
+                        </p>
+                      ) : (
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          Tự gõ lại Email một lần nữa để đảm bảo nhận đúng hóa đơn.
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
 
+                {/* Ngày & giờ hẹn xem phòng */}
+                <div>
+                  <label
+                    htmlFor="ngayHen"
+                    className="block text-xs font-bold text-slate-700 mb-1"
+                  >
+                    Ngày &amp; giờ hẹn xem phòng{' '}
+                    <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-12 gap-2">
+                    <input
+                      ref={fieldRefs.ngayHenXem}
+                      id="ngayHen"
+                      type="date"
+                      min={minVisitDate}
+                      max={maxVisitDate}
+                      value={ngayHen}
+                      aria-invalid={Boolean(
+                        touched.ngayHenXem && errors.ngayHenXem
+                      )}
+                      onChange={(e) => handleDateChange(e.target.value)}
+                      onBlur={() => handleBlur('ngayHenXem')}
+                      className={`col-span-7 sm:col-span-6 ${getInputClass(
+                        Boolean(touched.ngayHenXem && errors.ngayHenXem)
+                      )}`}
+                    />
+
+                    <select
+                      id="gioHen"
+                      aria-label="Giờ hẹn xem phòng"
+                      value={gioHen}
+                      disabled={availableSlotsForSelectedDate.length === 0}
+                      aria-invalid={Boolean(
+                        touched.ngayHenXem && errors.ngayHenXem
+                      )}
+                      onChange={(e) => handleTimeChange(e.target.value)}
+                      onBlur={() => handleBlur('ngayHenXem')}
+                      className={`col-span-5 sm:col-span-6 font-semibold ${getInputClass(
+                        Boolean(touched.ngayHenXem && errors.ngayHenXem),
+                        'px-2.5 cursor-pointer disabled:opacity-60'
+                      )}`}
+                    >
+                      {availableSlotsForSelectedDate.length === 0 ? (
+                        <option value="">Không khả dụng</option>
+                      ) : (
+                        <>
+                          <optgroup label="Buổi sáng (08:00 - 11:30)">
+                            {MORNING_SLOTS.map((slot) => {
+                              const allowed =
+                                availableSlotsForSelectedDate.includes(slot);
+                              return (
+                                <option
+                                  key={slot}
+                                  value={slot}
+                                  disabled={!allowed}
+                                >
+                                  {slot} {!allowed ? '(Đã qua)' : ''}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                          <optgroup label="Buổi chiều (13:30 - 17:30)">
+                            {AFTERNOON_SLOTS.map((slot) => {
+                              const allowed =
+                                availableSlotsForSelectedDate.includes(slot);
+                              return (
+                                <option
+                                  key={slot}
+                                  value={slot}
+                                  disabled={!allowed}
+                                >
+                                  {slot} {!allowed ? '(Đã qua)' : ''}
+                                </option>
+                              );
+                            })}
+                          </optgroup>
+                        </>
+                      )}
+                    </select>
+                  </div>
+                  {touched.ngayHenXem && errors.ngayHenXem ? (
+                    <p className="mt-1 text-xs font-medium text-rose-600">
+                      {errors.ngayHenXem}
+                    </p>
+                  ) : (
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Giờ hành chính: 08:00–11:30 &amp; 13:30–17:30 (phút 00 hoặc 30, tối đa {MAX_VISIT_DAYS} ngày kể từ hôm nay).
+                    </p>
+                  )}
+                </div>
+
+                {/* Số tiền đặt cọc cố định 15% */}
                 <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-4 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
@@ -802,26 +1115,46 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
+                {/* Lưu ý chuyển khoản & hướng dẫn tải hóa đơn sau khi chuyển khoản */}
                 <div
                   role="note"
-                  className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900 leading-relaxed space-y-1"
+                  className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3.5 text-xs text-amber-900 leading-relaxed space-y-2"
                 >
-                  <p className="font-bold text-amber-950">
-                    Lưu ý quan trọng khi chuyển khoản VietQR:
-                  </p>
-                  <ul className="list-disc pl-4 space-y-0.5">
-                    <li>
-                      Vui lòng giữ nguyên <b>đúng số tiền {formatVND(fixedDeposit)}</b> và{' '}
-                      <b>đúng nội dung chuyển khoản</b> trên mã QR, không tự ý sửa đổi trên ứng dụng ngân hàng.
-                    </li>
-                    <li>
-                      Nếu chuyển <b>thiếu tiền</b>, hệ thống sẽ tự động cảnh báo và{' '}
-                      <b>chưa khóa giữ phòng</b> cho đến khi nhận đủ số tiền quy định.
-                    </li>
-                    <li>
-                      Nếu chuyển <b>thừa tiền</b>, hệ thống sẽ ghi nhận cảnh báo để quản lý đối soát và hoàn lại phần chênh lệch cho bạn.
-                    </li>
-                  </ul>
+                  <div>
+                    <p className="font-bold text-amber-950">
+                      Lưu ý quan trọng khi chuyển khoản VietQR:
+                    </p>
+                    <ul className="list-disc pl-4 mt-1 space-y-0.5">
+                      <li>
+                        Vui lòng giữ nguyên <b>đúng số tiền {formatVND(fixedDeposit)}</b> và{' '}
+                        <b>đúng nội dung chuyển khoản</b> trên mã QR, không tự ý sửa đổi trên ứng dụng ngân hàng.
+                      </li>
+                      <li>
+                        Nếu chuyển <b>thiếu tiền</b>, hệ thống sẽ tự động cảnh báo và{' '}
+                        <b>chưa khóa giữ phòng</b> cho đến khi nhận đủ số tiền quy định.
+                      </li>
+                      <li>
+                        Nếu chuyển <b>thừa tiền</b>, hệ thống sẽ ghi nhận cảnh báo để quản lý đối soát và hoàn lại phần chênh lệch cho bạn.
+                      </li>
+                    </ul>
+                  </div>
+
+                  <div className="border-t border-amber-200 pt-2">
+                    <p className="font-bold text-amber-950">
+                      Hướng dẫn tải &amp; lưu hóa đơn sau khi đã chuyển khoản:
+                    </p>
+                    <ol className="list-decimal pl-4 mt-1 space-y-0.5">
+                      <li>
+                        Sau khi chuyển khoản thành công trên ứng dụng ngân hàng, <b>vui lòng giữ nguyên trình duyệt khoảng 3–5 giây</b> để hệ thống tự động xác nhận và chuyển sang trang <b>Biên Lai Đặt Cọc</b>.
+                      </li>
+                      <li>
+                        Trên trang biên lai, bấm nút <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> (hoặc <b>&ldquo;In / Lưu PDF&rdquo;</b> / chụp ảnh màn hình) để lưu lại Mã tra cứu ngay lập tức.
+                      </li>
+                      <li>
+                        Biên lai cũng được gửi song song về Email bạn đã đăng ký (kiểm tra thêm mục <b>Spam / Thư rác</b> nếu chưa thấy trong Hộp thư đến).
+                      </li>
+                    </ol>
+                  </div>
                 </div>
 
                 <div>
