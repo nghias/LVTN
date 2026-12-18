@@ -727,12 +727,11 @@ export default function DatPhongPage() {
             <div className="p-6 sm:p-8">
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
                 <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 text-xs text-slate-600 leading-relaxed">
-                  Mức đặt cọc giữ chỗ được quy định cố định bằng <b>15% giá thuê phòng</b>.
-                  Phòng chỉ được khóa giữ chỗ sau khi PayOS xác nhận nhận đủ đúng số tiền cọc
+                  Mức đặt cọc được quy định cố định bằng <b>15% giá thuê phòng</b>.
+                  Phòng chỉ được khóa giữ chỗ sau khi chuyển đủ đúng số tiền cọc
                   (mã QR có hiệu lực trong <b>15 phút</b>). Bạn có thể chọn ngày hẹn xem phòng
                   trong vòng <b>tối đa {MAX_VISIT_DAYS} ngày</b> kể từ ngày đặt cọc; khi đến xem
-                  đúng hẹn trong khung giờ hành chính, quản lý sẽ <b>hoàn lại 100% tiền cọc</b> dù
-                  chốt thuê hay không.
+                  đúng hẹn, quản lý sẽ <b>hoàn lại tiền cọc</b>
                 </div>
 
                 {submitError && (
@@ -841,7 +840,7 @@ export default function DatPhongPage() {
                       <b className="text-amber-950">
                         Email rất quan trọng trong quá trình đặt cọc — vui lòng nhập thật chính xác:
                       </b>{' '}
-                      Hệ thống sẽ gửi <b>Biên lai đặt cọc điện tử</b>, <b>Mã tra cứu hoàn cọc 100%</b>,
+                      Hệ thống sẽ gửi <b>Biên lai đặt</b>, <b>Mã tra cứu hoàn cọc</b>,
                       thông tin liên hệ Quản lý cơ sở và các thông báo hoàn tiền/hết hạn giữ phòng về địa
                       chỉ Email này. Nhập sai Email có thể khiến bạn không nhận được hóa đơn đối soát.
                     </p>
@@ -1134,7 +1133,7 @@ export default function DatPhongPage() {
                         <b>chưa khóa giữ phòng</b> cho đến khi nhận đủ số tiền quy định.
                       </li>
                       <li>
-                        Nếu chuyển <b>thừa tiền</b>, hệ thống sẽ ghi nhận cảnh báo để quản lý đối soát và hoàn lại phần chênh lệch cho bạn.
+                        Nếu chuyển <b>thừa tiền</b>, hệ thống sẽ ghi nhận cảnh báo để đối soát và hoàn lại phần chênh lệch cho bạn.
                       </li>
                     </ul>
                   </div>
@@ -1148,7 +1147,7 @@ export default function DatPhongPage() {
                         Sau khi chuyển khoản thành công trên ứng dụng ngân hàng, <b>vui lòng giữ nguyên trình duyệt khoảng 3–5 giây</b> để hệ thống tự động xác nhận và chuyển sang trang <b>Biên Lai Đặt Cọc</b>.
                       </li>
                       <li>
-                        Trên trang biên lai, bấm nút <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> (hoặc <b>&ldquo;In / Lưu PDF&rdquo;</b> / chụp ảnh màn hình) để lưu lại Mã tra cứu ngay lập tức.
+                        Trên trang biên lai, bấm nút <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> hoặc chụp ảnh màn hình để lưu lại Mã tra cứu ngay lập tức.
                       </li>
                       <li>
                         Biên lai cũng được gửi song song về Email bạn đã đăng ký (kiểm tra thêm mục <b>Spam / Thư rác</b> nếu chưa thấy trong Hộp thư đến).

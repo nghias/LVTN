@@ -434,13 +434,6 @@ function HoaDonDatCocContent() {
               <>
                 <button
                   type="button"
-                  onClick={handlePrintInvoice}
-                  className="rounded-xl border border-slate-300 bg-white hover:bg-slate-50 px-4 py-2 text-xs font-bold text-slate-800 shadow-2xs transition cursor-pointer"
-                >
-                  🖨 In / Lưu PDF
-                </button>
-                <button
-                  type="button"
                   onClick={handleDownloadInvoice}
                   className="rounded-xl border border-teal-300 bg-[#00FFCC] hover:bg-[#00e6b8] px-4 py-2 text-xs font-bold text-slate-900 shadow-2xs transition cursor-pointer"
                 >
