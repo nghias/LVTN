@@ -70,10 +70,10 @@ const PHONG_STATUS_LABELS: Record<string, string> = {
 };
 
 const PHONG_STATUS_ORDER: Record<string, number> = {
-  Trong: 1,     // Lên đầu tiên
-  BaoTri: 2,    // Tiếp theo
-  DaDatCoc: 3,  // Phòng đang cọc (nếu có)
-  DangThue: 4,  // Cuối cùng
+  Trong: 1, // Lên đầu tiên
+  BaoTri: 2, // Tiếp theo
+  DaDatCoc: 3, // Phòng đang cọc (nếu có)
+  DangThue: 4, // Cuối cùng
 };
 
 const HOP_DONG_STATUS_LABELS: Record<string, string> = {
@@ -83,6 +83,26 @@ const HOP_DONG_STATUS_LABELS: Record<string, string> = {
   DaThanhLy: "Đã thanh lý",
   DaChuyenPhong: "Đã chuyển phòng",
   DaHuy: "Đã hủy",
+};
+
+const laKhachDaCoHoacQuaHan = (kt: KhachThueOption): boolean => {
+  if (Boolean(Number(kt.CoHopDongHoacQuaHan))) return true;
+  return ["ConHieuLuc", "ChoHieuLuc", "HetHan"].includes(
+    String(kt.TrangThaiHopDongGanNhat || ""),
+  );
+};
+
+const khachThuocHopDongCu = (
+  kt: KhachThueOption,
+  maHDTCu: number | "",
+): boolean => {
+  const idCu = Number(maHDTCu || 0);
+  if (!idCu) return false;
+  if (Number(kt.MaHDTGanNhat) === idCu) return true;
+  return String(kt.DsMaHDTLienQuan || "")
+    .split(",")
+    .map((x) => Number(x.trim()))
+    .includes(idCu);
 };
 
 const dinhDangNgayLocal = (date: Date = new Date()): string => {
@@ -396,7 +416,13 @@ export default function HopDongForm({
     initialData?.thanhVienList || [],
   );
 
-  const [tuKhoaTK, setTuKhoaTK] = useState<Record<number, string>>({});
+  const [dangChonKhachChoIdx, setDangChonKhachChoIdx] = useState<number | null>(
+    null,
+  );
+  const [tuKhoaModal, setTuKhoaModal] = useState<string>("");
+  const [tabKhachModal, setTabKhachModal] = useState<
+    "cho_xep_phong" | "da_co_hd"
+  >("cho_xep_phong");
 
   const [dichVuChonMap, setDichVuChonMap] = useState<
     Record<number, DichVuChonState>
@@ -414,6 +440,26 @@ export default function HopDongForm({
 
   const dangHieuLucKhiSua = mode === "edit" && trangThaiGoc === "ConHieuLuc";
   const ngayKTToiThieu = congThemThang(ngayBD, 1);
+
+  const moModalChonKhach = (idx: number) => {
+    setDangChonKhachChoIdx(idx);
+    setTuKhoaModal("");
+    setTabKhachModal(maHDTCu ? "da_co_hd" : "cho_xep_phong");
+  };
+
+  const dongModalChonKhach = () => {
+    setDangChonKhachChoIdx(null);
+    setTuKhoaModal("");
+  };
+
+  useEffect(() => {
+    if (dangChonKhachChoIdx === null) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") dongModalChonKhach();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [dangChonKhachChoIdx]);
 
   useEffect(() => {
     if (!initialData) return;
@@ -474,30 +520,29 @@ export default function HopDongForm({
     [danhSachPhong, maPhong],
   );
 
-const danhSachPhongDaSapXep = useMemo(() => {
-  return [...danhSachPhong].sort((a, b) => {
-    const thuTuA = PHONG_STATUS_ORDER[String(a.TrangThai || "").trim()] ?? 99;
-    const thuTuB = PHONG_STATUS_ORDER[String(b.TrangThai || "").trim()] ?? 99;
+  const danhSachPhongDaSapXep = useMemo(() => {
+    return [...danhSachPhong].sort((a, b) => {
+      const thuTuA = PHONG_STATUS_ORDER[String(a.TrangThai || "").trim()] ?? 99;
+      const thuTuB = PHONG_STATUS_ORDER[String(b.TrangThai || "").trim()] ?? 99;
 
-    if (thuTuA !== thuTuB) {
-      return thuTuA - thuTuB;
-    }
+      if (thuTuA !== thuTuB) {
+        return thuTuA - thuTuB;
+      }
 
-    // Nếu cùng trạng thái thì sắp theo Tên khu -> Tên phòng (VD: P101, P102...)
-    const soSanhKhu = String(a.TenKhu || "").localeCompare(
-      String(b.TenKhu || ""),
-      "vi",
-      { numeric: true },
-    );
-    if (soSanhKhu !== 0) return soSanhKhu;
+      const soSanhKhu = String(a.TenKhu || "").localeCompare(
+        String(b.TenKhu || ""),
+        "vi",
+        { numeric: true },
+      );
+      if (soSanhKhu !== 0) return soSanhKhu;
 
-    return String(a.TenPhong || "").localeCompare(
-      String(b.TenPhong || ""),
-      "vi",
-      { numeric: true },
-    );
-  });
-}, [danhSachPhong]);
+      return String(a.TenPhong || "").localeCompare(
+        String(b.TenPhong || ""),
+        "vi",
+        { numeric: true },
+      );
+    });
+  }, [danhSachPhong]);
 
   const giaDienNuocApDung = useMemo(() => {
     if (phongDangChon && giaDienNuocTheoKhu[Number(phongDangChon.MaKhu)]) {
@@ -639,7 +684,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
   };
 
   const xuLyNhapGiaPhong = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = dinhDangSoCoKiTu(e.target.value);
+    const formatted = dinhDangSoCoDauCham(e.target.value);
     setGiaPhongHienThi(formatted);
     setLoiForm((prev) => ({
       ...prev,
@@ -652,7 +697,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
   };
 
   const xuLyNhapTienCoc = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const formatted = dinhDangSoCoKiTu(e.target.value);
+    const formatted = dinhDangSoCoDauCham(e.target.value);
     setTienCocHienThi(formatted);
     setLoiForm((prev) => ({
       ...prev,
@@ -1182,7 +1227,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
             <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
               Giá điện/nước chụp lúc ký:{" "}
               <strong>{dinhDangTienVN(giaDienNuocApDung.GiaDien)}đ/kWh</strong>{" "}
-              • <strong>{dinhDangTienVN(giaDienNuocApDung.GiaNuoc)}đ/m³</strong>
+              - <strong>{dinhDangTienVN(giaDienNuocApDung.GiaNuoc)}đ/m³</strong>
               {giaDienNuocApDung.TenKhu
                 ? ` (${giaDienNuocApDung.TenKhu})`
                 : " (Toàn hệ thống)"}
@@ -1229,7 +1274,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
                 <span className="font-semibold">
                   {dinhDangTienVN(phongDangChon.Gia)}đ/tháng
                 </span>{" "}
-                • Sức chứa:{" "}
+                - Sức chứa:{" "}
                 <span className="font-semibold">
                   tối đa {phongDangChon.SoNguoiToiDa} người
                 </span>
@@ -1267,8 +1312,8 @@ const danhSachPhongDaSapXep = useMemo(() => {
               </div>
             </FormField>
             <small className="mt-1.5 block text-[11px] text-slate-500">
-              Giá cố định cho hợp đồng, không bị lệch khi đổi giá niêm
-              yết phòng sau này.
+              Giá cố định cho hợp đồng, không bị lệch khi đổi giá niêm yết phòng
+              sau này.
             </small>
           </div>
 
@@ -1599,7 +1644,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
                   ? ` / ${phongDangChon.SoNguoiToiDa} người tối đa`
                   : " người"}
               </span>{" "}
-              • Hồ sơ tạm trú được quản lý độc lập theo từng đợt cư trú.
+              - Hồ sơ tạm trú được quản lý độc lập theo từng đợt cư trú.
             </p>
           </div>
           <button
@@ -1623,17 +1668,8 @@ const danhSachPhongDaSapXep = useMemo(() => {
               Boolean(tv.TamTru && tv.TamTru !== "ChuaDangKy");
             const khoaDaiDienDangHieuLuc =
               dangHieuLucKhiSua && tv.VaiTro === "DaiDien" && !daChuyenDi;
+            const khoaChonKhach = khoaXoaViTamTru || khoaDaiDienDangHieuLuc;
             const ttBadge = getTamTruLabel(tv.TamTru);
-
-            const maNDChonODongKhac = new Set(
-              thanhVienChon
-                .filter(
-                  (item, i) =>
-                    i !== idx && !laDaChuyenDiThucTe(item.NgayDi, today),
-                )
-                .map((item) => Number(item.MaND))
-                .filter((id) => id > 0),
-            );
 
             const missingMember =
               attemptedSubmit && Number(tv.MaND) <= 0
@@ -1654,20 +1690,10 @@ const danhSachPhongDaSapXep = useMemo(() => {
               (tv.NgayDi < tv.NgayVao || (ngayKT && tv.NgayDi > ngayKT))
                 ? "Phải >= Ngày vào và <= Ngày kết thúc HĐ."
                 : null;
-            //code tìm kiếm
-            //chuyển từ khóa thành chữ thường
-            const tuKhoa = (tuKhoaTK[idx] || "").trim().toLowerCase();
 
-            const danhSachKhachLoc = danhSachKhachThue.filter((kt) => {
-              if (!tuKhoa) return true;
-
-              if (Number(kt.MaND) === Number(tv.MaND)) return true;
-
-              const ten = (kt.HoTen || "").toLowerCase();
-              const cccd = (kt.CCCD || "").toLowerCase();
-
-              return ten.includes(tuKhoa) || cccd.includes(tuKhoa);
-            });
+            const khachDangChonObj = danhSachKhachThue.find(
+              (kt) => Number(kt.MaND) === Number(tv.MaND),
+            );
 
             return (
               <div
@@ -1703,7 +1729,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
                   <button
                     type="button"
                     onClick={() => xoaThanhVienKhoiForm(idx)}
-                    disabled={khoaXoaViTamTru || khoaDaiDienDangHieuLuc}
+                    disabled={khoaChonKhach}
                     title={
                       khoaDaiDienDangHieuLuc
                         ? "Không thể gỡ Đại diện trực tiếp — hãy dùng Đổi đại diện hoặc Thanh lý"
@@ -1712,7 +1738,7 @@ const danhSachPhongDaSapXep = useMemo(() => {
                           : "Xóa thành viên khỏi hợp đồng"
                     }
                     className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
-                      khoaXoaViTamTru || khoaDaiDienDangHieuLuc
+                      khoaChonKhach
                         ? "cursor-not-allowed border-slate-200 bg-slate-100 text-slate-400"
                         : "cursor-pointer border-red-200 bg-red-50 text-red-700 hover:bg-red-100"
                     }`}
@@ -1731,51 +1757,74 @@ const danhSachPhongDaSapXep = useMemo(() => {
                     <label className="mb-1 block text-xs font-medium text-slate-600">
                       Khách thuê <span className="text-red-500">*</span>
                     </label>
-                    <input
-                      type="text"
-                      value={tuKhoaTK[idx] || ""}
-                      onChange={(e) =>
-                        setTuKhoaTK({ ...tuKhoaTK, [idx]: e.target.value })
-                      }
-                      placeholder="Nhập tên hoạc CCCD để tìm"
-                      className="mb-1.5 w-full rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:outline-none"
-                    />
-                    <select
-                      value={tv.MaND}
-                      disabled={khoaXoaViTamTru || khoaDaiDienDangHieuLuc}
-                      onChange={(e) =>
-                        capNhatThanhVienForm(
-                          idx,
-                          "MaND",
-                          Number(e.target.value),
-                        )
-                      }
-                      className={`w-full rounded-xl border bg-white px-3 py-2 text-sm font-normal text-slate-900 transition focus:outline-none disabled:bg-slate-100 disabled:text-slate-600 ${inputErrorClass(
-                        missingMember,
-                      )}`}
+
+                    <button
+                      type="button"
+                      disabled={khoaChonKhach}
+                      onClick={() => moModalChonKhach(idx)}
+                      className={`flex w-full items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-left text-sm transition focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-600 ${
+                        !khoaChonKhach
+                          ? "cursor-pointer hover:border-teal-400 hover:bg-teal-50/20"
+                          : ""
+                      } ${inputErrorClass(missingMember)}`}
                     >
-                      <option value={0}>
-                        {danhSachKhachLoc.length === 0
-                          ? "-- Không tìm thấy khách thuê --"
-                          : "-- Chọn khách thuê --"}
-                      </option>
-                      {danhSachKhachLoc.map((kt) => {
-                        const daChonChoKhac = maNDChonODongKhac.has(
-                          Number(kt.MaND),
-                        );
-                        return (
-                          <option
-                            key={kt.MaND}
-                            value={kt.MaND}
-                            disabled={daChonChoKhac}
-                          >
-                            {kt.HoTen}
-                            {kt.SDT ? ` - ${kt.SDT}` : ""}
-                            {daChonChoKhac ? " (Đã chọn)" : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      {khachDangChonObj ? (
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate font-semibold text-slate-900">
+                              {khachDangChonObj.HoTen}
+                            </span>
+                            {laKhachDaCoHoacQuaHan(khachDangChonObj) ? (
+                              <span className="rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700">
+                                {khachDangChonObj.TenPhongGanNhat || "HĐ cũ"}
+                                {khachDangChonObj.MaHDTGanNhat
+                                  ? ` • HĐ #${khachDangChonObj.MaHDTGanNhat}`
+                                  : ""}
+                              </span>
+                            ) : (
+                              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                Chờ xếp phòng
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 truncate text-[11px] text-slate-500">
+                            {khachDangChonObj.CCCD
+                              ? `CCCD: ${khachDangChonObj.CCCD}`
+                              : "Chưa có CCCD"}
+                            {khachDangChonObj.SDT
+                              ? ` • SĐT: ${khachDangChonObj.SDT}`
+                              : ""}
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">
+                          -- Bấm để chọn khách thuê --
+                        </span>
+                      )}
+
+                      {!khoaChonKhach && (
+                        <span className="shrink-0 rounded-lg border border-teal-300 bg-[#00FFCC]/30 px-2.5 py-1 text-xs font-semibold text-slate-800">
+                          {khachDangChonObj ? "Đổi" : "Chọn"}
+                        </span>
+                      )}
+                    </button>
+
+                    {mode === "create" &&
+                      !maHDTCu &&
+                      khachDangChonObj &&
+                      laKhachDaCoHoacQuaHan(khachDangChonObj) && (
+                        <small className="mt-1 block text-[11px] text-amber-700">
+                          Khách này thuộc nhóm{" "}
+                          <strong>Đã có HĐ / HĐ quá hạn</strong> (
+                          {khachDangChonObj.TenPhongGanNhat || "Phòng cũ"}
+                          {khachDangChonObj.MaHDTGanNhat
+                            ? ` • HĐ #${khachDangChonObj.MaHDTGanNhat}`
+                            : ""}
+                          ). Nếu lập hợp đồng gia hạn/nối tiếp, hãy chọn{" "}
+                          <strong>Hợp đồng kỳ trước</strong> ở Mục 1.
+                        </small>
+                      )}
+
                     <FormError message={missingMember} />
                   </div>
 
@@ -2106,6 +2155,305 @@ const danhSachPhongDaSapXep = useMemo(() => {
         submittingLabel="Đang xử lý..."
         submitting={submitting}
       />
+
+      {/* MODAL BẢNG CHỌN KHÁCH THUÊ */}
+      {dangChonKhachChoIdx !== null &&
+        (() => {
+          const tvHienTai = thanhVienChon[dangChonKhachChoIdx];
+          const maNDDangChon = Number(tvHienTai?.MaND || 0);
+
+          const maNDChonODongKhac = new Set(
+            thanhVienChon
+              .filter(
+                (item, i) =>
+                  i !== dangChonKhachChoIdx &&
+                  !laDaChuyenDiThucTe(item.NgayDi, today),
+              )
+              .map((item) => Number(item.MaND))
+              .filter((id) => id > 0),
+          );
+
+          const kw = tuKhoaModal.trim().toLowerCase();
+          const dsKhachLoc = danhSachKhachThue.filter((kt) => {
+            if (!kw) return true;
+            const hoTen = (kt.HoTen || "").toLowerCase();
+            const cccd = (kt.CCCD || "").toLowerCase();
+            const sdt = (kt.SDT || "").toLowerCase();
+            const phong = (kt.TenPhongGanNhat || "").toLowerCase();
+            const maHD = kt.MaHDTGanNhat ? `#${kt.MaHDTGanNhat}` : "";
+            return (
+              hoTen.includes(kw) ||
+              cccd.includes(kw) ||
+              sdt.includes(kw) ||
+              phong.includes(kw) ||
+              maHD.includes(kw)
+            );
+          });
+
+          const dsChoXepPhong = dsKhachLoc
+            .filter((kt) => !laKhachDaCoHoacQuaHan(kt))
+            .sort((a, b) =>
+              String(a.HoTen || "").localeCompare(String(b.HoTen || ""), "vi"),
+            );
+
+          const dsDaCoHoacQuaHan = dsKhachLoc
+            .filter((kt) => laKhachDaCoHoacQuaHan(kt))
+            .sort((a, b) => {
+              const aThuocCu = khachThuocHopDongCu(a, maHDTCu) ? 0 : 1;
+              const bThuocCu = khachThuocHopDongCu(b, maHDTCu) ? 0 : 1;
+              if (aThuocCu !== bThuocCu) return aThuocCu - bThuocCu;
+              return String(a.HoTen || "").localeCompare(
+                String(b.HoTen || ""),
+                "vi",
+              );
+            });
+
+          const dsHienThi =
+            tabKhachModal === "cho_xep_phong"
+              ? dsChoXepPhong
+              : dsDaCoHoacQuaHan;
+
+          return (
+            <div
+              onClick={dongModalChonKhach}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 backdrop-blur-xs sm:p-5"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[88vh] w-full max-w-4xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl"
+              >
+                {/* Header Modal */}
+                <div className="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
+                  <div>
+                    <h3 className="text-base font-bold text-slate-900">
+                      Chọn khách thuê — Thành viên #{dangChonKhachChoIdx + 1}
+                    </h3>
+                    <p className="mt-0.5 text-xs text-slate-500">
+                      {maHDTCu
+                        ? `Đang nối tiếp HĐ #${maHDTCu} — thành viên của hợp đồng cũ được đánh dấu ★ lên đầu.`
+                        : "Chọn khách từ nhóm đang đợi xếp phòng hoặc chuyển tab để nối tiếp hợp đồng cũ."}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={dongModalChonKhach}
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full bg-slate-100 text-slate-600 transition hover:bg-slate-200"
+                  >
+                    ✕
+                  </button>
+                </div>
+
+                {/* Thanh Tab & Ô tìm kiếm */}
+                <div className="space-y-3 border-b border-slate-100 bg-slate-50/70 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setTabKhachModal("cho_xep_phong")}
+                      className={`cursor-pointer rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
+                        tabKhachModal === "cho_xep_phong"
+                          ? "border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      Đang đợi xếp phòng / Chưa có HĐ ({dsChoXepPhong.length})
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTabKhachModal("da_co_hd")}
+                      className={`cursor-pointer rounded-full border px-4 py-1.5 text-xs font-semibold transition ${
+                        tabKhachModal === "da_co_hd"
+                          ? "border-teal-300 bg-[#00FFCC] text-slate-900 shadow-2xs"
+                          : "border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+                      }`}
+                    >
+                      Đã có HĐ / HĐ quá hạn - Nối tiếp (
+                      {dsDaCoHoacQuaHan.length})
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    autoFocus
+                    value={tuKhoaModal}
+                    onChange={(e) => setTuKhoaModal(e.target.value)}
+                    placeholder="Tìm nhanh theo Họ tên, số CCCD, SĐT, tên phòng (VD: P.109) hoặc #mã HĐ..."
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-500 focus:ring-2 focus:ring-[#00FFCC]/40 focus:outline-none"
+                  />
+                </div>
+
+                {/* Bảng danh sách khách thuê */}
+                <div className="flex-1 overflow-auto">
+                  {dsHienThi.length === 0 ? (
+                    <div className="px-6 py-12 text-center text-xs text-slate-500">
+                      Không tìm thấy khách thuê phù hợp trong nhóm này.
+                      {tabKhachModal === "cho_xep_phong" &&
+                        dsDaCoHoacQuaHan.length > 0 && (
+                          <div className="mt-2">
+                            <button
+                              type="button"
+                              onClick={() => setTabKhachModal("da_co_hd")}
+                              className="cursor-pointer font-semibold text-teal-700 underline"
+                            >
+                              Xem {dsDaCoHoacQuaHan.length} kết quả ở tab Đã có
+                              HĐ / Quá hạn →
+                            </button>
+                          </div>
+                        )}
+                      {tabKhachModal === "da_co_hd" &&
+                        dsChoXepPhong.length > 0 && (
+                          <div className="mt-2">
+                            <button
+                              type="button"
+                              onClick={() => setTabKhachModal("cho_xep_phong")}
+                              className="cursor-pointer font-semibold text-teal-700 underline"
+                            >
+                              Xem {dsChoXepPhong.length} kết quả ở tab Đang đợi
+                              xếp phòng →
+                            </button>
+                          </div>
+                        )}
+                    </div>
+                  ) : (
+                    <table className="w-full border-collapse text-left text-xs">
+                      <thead className="sticky top-0 z-10 border-b border-slate-200 bg-slate-100 text-[11px] font-bold tracking-wider text-slate-600 uppercase">
+                        <tr>
+                          <th className="px-4 py-3 whitespace-nowrap">
+                            Họ và tên
+                          </th>
+                          <th className="px-4 py-3 whitespace-nowrap">
+                            Số CCCD
+                          </th>
+                          <th className="px-4 py-3 whitespace-nowrap">
+                            Số điện thoại
+                          </th>
+                          <th className="px-4 py-3 whitespace-nowrap">
+                            Tình trạng / Hợp đồng
+                          </th>
+                          <th className="px-4 py-3 text-right whitespace-nowrap">
+                            Thao tác
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {dsHienThi.map((kt) => {
+                          const idKhach = Number(kt.MaND);
+                          const dangChonDongNay = idKhach === maNDDangChon;
+                          const daChonChoKhac = maNDChonODongKhac.has(idKhach);
+                          const thuocHDCu = khachThuocHopDongCu(kt, maHDTCu);
+                          const daCoHD = laKhachDaCoHoacQuaHan(kt);
+                          const trangThaiHDItem = String(
+                            kt.TrangThaiHopDongGanNhat || "",
+                          );
+                          const labelTT =
+                            HOP_DONG_STATUS_LABELS[trangThaiHDItem] ||
+                            "Đã có HĐ";
+
+                          const badgeCls =
+                            trangThaiHDItem === "HetHan"
+                              ? "border-amber-200 bg-amber-50 text-amber-800"
+                              : trangThaiHDItem === "ChoHieuLuc"
+                                ? "border-sky-200 bg-sky-50 text-sky-700"
+                                : "border-indigo-200 bg-indigo-50 text-indigo-700";
+
+                          const chonKhachNay = () => {
+                            if (daChonChoKhac) return;
+                            capNhatThanhVienForm(
+                              dangChonKhachChoIdx,
+                              "MaND",
+                              idKhach,
+                            );
+                            dongModalChonKhach();
+                          };
+
+                          return (
+                            <tr
+                              key={kt.MaND}
+                              onClick={chonKhachNay}
+                              className={`transition ${
+                                daChonChoKhac
+                                  ? "cursor-not-allowed bg-slate-50/80 opacity-55"
+                                  : dangChonDongNay
+                                    ? "cursor-pointer bg-[#00FFCC]/15"
+                                    : thuocHDCu
+                                      ? "cursor-pointer bg-teal-50/40 hover:bg-teal-50"
+                                      : "cursor-pointer hover:bg-slate-50"
+                              }`}
+                            >
+                              <td className="px-4 py-3 font-semibold whitespace-nowrap text-slate-900">
+                                <div className="flex items-center gap-1.5">
+                                  {thuocHDCu && (
+                                    <span
+                                      title="Thành viên thuộc hợp đồng cũ đang nối tiếp"
+                                      className="text-amber-500"
+                                    >
+                                      ★
+                                    </span>
+                                  )}
+                                  <span>{kt.HoTen}</span>
+                                </div>
+                              </td>
+
+                              <td className="px-4 py-3 font-mono whitespace-nowrap text-slate-700">
+                                {kt.CCCD || "—"}
+                              </td>
+
+                              <td className="px-4 py-3 font-mono whitespace-nowrap text-slate-700">
+                                {kt.SDT || "—"}
+                              </td>
+
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                {daCoHD ? (
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${badgeCls}`}
+                                  >
+                                    {kt.TenPhongGanNhat && (
+                                      <strong>{kt.TenPhongGanNhat}</strong>
+                                    )}
+                                    {kt.MaHDTGanNhat &&
+                                      `• HĐ #${kt.MaHDTGanNhat}`}
+                                    {` • ${labelTT}`}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                                    Chờ xếp phòng
+                                  </span>
+                                )}
+                              </td>
+
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                {daChonChoKhac ? (
+                                  <span className="rounded-lg bg-slate-200 px-2.5 py-1 text-[11px] font-medium text-slate-500">
+                                    Đã chọn
+                                  </span>
+                                ) : dangChonDongNay ? (
+                                  <span className="rounded-lg bg-teal-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                                    ✓ Đang chọn
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      chonKhachNay();
+                                    }}
+                                    className="cursor-pointer rounded-lg border border-teal-300 bg-[#00FFCC]/40 px-3 py-1 text-[11px] font-semibold text-slate-900 transition hover:bg-[#00FFCC]"
+                                  >
+                                    Chọn
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
     </form>
   );
 }
