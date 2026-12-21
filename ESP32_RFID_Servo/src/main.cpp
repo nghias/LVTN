@@ -1,4 +1,4 @@
-// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C + RC522 + Keypad HX-543 + 4-Task FreeRTOS)
+// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C + RC522 + Keypad HX-543 + 4-Task FreeRTOS + Offline PIN NVS)
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -11,6 +11,8 @@
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <ArduinoJson.h>
+#include <Preferences.h>
+#include <mbedtls/md.h>
 
 // ===== CHẾ ĐỘ BẢO MẬT SERIAL =====
 // Đặt 1 tạm thời khi cần xem log UID / secret / phản hồi Backend để bắt lỗi thẻ.
@@ -58,6 +60,10 @@ const int MAX_WRONG_PIN_ATTEMPTS    = 5;                    // Sai 5 lần liên
 const unsigned long PIN_LOCK_MS     = 5UL * 60UL * 1000UL;  // Khóa bàn phím 5 phút
 const unsigned long PIN_IDLE_MS     = 15000;                // Tự xóa ô PIN sau 15 giây không bấm
 
+// Mật khẩu dự phòng khởi tạo lần đầu (chỉ dùng nếu NVS chưa từng lưu mã từ Server).
+// Để "" để chỉ tự động học sau lần nhập đúng online đầu tiên; hoặc tạm điền 6 số (VD "555555") khi cần test ngay không mạng.
+const char* DEFAULT_OFFLINE_PIN     = "";
+
 // ===== CẤU HÌNH GÓC & TỐC ĐỘ MỞ CỬA =====
 #define ANGLE_CLOSE    60
 #define ANGLE_OPEN     160
@@ -96,6 +102,7 @@ MFRC522::MIFARE_Key key;
 Servo doorServo;
 LiquidCrystal_I2C lcd(LCD_ADDR, LCD_COLS, LCD_ROWS);
 WiFiMulti wifiMulti;
+Preferences secPrefs;
 
 enum CardReadStatus {
   CARD_READ_OK,
@@ -131,7 +138,8 @@ enum NetRespType {
   RESP_REMOTE_OPEN,
   RESP_WRITE_JOB,
   RESP_WRITE_CANCEL,
-  RESP_WIFI_ONLINE
+  RESP_WIFI_ONLINE,
+  RESP_SYNC_PIN_HASH
 };
 
 struct NetResponse {
@@ -143,6 +151,7 @@ struct NetResponse {
   char sessionId[48];
   char secret[24];
   char uidMasked[16];
+  char pinHash[66];
 };
 
 QueueHandle_t netReqQueue = NULL;
@@ -169,6 +178,7 @@ volatile bool g_netWifiConnected = false;
 volatile bool g_pinTypingFlag = false;
 volatile bool g_localWriteBlockPoll = false;
 volatile bool g_waitingNetAuth = false;
+volatile bool g_hasOfflinePin = false;
 
 // Trạng thái hiển thị LCD (được bảo vệ bởi displayMutex)
 bool g_opActive = false;
@@ -190,11 +200,16 @@ unsigned long g_lcdCardLockUntil = 0;
 String g_lastLine1 = "";
 String g_lastLine2 = "";
 
-// Trạng thái luồng chính (Core 1: Bàn phím + RC522)
+// Trạng thái luồng chính (Core 1: Bàn phím + RC522 + NVS Offline PIN)
 String pinBuffer = "";
 unsigned long lastKeyPressMs = 0;
 int wrongPinCount = 0;
 unsigned long pinLockUntilMs = 0;
+
+String g_cachedPinHash = "";
+String g_pendingPinForCache = "";
+NetReqType g_activeReqType = NET_VERIFY_CARD;
+bool g_pendingOfflinePinLockAlert = false;
 
 int wrongCardCount = 0;
 unsigned long cardLockUntilMs = 0;
@@ -213,7 +228,7 @@ String lastCardUid = "";
 unsigned long lastCardTimeMs = 0;
 unsigned long lastCardCooldownMs = 0;
 
-// ===== TIỆN ÍCH =====
+// ===== TIỆN ÍCH & BĂM MẬT KHẨU OFFLINE (HMAC-SHA256 + NVS) =====
 uint32_t allocReqId() {
   uint32_t id = g_nextReqId++;
   if (id == 0) id = g_nextReqId++;
@@ -254,6 +269,63 @@ void copySafeStr(char* dst, size_t dstSize, const char* src) {
   dst[dstSize - 1] = '\0';
 }
 
+String computePinHash(const String &pin) {
+  String data = String(MA_KHU) + ":" + pin;
+  byte hmacResult[32];
+  memset(hmacResult, 0, sizeof(hmacResult));
+
+  mbedtls_md_context_t ctx;
+  mbedtls_md_init(&ctx);
+  const mbedtls_md_info_t *info = mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+  mbedtls_md_setup(&ctx, info, 1);
+  mbedtls_md_hmac_starts(&ctx, (const unsigned char*)DEVICE_KEY, strlen(DEVICE_KEY));
+  mbedtls_md_hmac_update(&ctx, (const unsigned char*)data.c_str(), data.length());
+  mbedtls_md_hmac_finish(&ctx, hmacResult);
+  mbedtls_md_free(&ctx);
+
+  char hex[65];
+  for (int i = 0; i < 32; i++) {
+    snprintf(hex + i * 2, 3, "%02x", hmacResult[i]);
+  }
+  hex[64] = '\0';
+  return String(hex);
+}
+
+bool constantTimeHexEqual(const String &a, const String &b) {
+  if (a.length() != b.length() || a.length() == 0) return false;
+  uint8_t diff = 0;
+  for (size_t i = 0; i < a.length(); i++) {
+    diff |= (uint8_t)(a[i] ^ b[i]);
+  }
+  return diff == 0;
+}
+
+void loadOfflinePinHash() {
+  if (secPrefs.begin("gate_sec", true)) {
+    g_cachedPinHash = secPrefs.getString("pin_hash", "");
+    secPrefs.end();
+  }
+  if (g_cachedPinHash.length() != 64 && strlen(DEFAULT_OFFLINE_PIN) == MAX_PIN_LEN) {
+    g_cachedPinHash = computePinHash(String(DEFAULT_OFFLINE_PIN));
+  }
+  g_hasOfflinePin = (g_cachedPinHash.length() == 64);
+}
+
+void saveOfflinePinHash(const String &newHash) {
+  if (newHash.length() != 64) return;
+  if (constantTimeHexEqual(newHash, g_cachedPinHash)) return; // Không ghi lặp để bảo vệ tuổi thọ Flash
+
+  if (secPrefs.begin("gate_sec", false)) {
+    secPrefs.putString("pin_hash", newHash);
+    secPrefs.end();
+    g_cachedPinHash = newHash;
+    g_hasOfflinePin = true;
+#if ENABLE_DEBUG_SERIAL
+    Serial.println("[NVS] Da cap nhat ban bam mat khau Offline.");
+#endif
+  }
+}
+
 // =========================================================================
 // ===== HIỂN THỊ LCD 1602 I2C KHÔNG NHẤP NHÁY (CHẠY TRÊN CORE 1) ==========
 // =========================================================================
@@ -288,7 +360,7 @@ void renderLcdFrame() {
     l1 = g_toastLine1;
     l2 = g_toastLine2;
   } else if (g_lcdPinActive) {
-    l1 = "NHAP MAT KHAU:";
+    l1 = wifiOk ? "NHAP MAT KHAU:" : "PIN (OFFLINE):";
     String masked = "";
     for (int i = 0; i < MAX_PIN_LEN; i++) {
       masked += (i < g_lcdPinLen) ? "*" : "_";
@@ -337,11 +409,14 @@ void renderLcdFrame() {
   } else if (pinLocked) {
     unsigned long lockRemainMs = g_lcdPinLockUntil - now;
     l1 = "KHOA BAN PHIM!";
-    l2 = formatCountdownMMSS(lockRemainMs) + " Dung The";
+    l2 = formatCountdownMMSS(lockRemainMs) + (wifiOk ? " Dung The" : " Cho het gio");
   } else {
     if (wifiOk) {
       l1 = "MOI QUET THE";
       l2 = "HOAC NHAP PIN...";
+    } else if (g_hasOfflinePin) {
+      l1 = "MAT MANG-OFFLINE";
+      l2 = "Nhap PIN mo cua";
     } else {
       l1 = "TAM MAT MANG";
       l2 = "Dang ket noi...";
@@ -530,7 +605,6 @@ int performHttpsPost(const String &endpoint, const String &payload, String &outB
   if (WiFi.status() != WL_CONNECTED) return -1;
 
   for (int attempt = 0; attempt < 2; attempt++) {
-    // Luôn đóng socket cũ trước khi POST để tránh treo trên phiên keep-alive đã chết
     g_tlsClient.stop();
 
     HTTPClient http;
@@ -721,6 +795,16 @@ void runPollFromNetTask() {
 
   JsonDocument resDoc;
   if (deserializeJson(resDoc, body) != DeserializationError::Ok) return;
+
+  // 0. Tùy chọn đồng bộ chủ động mã băm PIN Offline nếu Backend gửi kèm trường pinHash (64 ký tự hex)
+  const char* remotePinHash = resDoc["pinHash"] | "";
+  if (strlen(remotePinHash) == 64) {
+    NetResponse resp;
+    memset(&resp, 0, sizeof(resp));
+    resp.type = RESP_SYNC_PIN_HASH;
+    copySafeStr(resp.pinHash, sizeof(resp.pinHash), remotePinHash);
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(30));
+  }
 
   // 1. Lệnh mở cửa từ NFC điện thoại
   bool remoteOpen = resDoc["openDoor"] | false;
@@ -921,6 +1005,34 @@ void enqueueSecurityAlert(
   xQueueSend(netReqQueue, &req, 0);
 }
 
+// ===== XÁC THỰC MẬT KHẨU OFFLINE KHI MẤT MẠNG / LỖI SERVER =====
+void handleOfflinePinCheck(const String &pin) {
+  if (!g_hasOfflinePin || g_cachedPinHash.length() != 64) {
+    showToast("TAM MAT MANG", "Chua co ma luu!", 2200);
+    return;
+  }
+
+  String inputHash = computePinHash(pin);
+  if (constantTimeHexEqual(inputHash, g_cachedPinHash)) {
+    wrongPinCount = 0;
+    pinLockUntilMs = 0;
+    syncPinStateToDisplay(false, 0, 0);
+    showToast("MO CUA OFFLINE", "Che do du phong", 1800);
+    triggerOpenDoor();
+  } else {
+    wrongPinCount++;
+    if (wrongPinCount >= MAX_WRONG_PIN_ATTEMPTS) {
+      pinLockUntilMs = millis() + PIN_LOCK_MS;
+      syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      g_pendingOfflinePinLockAlert = true;
+      showToast("KHOA BAN PHIM 5P", "Sai ma (Offline)", 2600);
+    } else {
+      int remainTries = MAX_WRONG_PIN_ATTEMPTS - wrongPinCount;
+      showToast("SAI PIN OFFLINE", "Con " + String(remainTries) + " lan thu", 2200);
+    }
+  }
+}
+
 // ===== CHỈ GỌI KHI BACKEND XÁC NHẬN MÃ THẺ SAI (ĐỦ 3 LẦN -> KHÓA 5 PHÚT) =====
 void handleBackendRejectedCard(
   const String &shortTitle,
@@ -956,6 +1068,18 @@ void handleNetResponses() {
   while (xQueueReceive(netRespQueue, &resp, 0) == pdTRUE) {
     if (resp.type == RESP_WIFI_ONLINE) {
       showToast("DA KET NOI", "San sang!", 1500);
+      // Nếu lúc mất mạng có sự cố khóa bàn phím, đẩy cảnh báo bù lên Server ngay khi có mạng
+      if (g_pendingOfflinePinLockAlert) {
+        g_pendingOfflinePinLockAlert = false;
+        enqueueSecurityAlert(
+          "MAT_KHAU_SAI_LIEN_TUC",
+          MAX_WRONG_PIN_ATTEMPTS,
+          (int)(PIN_LOCK_MS / 1000),
+          "Nhap sai mat khau ban phim 5 lan lien tiep (che do Offline)"
+        );
+      }
+    } else if (resp.type == RESP_SYNC_PIN_HASH) {
+      saveOfflinePinHash(String(resp.pinHash));
     } else if (resp.type == RESP_REMOTE_OPEN) {
       String lbl = strlen(resp.label) > 0 ? String(resp.label) : "NFC";
       showToast("MO CUA NFC", lbl, 1800);
@@ -981,7 +1105,6 @@ void handleNetResponses() {
         syncWriteModeToDisplay(false, 0);
       }
     } else if (resp.type == RESP_CARD_RESULT) {
-      // Bỏ qua phản hồi cũ đến muộn sau khi watchdog đã hủy
       if (resp.reqId != g_activeReqId) continue;
 
       g_waitingNetAuth = false;
@@ -1014,11 +1137,17 @@ void handleNetResponses() {
     } else if (resp.type == RESP_PIN_RESULT) {
       if (resp.reqId != g_activeReqId) continue;
 
+      String submittedPin = g_pendingPinForCache;
+      g_pendingPinForCache = "";
       g_waitingNetAuth = false;
       g_activeReqId = 0;
       clearOpMessage();
 
       if (resp.statusCode == 1) {
+        // Tự động lưu/cập nhật mã băm PIN mới nhất xuống Flash NVS để dùng khi mất mạng
+        if (submittedPin.length() == MAX_PIN_LEN) {
+          saveOfflinePinHash(computePinHash(submittedPin));
+        }
         wrongPinCount = 0;
         pinLockUntilMs = 0;
         syncPinStateToDisplay(false, 0, 0);
@@ -1039,10 +1168,15 @@ void handleNetResponses() {
           int remainTries = MAX_WRONG_PIN_ATTEMPTS - wrongPinCount;
           showToast("SAI MAT KHAU", "Con " + String(remainTries) + " lan thu", 2200);
         }
-      } else if (resp.statusCode == -2) {
-        showToast("LOI MAY CHU", "Thu lai sau!", 2200);
       } else {
-        showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
+        // Lỗi kết nối mạng (-1) hoặc lỗi máy chủ (-2) -> tự động chuyển sang xác thực Offline
+        if (submittedPin.length() == MAX_PIN_LEN && g_hasOfflinePin) {
+          handleOfflinePinCheck(submittedPin);
+        } else if (resp.statusCode == -2) {
+          showToast("LOI MAY CHU", "Thu lai sau!", 2200);
+        } else {
+          showToast("TAM MAT KET NOI", "Vui long thu lai", 2200);
+        }
       }
     } else if (resp.type == RESP_WRITE_CONFIRM) {
       if (resp.reqId != g_activeReqId) continue;
@@ -1097,7 +1231,7 @@ void handleKeypadInput() {
 
   if (pinLockUntilMs > 0 && (long)(pinLockUntilMs - now) > 0) {
     String remainStr = formatCountdownMMSS(pinLockUntilMs - now);
-    showToast("KHOA BAN PHIM!", remainStr + " Dung The", 1500);
+    showToast("KHOA BAN PHIM!", remainStr + (g_netWifiConnected ? " Dung The" : " Cho het gio"), 1500);
     return;
   }
 
@@ -1125,10 +1259,13 @@ void handleKeypadInput() {
       return;
     }
 
+    String submittedPin = pinBuffer;
+    pinBuffer = "";
+    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+
+    // Mất Wi-Fi -> kiểm tra trực tiếp tức thì bằng bản băm Offline trong NVS
     if (!g_netWifiConnected) {
-      pinBuffer = "";
-      syncPinStateToDisplay(false, 0, pinLockUntilMs);
-      showToast("TAM MAT MANG", "Thu lai sau!", 1800);
+      handleOfflinePinCheck(submittedPin);
       return;
     }
 
@@ -1136,18 +1273,17 @@ void handleKeypadInput() {
     memset(&req, 0, sizeof(req));
     req.type = NET_VERIFY_PIN;
     req.reqId = allocReqId();
-    copySafeStr(req.pin, sizeof(req.pin), pinBuffer.c_str());
-
-    pinBuffer = "";
-    syncPinStateToDisplay(false, 0, pinLockUntilMs);
+    copySafeStr(req.pin, sizeof(req.pin), submittedPin.c_str());
 
     if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
       g_activeReqId = req.reqId;
+      g_activeReqType = NET_VERIFY_PIN;
+      g_pendingPinForCache = submittedPin;
       g_waitingNetAuth = true;
       g_waitingNetStartMs = millis();
       setOpMessage("KIEM TRA PIN", "Vui long cho...");
     } else {
-      showToast("HE THONG BAN", "Thu lai sau!", 1500);
+      handleOfflinePinCheck(submittedPin);
     }
   }
 }
@@ -1169,6 +1305,14 @@ void handleSerialCommand() {
     syncCardLockToDisplay(0);
     syncPinStateToDisplay(false, 0, 0);
     showToast("DA MO KHOA", "The & Ban phim", 1500);
+  } else if (cmd == "clearpin") {
+    if (secPrefs.begin("gate_sec", false)) {
+      secPrefs.remove("pin_hash");
+      secPrefs.end();
+    }
+    g_cachedPinHash = "";
+    g_hasOfflinePin = false;
+    showToast("DA XOA PIN NVS", "Can dong bo lai", 1500);
   } else if (cmd.startsWith("g:")) {
     int angle = cmd.substring(2).toInt();
     requestManualAngle(angle);
@@ -1199,6 +1343,9 @@ void handleSerialCommand() {
 
 void setup() {
   Serial.begin(115200);
+
+  // Nạp bản băm mật khẩu dự phòng từ Flash NVS ngay khi khởi động
+  loadOfflinePinHash();
 
   displayMutex = xSemaphoreCreateMutex();
   netReqQueue  = xQueueCreate(6, sizeof(NetRequest));
@@ -1237,7 +1384,7 @@ void setup() {
 
   clearOpMessage();
 #if ENABLE_DEBUG_SERIAL
-  Serial.println("[BOOT] Debug Serial ENABLED");
+  Serial.printf("[BOOT] Debug Serial ENABLED | OfflinePIN=%s\n", g_hasOfflinePin ? "READY" : "EMPTY");
 #else
   Serial.println("[BOOT] System Ready");
 #endif
@@ -1249,12 +1396,20 @@ void loop() {
   // 1. Nhận phản hồi mạng tức thời từ Core 0
   handleNetResponses();
 
-  // 2. Chống kẹt trạng thái chờ xác thực quá lâu
+  // 2. Chống kẹt trạng thái chờ xác thực quá lâu (tự fallback Offline nếu là xác thực PIN)
   if (g_waitingNetAuth && (now - g_waitingNetStartMs >= AUTH_WATCHDOG_MS)) {
+    NetReqType timedOutType = g_activeReqType;
+    String fallbackPin = g_pendingPinForCache;
     g_waitingNetAuth = false;
     g_activeReqId = 0;
+    g_pendingPinForCache = "";
     clearOpMessage();
-    showToast("TAM MAT KET NOI", "Vui long thu lai", 2000);
+
+    if (timedOutType == NET_VERIFY_PIN && fallbackPin.length() == MAX_PIN_LEN && g_hasOfflinePin) {
+      handleOfflinePinCheck(fallbackPin);
+    } else {
+      showToast("TAM MAT KET NOI", "Vui long thu lai", 2000);
+    }
   }
 
   // 3. Quét bàn phím & Serial debug (nếu bật)
@@ -1322,6 +1477,8 @@ void loop() {
 
         if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
           g_activeReqId = req.reqId;
+          g_activeReqType = NET_CONFIRM_WRITE;
+          g_pendingPinForCache = "";
           g_waitingNetAuth = true;
           g_waitingNetStartMs = millis();
           setOpMessage("DANG DONG BO", "Vui long cho...");
@@ -1384,7 +1541,7 @@ void loop() {
     lastCardCooldownMs = 1800;
 
     if (!g_netWifiConnected) {
-      showToast("TAM MAT MANG", "Thu lai sau!", 1800);
+      showToast("MAT MANG!", g_hasOfflinePin ? "Hay dung PIN!" : "Thu lai sau!", 2000);
     } else {
       NetRequest req;
       memset(&req, 0, sizeof(req));
@@ -1395,6 +1552,8 @@ void loop() {
 
       if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
         g_activeReqId = req.reqId;
+        g_activeReqType = NET_VERIFY_CARD;
+        g_pendingPinForCache = "";
         g_waitingNetAuth = true;
         g_waitingNetStartMs = millis();
         setOpMessage("DANG XAC NHAN", "Vui long cho...");
