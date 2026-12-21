@@ -246,6 +246,12 @@ export interface KhachThueOption {
   Email?: string | null;
   DiaChi?: string | null;
   NgheNghiep?: string | null;
+  // Các trường phục vụ tách nhóm khách thuê
+  CoHopDongHoacQuaHan?: number | boolean;
+  MaHDTGanNhat?: number | null;
+  TrangThaiHopDongGanNhat?: TrangThaiHopDong | string | null;
+  TenPhongGanNhat?: string | null;
+  DsMaHDTLienQuan?: string | null;
 }
 
 export interface HopDongCuOption {

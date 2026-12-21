@@ -726,6 +726,63 @@ const sendManagerBookingExpiredEmail = async (booking) => {
   });
 };
 
+/**
+ * 7. Email thông báo Quản lý đã xác nhận mất cọc (Quá 7 ngày không đến xem phòng)
+ */
+const sendBookingForfeitEmail = async (booking) => {
+  const {
+    Email,
+    HoTenKhach,
+    MaTraCuu,
+    TenPhong,
+    TenKhu,
+    SoTienCoc,
+    ThoiGianHetHanGiu,
+    TenQuanLy,
+    SDTQuanLy,
+  } = booking;
+
+  if (!Email) return null;
+
+  const bodyHtml = `
+    <p style="margin-top: 0;">Xin chào <strong>${escapeHtml(HoTenKhach)}</strong>,</p>
+    <p>
+      Đơn đặt cọc giữ chỗ <strong>${escapeHtml(MaTraCuu)}</strong> cho phòng
+      <strong>${escapeHtml(TenPhong)} (${escapeHtml(TenKhu)})</strong> đã quá thời hạn giữ phòng 7 ngày
+      (<strong>${escapeHtml(formatDateTimeVN(ThoiGianHetHanGiu))}</strong>) mà không ghi nhận khách đến xem phòng.
+    </p>
+    <p>
+      Ban quản lý cơ sở đã xác nhận chuyển đơn sang trạng thái <strong>Quá hạn mất cọc</strong>
+      (<strong>${escapeHtml(formatVND(SoTienCoc))}</strong>) và mở lại phòng
+      <strong>${escapeHtml(TenPhong)}</strong> về trạng thái <strong>Trống</strong>.
+    </p>
+    <p class="email-muted" style="font-size: 13px; color: #64748b; margin-bottom: 0;">
+      Nếu có nhầm lẫn hoặc cần đối soát lại, vui lòng liên hệ Quản lý cơ sở
+      <strong>${escapeHtml(TenQuanLy || "Ban quản lý")}</strong>
+      (SĐT: <strong>${escapeHtml(SDTQuanLy || "—")}</strong>).
+    </p>
+  `;
+
+  const html = wrapEmailDocument({
+    title: `Xác nhận quá hạn mất cọc phòng ${TenPhong} - ${MaTraCuu}`,
+    maxWidth: 600,
+    borderColor: "#fecdd3",
+    headerBg: "#334155",
+    accentBorder: "#f43f5e",
+    eyebrow: "HỆ THỐNG NHÀ TRỌ XÓM TRỌ",
+    eyebrowColor: "#cbd5e1",
+    heading: `XÁC NHẬN QUÁ HẠN MẤT CỌC PHÒNG ${escapeHtml(TenPhong)}`,
+    bodyHtml,
+  });
+
+  return sendEmail({
+    to: Email,
+    toName: HoTenKhach,
+    subject: `[Xóm Trọ] Xác nhận quá hạn mất cọc phòng ${TenPhong} (${MaTraCuu})`,
+    html,
+  });
+};
+
 module.exports = {
   sendEmail,
   sendResetOtpEmail,
@@ -734,4 +791,5 @@ module.exports = {
   sendBookingRefundEmail,
   sendBookingExpiredEmail,
   sendManagerBookingExpiredEmail,
+  sendBookingForfeitEmail,
 };

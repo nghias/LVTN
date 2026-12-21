@@ -93,7 +93,9 @@ function calculateFixedDeposit(giaPhong) {
 
 function resolvePayOSCredentials(thongTinNH) {
   const clientId = String(
-    safeDecryptText(thongTinNH?.PayosClientId) || process.env.PAYOS_CLIENT_ID || "",
+    safeDecryptText(thongTinNH?.PayosClientId) ||
+      process.env.PAYOS_CLIENT_ID ||
+      "",
   ).trim();
   const apiKey = String(
     safeDecryptText(thongTinNH?.PayosApiKey) || process.env.PAYOS_API_KEY || "",
@@ -412,12 +414,14 @@ async function createAndEmitBookingNotification({
         : null;
     }
 
-    const { maTB, dsNguoiNhan } = await DatPhongModel.createBookingNotification({
-      maLTB: 6,
-      maQuanLyKhu,
-      tieuDe,
-      noiDung,
-    });
+    const { maTB, dsNguoiNhan } = await DatPhongModel.createBookingNotification(
+      {
+        maLTB: 6,
+        maQuanLyKhu,
+        tieuDe,
+        noiDung,
+      },
+    );
 
     if (!maTB || dsNguoiNhan.length === 0) return null;
 
@@ -529,10 +533,14 @@ async function dispatchBookingEmail(type, booking) {
     if (
       type === "REFUND" &&
       typeof MailUtil.sendBookingRefundEmail === "function"
-    ) {
-      const res = await MailUtil.sendBookingRefundEmail(enrichedBooking);
-      return { sent: true, response: res };
-    }
+    )
+      if (
+        type === "FORFEIT" &&
+        typeof MailUtil.sendBookingForfeitEmail === "function"
+      ) {
+        const res = await MailUtil.sendBookingForfeitEmail(enrichedBooking);
+        return { sent: true, response: res };
+      }
 
     if (typeof MailUtil.sendEmail === "function") {
       const subjectMap = {
@@ -644,10 +652,7 @@ const DatPhongController = {
         if (payosData) {
           amountCheck = evaluatePayOSAmount(payosData, bookingBefore.SoTienCoc);
 
-          if (
-            !amountCheck.isSufficient ||
-            amountCheck.payosStatus !== "PAID"
-          ) {
+          if (!amountCheck.isSufficient || amountCheck.payosStatus !== "PAID") {
             logServerWarn(
               "DatPhongController.xacNhanThanhToanCocTuDong",
               null,
@@ -848,11 +853,16 @@ const DatPhongController = {
         phong.DangDuocGiuCoc ||
         phong.DangChoLapHopDong
       ) {
-        logServerWarn("DatPhongController.taoYeuCauDatCoc", req, "ROOM_NOT_AVAILABLE", {
-          maPhong: phong.MaPhong,
-          trangThai: phong.TrangThai,
-          dangDuocGiuCoc: phong.DangDuocGiuCoc,
-        });
+        logServerWarn(
+          "DatPhongController.taoYeuCauDatCoc",
+          req,
+          "ROOM_NOT_AVAILABLE",
+          {
+            maPhong: phong.MaPhong,
+            trangThai: phong.TrangThai,
+            dangDuocGiuCoc: phong.DangDuocGiuCoc,
+          },
+        );
         return res.status(409).json({
           success: false,
           message:
@@ -866,10 +876,15 @@ const DatPhongController = {
       const depositAmount = calculateFixedDeposit(giaPhong);
 
       if (giaPhong <= 0 || depositAmount <= 0) {
-        logServerWarn("DatPhongController.taoYeuCauDatCoc", req, "INVALID_ROOM_PRICE", {
-          maPhong: phong.MaPhong,
-          giaPhong,
-        });
+        logServerWarn(
+          "DatPhongController.taoYeuCauDatCoc",
+          req,
+          "INVALID_ROOM_PRICE",
+          {
+            maPhong: phong.MaPhong,
+            giaPhong,
+          },
+        );
         return res.status(400).json({
           success: false,
           message:
@@ -985,7 +1000,9 @@ const DatPhongController = {
         logServerError(
           "DatPhongController.taoYeuCauDatCoc.payosCreate",
           req,
-          new Error(`PayOS create link failed: ${payosJson?.desc || payosRes.status}`),
+          new Error(
+            `PayOS create link failed: ${payosJson?.desc || payosRes.status}`,
+          ),
           {
             maDP,
             orderCode,
@@ -1430,9 +1447,14 @@ const DatPhongController = {
 
       const booking = await DatPhongModel.getByMaTraCuu(maTraCuu);
       if (!booking) {
-        logServerWarn("DatPhongController.layHoaDonDatCoc", req, "BOOKING_NOT_FOUND", {
-          maTraCuu,
-        });
+        logServerWarn(
+          "DatPhongController.layHoaDonDatCoc",
+          req,
+          "BOOKING_NOT_FOUND",
+          {
+            maTraCuu,
+          },
+        );
         return res.status(404).json({
           success: false,
           message: GENERIC_RECEIPT_ACCESS_ERROR,
@@ -1443,9 +1465,14 @@ const DatPhongController = {
       const isValidSdt = sdt && sdt === String(booking.SDT || "").trim();
 
       if (!isValidToken && !isValidSdt) {
-        logServerWarn("DatPhongController.layHoaDonDatCoc", req, "AUTH_MISMATCH", {
-          maTraCuu,
-        });
+        logServerWarn(
+          "DatPhongController.layHoaDonDatCoc",
+          req,
+          "AUTH_MISMATCH",
+          {
+            maTraCuu,
+          },
+        );
         return res.status(404).json({
           success: false,
           message: GENERIC_RECEIPT_ACCESS_ERROR,
@@ -1568,8 +1595,7 @@ const DatPhongController = {
           GiaPhong: Number(item.GiaPhong) || 0,
           DienTich: Number(item.DienTich) || 0,
           LichSuGiaoDich: lichSu,
-          CoTheXoa:
-            item.TrangThai === "DaHuy" && !item.MaHDT && !hasPaidTx,
+          CoTheXoa: item.TrangThai === "DaHuy" && !item.MaHDT && !hasPaidTx,
         };
       });
 
@@ -1620,18 +1646,26 @@ const DatPhongController = {
         });
       }
 
+      const isForfeitAction = ketQua === "MatCoc";
+
       if (
-        !["ChotThue", "KhongThue", "TrungLap"].includes(ketQua) ||
-        !["TienMat", "ChuyenKhoan"].includes(phuongThucHoan)
+        !["ChotThue", "KhongThue", "TrungLap", "MatCoc"].includes(ketQua) ||
+        (!isForfeitAction &&
+          !["TienMat", "ChuyenKhoan"].includes(phuongThucHoan))
       ) {
-        logServerWarn("DatPhongController.xacNhanHoanCoc", req, "INVALID_REFUND_PARAMS", {
-          maDP,
-          ketQua,
-          phuongThucHoan,
-        });
+        logServerWarn(
+          "DatPhongController.xacNhanHoanCoc",
+          req,
+          "INVALID_REFUND_PARAMS",
+          {
+            maDP,
+            ketQua,
+            phuongThucHoan,
+          },
+        );
         return res.status(400).json({
           success: false,
-          message: "Thông tin xử lý hoàn cọc không hợp lệ.",
+          message: "Thông tin xử lý đặt cọc không hợp lệ.",
         });
       }
 
@@ -1677,10 +1711,15 @@ const DatPhongController = {
       }
 
       if (result.error === "INVALID_STATUS") {
-        logServerWarn("DatPhongController.xacNhanHoanCoc", req, "INVALID_STATUS", {
-          maDP,
-          detail: result.message,
-        });
+        logServerWarn(
+          "DatPhongController.xacNhanHoanCoc",
+          req,
+          "INVALID_STATUS",
+          {
+            maDP,
+            detail: result.message,
+          },
+        );
         return res.status(409).json({
           success: false,
           message:
@@ -1694,16 +1733,17 @@ const DatPhongController = {
         GiaoDichDatCocModel.getByMaDP(maDP),
       ]);
 
-      await dispatchBookingEmail("REFUND", updatedBooking);
+      await dispatchBookingEmail(
+        isForfeitAction ? "FORFEIT" : "REFUND",
+        updatedBooking,
+      );
 
-      const successMessage = wasOverdue
-        ? ketQua === "ChotThue"
-          ? "Đã xác nhận hoàn cọc bổ sung (Chốt thuê) và giữ trạng thái phòng để lập hợp đồng thuê."
-          : "Đã xác nhận hoàn cọc bổ sung 100% cho đơn quá hạn giữ phòng."
+      const successMessage = isForfeitAction
+        ? "Đã xác nhận mất cọc (quá hạn 7 ngày khách không đến xem phòng)."
         : ketQua === "ChotThue"
-          ? "Đã xác nhận hoàn cọc và giữ trạng thái phòng để lập hợp đồng thuê."
+          ? "Đã xác nhận hoàn cọc nhận phòng và giữ trạng thái phòng để lập hợp đồng thuê."
           : ketQua === "KhongThue"
-            ? "Đã xác nhận hoàn cọc và mở lại phòng về trạng thái Trống."
+            ? "Đã xác nhận hoàn cọc 100% và mở lại phòng về trạng thái Trống."
             : "Đã xác nhận hoàn cọc 100% cho đơn trùng lặp.";
 
       return res.status(200).json({

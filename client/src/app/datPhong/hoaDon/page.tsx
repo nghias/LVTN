@@ -19,6 +19,13 @@ const formatCountdown = (seconds: number) => {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 };
 
+const getSafeEmail = (raw?: string | null): string => {
+  if (!raw) return '';
+  const str = String(raw).trim();
+  if (/^[0-9a-f]{32}:[0-9a-f]{16,}$/i.test(str)) return '';
+  return str;
+};
+
 interface CachedPaymentSession {
   qrResult: PayOSBookingQrResponse;
   room?: {
@@ -71,13 +78,16 @@ function ThanhToanPayOSContent() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [booking, setBooking] = useState<DatPhongItem | null>(null);
   const [qrResult, setQrResult] = useState<PayOSBookingQrResponse | null>(null);
-  const [roomBrief, setRoomBrief] = useState<CachedPaymentSession['room'] | null>(null);
+  const [roomBrief, setRoomBrief] =
+    useState<CachedPaymentSession['room'] | null>(null);
 
   const [secondsLeft, setSecondsLeft] = useState<number>(15 * 60);
   const [isExpired, setIsExpired] = useState(false);
   const [paidSuccess, setPaidSuccess] = useState(false);
+  const [emailSent, setEmailSent] = useState<boolean | null>(null);
   const [copiedField, setCopiedField] = useState<string | null>(null);
-  const [wrongAmountAlert, setWrongAmountAlert] = useState<WrongAmountAlert | null>(null);
+  const [wrongAmountAlert, setWrongAmountAlert] =
+    useState<WrongAmountAlert | null>(null);
 
   const expireHandledRef = useRef(false);
 
@@ -98,7 +108,9 @@ function ThanhToanPayOSContent() {
 
   useEffect(() => {
     if (!maTraCuuParam || !tokenParam) {
-      setErrorMsg('Thiếu thông tin mã đơn thanh toán. Vui lòng tạo lại yêu cầu đặt phòng.');
+      setErrorMsg(
+        'Thiếu thông tin mã đơn thanh toán. Vui lòng tạo lại yêu cầu đặt phòng.'
+      );
       setLoading(false);
       return;
     }
@@ -122,22 +134,28 @@ function ThanhToanPayOSContent() {
         setBooking(data);
 
         if (
-          ['DaDatCoc', 'DaHoanCoc_ChotThue', 'DaHoanCoc_KhongThue', 'TrungLapCanHoan'].includes(
-            data.TrangThai
-          )
+          [
+            'DaDatCoc',
+            'DaHoanCoc_ChotThue',
+            'DaHoanCoc_KhongThue',
+            'TrungLapCanHoan',
+            'QuaHanMatCoc',
+          ].includes(data.TrangThai)
         ) {
           setPaidSuccess(true);
           redirectToInvoice(data.MaTraCuu, tokenParam);
           return;
         }
 
-        if (data.TrangThai === 'DaHuy' || data.TrangThai === 'QuaHanMatCoc') {
+        if (data.TrangThai === 'DaHuy') {
           setIsExpired(true);
           return;
         }
 
         if (!cached?.qrResult && data.ThoiGianHetHanQR) {
-          const expMs = new Date(data.ThoiGianHetHanQR.replace(' ', 'T')).getTime();
+          const expMs = new Date(
+            data.ThoiGianHetHanQR.replace(' ', 'T')
+          ).getTime();
           const remain = Math.floor((expMs - Date.now()) / 1000);
           if (remain <= 0) {
             setSecondsLeft(0);
@@ -159,8 +177,10 @@ function ThanhToanPayOSContent() {
   const expiredAtUnix = qrResult?.payos?.expiredAt
     ? Number(qrResult.payos.expiredAt)
     : booking?.ThoiGianHetHanQR
-    ? Math.floor(new Date(booking.ThoiGianHetHanQR.replace(' ', 'T')).getTime() / 1000)
-    : 0;
+      ? Math.floor(
+          new Date(booking.ThoiGianHetHanQR.replace(' ', 'T')).getTime() / 1000
+        )
+      : 0;
 
   const handleExpireOrder = useCallback(async () => {
     if (expireHandledRef.current || paidSuccess) return;
@@ -179,9 +199,15 @@ function ThanhToanPayOSContent() {
 
         if (data?.paid) {
           setPaidSuccess(true);
+          if (typeof data.emailSent === 'boolean') {
+            setEmailSent(data.emailSent);
+          }
           const code = data.maTraCuu || maTraCuuParam;
           const token = data.tokenTraCuu || tokenParam;
-          const delayMs = alertInfo?.amountStatus === 'OVERPAID' ? 3500 : 800;
+          const delayMs =
+            alertInfo?.amountStatus === 'OVERPAID' || data.emailSent === false
+              ? 3500
+              : 1200;
           setTimeout(() => redirectToInvoice(code, token), delayMs);
           return;
         }
@@ -230,9 +256,15 @@ function ThanhToanPayOSContent() {
 
         if (data?.paid) {
           setPaidSuccess(true);
+          if (typeof data.emailSent === 'boolean') {
+            setEmailSent(data.emailSent);
+          }
           const code = data.maTraCuu || maTraCuuParam;
           const token = data.tokenTraCuu || tokenParam;
-          const delayMs = alertInfo?.amountStatus === 'OVERPAID' ? 3500 : 1000;
+          const delayMs =
+            alertInfo?.amountStatus === 'OVERPAID' || data.emailSent === false
+              ? 3500
+              : 1200;
           setTimeout(() => {
             redirectToInvoice(code, token);
           }, delayMs);
@@ -281,6 +313,7 @@ function ThanhToanPayOSContent() {
   const diaChi = roomBrief?.DiaChi || booking?.DiaChiKhu || '';
   const maPhongGoc = roomBrief?.MaPhong || booking?.MaPhong;
   const requiredAmount = qrResult?.payos?.amount || booking?.SoTienCoc || 0;
+  const guestEmail = getSafeEmail(booking?.Email);
   const isUnderpaid = wrongAmountAlert?.amountStatus === 'UNDERPAID';
   const isOverpaid = wrongAmountAlert?.amountStatus === 'OVERPAID';
 
@@ -298,9 +331,9 @@ function ThanhToanPayOSContent() {
           </Link>
           {maTraCuuParam && tokenParam && (
             <Link
-              href={`/datPhong/hoaDon/${encodeURIComponent(maTraCuuParam)}?token=${encodeURIComponent(
-                tokenParam
-              )}`}
+              href={`/datPhong/hoaDon/${encodeURIComponent(
+                maTraCuuParam
+              )}?token=${encodeURIComponent(tokenParam)}`}
               className="text-xs font-bold text-teal-700 hover:text-teal-900 no-underline"
             >
               Xem trang hóa đơn →
@@ -346,17 +379,47 @@ function ThanhToanPayOSContent() {
             <div className="p-6 sm:p-8">
               {paidSuccess ? (
                 <div className="space-y-4">
-                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-8 text-center space-y-2.5">
+                  <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-8 text-center space-y-3">
                     <div className="mx-auto w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center text-xl font-bold">
                       ✓
                     </div>
                     <h2 className="text-base font-bold text-emerald-900">
                       Chuyển khoản đặt cọc thành công!
                     </h2>
-                    <p className="text-xs text-emerald-700">
-                      Hệ thống đã gửi Email hóa đơn kèm thông tin liên hệ quản lý và đang mở trang hóa đơn ({maTraCuuParam})...
+                    <p className="text-xs text-emerald-800 leading-relaxed max-w-lg mx-auto">
+                      Hệ thống đang tự động mở trang <b>Biên Lai Đặt Cọc ({maTraCuuParam})</b> để bạn{' '}
+                      <b>tải hóa đơn về máy</b>.
+                      {guestEmail ? (
+                        <>
+                          {' '}Bản sao biên lai cũng đã được gửi tới Email{' '}
+                          <b className="break-all">{guestEmail}</b>.
+                        </>
+                      ) : null}
                     </p>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          redirectToInvoice(maTraCuuParam, tokenParam)
+                        }
+                        className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-400 px-5 py-2.5 text-xs font-bold text-slate-900 cursor-pointer transition"
+                      >
+                        Mở &amp; Tải hóa đơn ngay →
+                      </button>
+                    </div>
                   </div>
+
+                  {emailSent === false && (
+                    <div
+                      role="alert"
+                      className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 leading-relaxed"
+                    >
+                      <b>Lưu ý về Email biên lai:</b> Hệ thống chưa thể gửi Email tự động ngay lúc này
+                      (có thể do kết nối mail hoặc địa chỉ Email chưa chính xác). Tiền cọc của bạn{' '}
+                      <b>đã được ghi nhận thành công</b> — vui lòng bấm{' '}
+                      <b>&ldquo;Mở &amp; Tải hóa đơn ngay&rdquo;</b> ở trên để tải trực tiếp biên lai về máy.
+                    </div>
+                  )}
 
                   {isOverpaid && wrongAmountAlert && (
                     <div
@@ -364,24 +427,33 @@ function ThanhToanPayOSContent() {
                       className="rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 space-y-2.5"
                     >
                       <p className="font-bold text-sm text-amber-900">
-                        Cảnh báo: Bạn đã chuyển THỪA {formatVND(wrongAmountAlert.overpaidAmount)}!
+                        Cảnh báo: Bạn đã chuyển THỪA{' '}
+                        {formatVND(wrongAmountAlert.overpaidAmount)}!
                       </p>
-                      <p className="leading-relaxed">{wrongAmountAlert.warningMessage}</p>
+                      <p className="leading-relaxed">
+                        {wrongAmountAlert.warningMessage}
+                      </p>
                       <div className="grid grid-cols-3 gap-2 text-center pt-1">
                         <div className="rounded-xl bg-white border border-amber-200 p-2">
-                          <span className="block text-[10px] text-slate-500">Yêu cầu (15%)</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Yêu cầu (15%)
+                          </span>
                           <b className="text-slate-900">
                             {formatVND(wrongAmountAlert.expectedAmount)}
                           </b>
                         </div>
                         <div className="rounded-xl bg-white border border-amber-200 p-2">
-                          <span className="block text-[10px] text-slate-500">Đã nhận</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Đã nhận
+                          </span>
                           <b className="text-teal-700">
                             {formatVND(wrongAmountAlert.paidAmount)}
                           </b>
                         </div>
                         <div className="rounded-xl bg-white border border-amber-200 p-2">
-                          <span className="block text-[10px] text-slate-500">Chuyển thừa</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Chuyển thừa
+                          </span>
                           <b className="text-amber-700">
                             {formatVND(wrongAmountAlert.overpaidAmount)}
                           </b>
@@ -390,7 +462,9 @@ function ThanhToanPayOSContent() {
                       <div className="pt-1 text-center">
                         <button
                           type="button"
-                          onClick={() => redirectToInvoice(maTraCuuParam, tokenParam)}
+                          onClick={() =>
+                            redirectToInvoice(maTraCuuParam, tokenParam)
+                          }
                           className="rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-4 py-2 text-xs font-bold text-slate-900 cursor-pointer"
                         >
                           Xem hóa đơn ngay →
@@ -409,22 +483,30 @@ function ThanhToanPayOSContent() {
 
                   {isUnderpaid && wrongAmountAlert ? (
                     <div className="text-left rounded-2xl border border-rose-300 bg-white p-4 text-xs text-rose-900 space-y-2 max-w-xl mx-auto">
-                      <p className="leading-relaxed">{wrongAmountAlert.warningMessage}</p>
+                      <p className="leading-relaxed">
+                        {wrongAmountAlert.warningMessage}
+                      </p>
                       <div className="grid grid-cols-3 gap-2 text-center pt-1">
                         <div className="rounded-xl bg-slate-50 border border-slate-200 p-2">
-                          <span className="block text-[10px] text-slate-500">Yêu cầu (15%)</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Yêu cầu (15%)
+                          </span>
                           <b className="text-slate-900">
                             {formatVND(wrongAmountAlert.expectedAmount)}
                           </b>
                         </div>
                         <div className="rounded-xl bg-slate-50 border border-slate-200 p-2">
-                          <span className="block text-[10px] text-slate-500">Đã nhận</span>
+                          <span className="block text-[10px] text-slate-500">
+                            Đã nhận
+                          </span>
                           <b className="text-teal-700">
                             {formatVND(wrongAmountAlert.paidAmount)}
                           </b>
                         </div>
                         <div className="rounded-xl bg-rose-50 border border-rose-200 p-2">
-                          <span className="block text-[10px] text-rose-600">Còn thiếu</span>
+                          <span className="block text-[10px] text-rose-600">
+                            Còn thiếu
+                          </span>
                           <b className="text-rose-700">
                             {formatVND(wrongAmountAlert.remainingAmount)}
                           </b>
@@ -434,15 +516,18 @@ function ThanhToanPayOSContent() {
                         <p className="pt-1 text-slate-700">
                           Liên hệ quản lý hỗ trợ hoàn tiền:{' '}
                           <b>
-                            {booking.TenQuanLy || 'Ban quản lý'} — {booking.SDTQuanLy}
+                            {booking.TenQuanLy || 'Ban quản lý'} —{' '}
+                            {booking.SDTQuanLy}
                           </b>
                         </p>
                       )}
                     </div>
                   ) : (
                     <p className="text-xs text-rose-700 leading-relaxed">
-                      Đơn đặt cọc <b>{maTraCuuParam}</b> đã tự động hủy và phòng đã được mở lại trạng thái{' '}
-                      <b>Còn trống (không có cọc)</b> để khách hàng khác có thể thuê.
+                      Đơn đặt cọc <b>{maTraCuuParam}</b> đã tự động hủy và phòng
+                      đã được mở lại trạng thái{' '}
+                      <b>Còn trống (không có cọc)</b> để khách hàng khác có thể
+                      thuê.
                     </p>
                   )}
 
@@ -514,7 +599,9 @@ function ThanhToanPayOSContent() {
                           <p className="font-bold text-sm text-rose-900">
                             Cảnh báo: Bạn đã chuyển THIẾU số tiền đặt cọc!
                           </p>
-                          <p className="leading-relaxed">{wrongAmountAlert.warningMessage}</p>
+                          <p className="leading-relaxed">
+                            {wrongAmountAlert.warningMessage}
+                          </p>
                         </div>
                       </div>
 
@@ -547,7 +634,8 @@ function ThanhToanPayOSContent() {
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                         <span className="text-[11px] text-rose-800">
-                          Chuyển bổ sung đúng số tiền còn thiếu với <b>cùng STK và nội dung CK</b> bên dưới để hoàn tất.
+                          Chuyển bổ sung đúng số tiền còn thiếu với{' '}
+                          <b>cùng STK và nội dung CK</b> bên dưới để hoàn tất.
                         </span>
                         <button
                           type="button"
@@ -575,9 +663,10 @@ function ThanhToanPayOSContent() {
                       className="rounded-2xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-950 leading-relaxed"
                     >
                       <b>Cảnh báo quan trọng:</b> Vui lòng chuyển khoản{' '}
-                      <b>đúng số tiền {formatVND(requiredAmount)}</b> (15% giá phòng) và{' '}
-                      <b>giữ nguyên nội dung chuyển khoản</b> trên mã QR. Nếu tự ý sửa số tiền
-                      thấp hơn, hệ thống sẽ <b>không khóa giữ phòng</b>.
+                      <b>đúng số tiền {formatVND(requiredAmount)}</b> (15% giá
+                      phòng) và <b>giữ nguyên nội dung chuyển khoản</b> trên mã
+                      QR. Nếu tự ý sửa số tiền thấp hơn, hệ thống sẽ{' '}
+                      <b>không khóa giữ phòng</b>.
                     </div>
                   )}
 
@@ -596,38 +685,52 @@ function ThanhToanPayOSContent() {
                           />
                         </div>
                         <span className="mt-2 text-xs text-slate-500">
-                          Mã GD PayOS: <b className="text-slate-900">{qrResult.orderCode}</b>
+                          Mã GD PayOS:{' '}
+                          <b className="text-slate-900">{qrResult.orderCode}</b>
                         </span>
                       </div>
 
                       <div className="md:col-span-7 space-y-3 text-xs">
                         <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 space-y-2.5">
                           <div className="flex justify-between items-center gap-2">
-                            <span className="text-slate-500">Số tiền cọc (15%):</span>
+                            <span className="text-slate-500">
+                              Số tiền cọc (15%):
+                            </span>
                             <button
                               type="button"
                               onClick={() =>
-                                handleCopy('AMOUNT', String(qrResult.payos.amount))
+                                handleCopy(
+                                  'AMOUNT',
+                                  String(qrResult.payos.amount)
+                                )
                               }
                               className="text-base font-bold text-teal-700 cursor-pointer"
                             >
                               {formatVND(qrResult.payos.amount)}{' '}
                               <span className="text-[11px] font-semibold text-teal-600 underline">
-                                {copiedField === 'AMOUNT' ? 'Đã chép' : 'Sao chép'}
+                                {copiedField === 'AMOUNT'
+                                  ? 'Đã chép'
+                                  : 'Sao chép'}
                               </span>
                             </button>
                           </div>
                           <div className="flex justify-between gap-2">
-                            <span className="text-slate-500">Chủ tài khoản:</span>
+                            <span className="text-slate-500">
+                              Chủ tài khoản:
+                            </span>
                             <span className="font-bold text-slate-900 text-right">
                               {qrResult.payos.accountName}
                             </span>
                           </div>
                           <div className="flex justify-between gap-2">
-                            <span className="text-slate-500">Số tài khoản:</span>
+                            <span className="text-slate-500">
+                              Số tài khoản:
+                            </span>
                             <button
                               type="button"
-                              onClick={() => handleCopy('STK', qrResult.payos.accountNumber)}
+                              onClick={() =>
+                                handleCopy('STK', qrResult.payos.accountNumber)
+                              }
                               className="font-bold text-slate-900 cursor-pointer"
                             >
                               {qrResult.payos.accountNumber}{' '}
@@ -640,32 +743,65 @@ function ThanhToanPayOSContent() {
                             <span className="text-slate-500">Nội dung CK:</span>
                             <button
                               type="button"
-                              onClick={() => handleCopy('DESC', qrResult.payos.description)}
+                              onClick={() =>
+                                handleCopy('DESC', qrResult.payos.description)
+                              }
                               className="font-bold text-rose-700 cursor-pointer text-right"
                             >
                               {qrResult.payos.description}{' '}
                               <span className="text-[11px] text-teal-600 underline">
-                                {copiedField === 'DESC' ? 'Đã chép' : 'Sao chép'}
+                                {copiedField === 'DESC'
+                                  ? 'Đã chép'
+                                  : 'Sao chép'}
                               </span>
                             </button>
                           </div>
                         </div>
 
+                        {/* Nhắc nhở không tắt trang & hướng dẫn tải hóa đơn ngay sau khi chuyển khoản */}
+                        <div className="rounded-2xl border border-teal-200 bg-teal-50/70 p-3.5 text-[11px] text-slate-700 leading-relaxed space-y-1.5">
+                          <p className="font-bold text-teal-950 text-xs">
+                            Sau khi chuyển khoản thành công — Vui lòng không tắt trang:
+                          </p>
+                          <ul className="list-disc pl-4 space-y-1">
+                            <li>
+                              Giữ nguyên màn hình này <b>khoảng 3–5 giây</b> để hệ thống tự động
+                              xác nhận giao dịch và mở thẳng sang trang <b>Biên Lai Đặt Cọc</b>.
+                            </li>
+                            <li>
+                              Tại trang biên lai, bấm <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> hoặc{' '}
+                              <b>&ldquo;🖨 Lưu dạng PDF&rdquo;</b> để lưu lại mã <b>{maTraCuuParam}</b>{' '}
+                              đối soát khi đến xem phòng.
+                            </li>
+                            {guestEmail && (
+                              <li>
+                                Biên lai cũng sẽ được gửi về Email{' '}
+                                <b className="text-slate-900 break-all">{guestEmail}</b>{' '}
+                                (nếu lỡ nhập nhầm Email, bạn vẫn có thể tải trực tiếp trên trang biên lai sau khi chuyển khoản).
+                              </li>
+                            )}
+                          </ul>
+                        </div>
+
                         <p className="text-[11px] text-slate-500 leading-relaxed">
-                          Lưu ý: Quét mã QR bằng ứng dụng ngân hàng để điền chính xác số tiền và
-                          nội dung. Không tự ý chỉnh sửa số tiền chuyển khoản. Nếu không hoàn tất
-                          đủ số tiền trong <b>15 phút</b>, giao dịch sẽ tự động hủy để khách khác có
-                          thể đặt phòng.
+                          Lưu ý: Quét mã QR bằng ứng dụng ngân hàng để điền chính
+                          xác số tiền và nội dung. Nếu không hoàn tất đủ số tiền
+                          trong <b>15 phút</b>, giao dịch sẽ tự động hủy để khách
+                          khác có thể đặt phòng.
                         </p>
                       </div>
                     </div>
                   ) : (
                     <div className="rounded-2xl border border-amber-200 bg-amber-50 p-6 text-center space-y-2.5">
                       <p className="text-xs font-semibold text-amber-900">
-                        Đơn <b>{maTraCuuParam}</b> đang chờ thanh toán trên thiết bị khác hoặc đã bị xóa bộ nhớ tạm QR.
+                        Đơn <b>{maTraCuuParam}</b> đang chờ thanh toán trên thiết
+                        bị khác hoặc đã bị xóa bộ nhớ tạm QR.
                       </p>
                       <p className="text-xs text-amber-700">
-                        Hệ thống vẫn đang tự động kiểm tra giao dịch của bạn. Nếu bạn chưa chuyển khoản, vui lòng tạo yêu cầu mới.
+                        Hệ thống vẫn đang tự động kiểm tra giao dịch của bạn.
+                        Giữ nguyên trang này nếu bạn vừa chuyển khoản để hệ
+                        thống tự chuyển sang trang tải hóa đơn, hoặc tạo yêu cầu
+                        mới nếu chưa thanh toán.
                       </p>
                       {maPhongGoc && (
                         <Link
