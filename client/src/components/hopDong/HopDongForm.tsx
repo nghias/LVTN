@@ -1225,12 +1225,12 @@ export default function HopDongForm({
           </h2>
           {giaDienNuocApDung && (
             <span className="rounded-full border border-amber-200 bg-amber-50 px-3 py-1 text-xs font-medium text-amber-800">
-              Giá điện/nước chụp lúc ký:{" "}
+              Giá điện/nước:{" "}
               <strong>{dinhDangTienVN(giaDienNuocApDung.GiaDien)}đ/kWh</strong>{" "}
               - <strong>{dinhDangTienVN(giaDienNuocApDung.GiaNuoc)}đ/m³</strong>
               {giaDienNuocApDung.TenKhu
                 ? ` (${giaDienNuocApDung.TenKhu})`
-                : " (Toàn hệ thống)"}
+                : ""}
             </span>
           )}
         </div>
@@ -2231,7 +2231,7 @@ export default function HopDongForm({
                     <p className="mt-0.5 text-xs text-slate-500">
                       {maHDTCu
                         ? `Đang nối tiếp HĐ #${maHDTCu} — thành viên của hợp đồng cũ được đánh dấu ★ lên đầu.`
-                        : "Chọn khách từ nhóm đang đợi xếp phòng hoặc chuyển tab để nối tiếp hợp đồng cũ."}
+                        : "Chọn khách chưa có phòng hoặc chuyển tab để nối tiếp hợp đồng cũ."}
                     </p>
                   </div>
                   <button

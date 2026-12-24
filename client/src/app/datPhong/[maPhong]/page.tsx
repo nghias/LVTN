@@ -838,11 +838,10 @@ export default function DatPhongPage() {
                     </span>
                     <p>
                       <b className="text-amber-950">
-                        Email rất quan trọng trong quá trình đặt cọc — vui lòng nhập thật chính xác:
+                         Vui lòng nhập đúng email:
                       </b>{' '}
-                      Hệ thống sẽ gửi <b>Biên lai đặt</b>, <b>Mã tra cứu hoàn cọc</b>,
-                      thông tin liên hệ Quản lý cơ sở và các thông báo hoàn tiền/hết hạn giữ phòng về địa
-                      chỉ Email này. Nhập sai Email có thể khiến bạn không nhận được hóa đơn đối soát.
+                      Để nhận được <b>Biên lai đặt cọc</b>, <b>Mã tra cứu</b>,
+                      Nhập sai Email có thể khiến bạn không nhận được hóa đơn đối soát.
                     </p>
                   </div>
 
@@ -1121,19 +1120,16 @@ export default function DatPhongPage() {
                 >
                   <div>
                     <p className="font-bold text-amber-950">
-                      Lưu ý quan trọng khi chuyển khoản VietQR:
+                      Lưu ý quan trọng khi chuyển khoản:
                     </p>
                     <ul className="list-disc pl-4 mt-1 space-y-0.5">
                       <li>
                         Vui lòng giữ nguyên <b>đúng số tiền {formatVND(fixedDeposit)}</b> và{' '}
-                        <b>đúng nội dung chuyển khoản</b> trên mã QR, không tự ý sửa đổi trên ứng dụng ngân hàng.
+                        <b>đúng nội dung chuyển khoản</b> trên mã QR
                       </li>
                       <li>
                         Nếu chuyển <b>thiếu tiền</b>, hệ thống sẽ tự động cảnh báo và{' '}
-                        <b>chưa khóa giữ phòng</b> cho đến khi nhận đủ số tiền quy định.
-                      </li>
-                      <li>
-                        Nếu chuyển <b>thừa tiền</b>, hệ thống sẽ ghi nhận cảnh báo để đối soát và hoàn lại phần chênh lệch cho bạn.
+                        <b>không khóa giữ phòng</b>
                       </li>
                     </ul>
                   </div>
@@ -1144,10 +1140,10 @@ export default function DatPhongPage() {
                     </p>
                     <ol className="list-decimal pl-4 mt-1 space-y-0.5">
                       <li>
-                        Sau khi chuyển khoản thành công trên ứng dụng ngân hàng, <b>vui lòng giữ nguyên trình duyệt khoảng 3–5 giây</b> để hệ thống tự động xác nhận và chuyển sang trang <b>Biên Lai Đặt Cọc</b>.
+                        Sau khi chuyển khoản thành công trên ứng dụng ngân hàng, <b>vui lòng giữ nguyên trình duyệt khoảng 3–5 giây</b> để chuyển sang trang <b>Biên Lai Đặt Cọc</b>.
                       </li>
                       <li>
-                        Trên trang biên lai, bấm nút <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> hoặc chụp ảnh màn hình để lưu lại Mã tra cứu ngay lập tức.
+                        Bấm nút <b>&ldquo;⬇ Tải hóa đơn về máy&rdquo;</b> hoặc chụp ảnh màn hình để lưu lại Mã tra cứu ngay lập tức.
                       </li>
                       <li>
                         Biên lai cũng được gửi song song về Email bạn đã đăng ký (kiểm tra thêm mục <b>Spam / Thư rác</b> nếu chưa thấy trong Hộp thư đến).
