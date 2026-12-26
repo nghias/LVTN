@@ -1,4 +1,4 @@
-// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C + RC522 + Keypad HX-543 + 4-Task FreeRTOS + Offline PIN NVS)
+// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C tự phục hồi + RC522 + Keypad HX-543 + 4-Task FreeRTOS + Offline PIN NVS)
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -19,24 +19,42 @@
 // Đổi lại 0 khi triển khai thực tế tại cổng (khóa lệnh USB debug, ẩn log nhạy cảm).
 #define ENABLE_DEBUG_SERIAL 0
 
-// ===== CẤU HÌNH CHÂN KẾT NỐI =====
-#define SS_PIN    5     // D5  -> SDA (SS) của RC522
-#define RST_PIN   27    // D27 -> RST của RC522
-#define SERVO_PIN 13    // D13 -> Tín hiệu Servo MG90S 180°
-#define I2C_SDA   21    // D21 -> SDA của LCD 1602 I2C
-#define I2C_SCL   22    // D22 -> SCL của LCD 1602 I2C
+// ===== CẤU HÌNH CHÂN KẾT NỐI (SƠ ĐỒ GOM CỤM 4 VÙNG) =====
+// Vùng 1 - Màn hình LCD 1602 I2C (2 chân trên phải):
+#define I2C_SDA   23    // D23/G23 -> SDA của LCD 1602 I2C
+#define I2C_SCL   22    // D22/G22 -> SCL của LCD 1602 I2C
 
-// ===== CẤU HÌNH MÀN HÌNH LCD 1602 I2C (PCF8574) =====
-#define LCD_ADDR       0x27   // Đổi thành 0x3F nếu màn hình sáng đèn nhưng không hiện chữ
-#define LCD_COLS       16
-#define LCD_ROWS       2
-#define UI_REFRESH_MS  100    // Cập nhật hiển thị 10 lần/giây (chỉ ghi khi nội dung đổi)
+// Vùng 2 - Đầu đọc thẻ RFID-RC522 (5 chân liền nhau giữa phải):
+#define SS_PIN    21    // D21/G21 -> SDA (SS) của RC522
+#define SPI_SCK   19    // D19/G19 -> SCK của RC522
+#define SPI_MOSI  18    // D18/G18 -> MOSI của RC522
+#define SPI_MISO  5     // D5/G5   -> MISO của RC522
+#define RST_PIN   17    // D17/G17 -> RST của RC522
 
-// ===== CẤU HÌNH BÀN PHÍM MA TRẬN 4x4 (HX-543) =====
+// Vùng 4 - Servo MG90S (1 chân đáy trái):
+#define SERVO_PIN 13    // D13/G13 -> Tín hiệu Servo MG90S 180°
+
+// ===== CẤU HÌNH MÀN HÌNH LCD 1602 I2C (PCF8574) & TỰ PHỤC HỒI =====
+#define LCD_ADDR            0x27    // Đổi thành 0x3F nếu màn hình sáng đèn nhưng không hiện chữ
+#define LCD_COLS            16
+#define LCD_ROWS            2
+#define UI_REFRESH_MS       100     // Cập nhật hiển thị 10 lần/giây (chỉ ghi khi nội dung đổi)
+#define I2C_CLOCK_HZ        50000   // 50kHz chống nhiễu tốt khi chạm dây / Servo quay
+#define I2C_TIMEOUT_MS      50      // Tránh treo I2C nếu chập hoặc tuột dây SDA/SCL
+#define LCD_RESYNC_MS       4000    // Tự đồng bộ 4-bit không nháy mỗi 4 giây để tự sửa loạn chữ
+#define LCD_BUS_RECOVER_MS  500     // Thử phục hồi bus I2C mỗi 0.5 giây khi mất nguồn màn hình
+
+// Bit điều khiển chuẩn mạch chuyển I2C PCF8574 -> HD44780
+#define LCD_BIT_RS          0x01
+#define LCD_BIT_RW          0x02
+#define LCD_BIT_EN          0x04
+#define LCD_BIT_BL          0x08
+
+// ===== CẤU HÌNH BÀN PHÍM MA TRẬN 4x4 (HX-543 - VÙNG 3: 6 TRÁI + 2 PHẢI) =====
 const byte KEYPAD_ROWS = 4;
 const byte KEYPAD_COLS = 4;
 
-// Khớp đúng chiều cắm dây thực tế của mạch (D32,D33,D25,D26 & D14,D16,D17,D4)
+// Khớp đúng chiều cắm dây thực tế của mạch
 char keys[KEYPAD_ROWS][KEYPAD_COLS] = {
   {'D', 'C', 'B', 'A'},
   {'#', '9', '6', '3'},
@@ -44,10 +62,10 @@ char keys[KEYPAD_ROWS][KEYPAD_COLS] = {
   {'*', '7', '4', '1'}
 };
 
-// Hàng R1..R4: D32, D33, D25, D26
+// Hàng R1..R4 (chân 1..4 dãy trái): D32, D33, D25, D26
 byte rowPins[KEYPAD_ROWS] = {32, 33, 25, 26};
-// Cột C1..C4: D14, D16 (RX2), D17 (TX2), D4
-byte colPins[KEYPAD_COLS] = {14, 16, 17, 4};
+// Cột C1..C4 (chân 5..6 dãy trái + chân 7..8 dãy phải): D27, D14, D16 (RX2), D4
+byte colPins[KEYPAD_COLS] = {27, 14, 16, 4};
 
 Keypad keypad = Keypad(makeKeymap(keys), rowPins, colPins, KEYPAD_ROWS, KEYPAD_COLS);
 
@@ -77,8 +95,8 @@ struct WifiCredential {
 };
 
 const WifiCredential WIFI_LIST[] = {
-  {"TiBC", "1234567890"},
-  {"Wasington DC", "123456789"},
+  {"TiBC",            "1234567890"},
+  {"Wasington DC",    "123456789"},
   {"Thanh_Nhan_2.4G", "13052004"},
   {"STU_2",           "stu.edu.vn"},
   {"STU_1",           "stu.edu.vn"},
@@ -327,7 +345,107 @@ void saveOfflinePinHash(const String &newHash) {
 }
 
 // =========================================================================
-// ===== HIỂN THỊ LCD 1602 I2C KHÔNG NHẤP NHÁY (CHẠY TRÊN CORE 1) ==========
+// ===== CƠ CHẾ TỰ PHỤC HỒI BUS I2C & ĐỒNG BỘ 4-BIT CHO LCD 1602 ===========
+// =========================================================================
+bool isLcdConnected() {
+  Wire.beginTransmission(LCD_ADDR);
+  return (Wire.endTransmission() == 0);
+}
+
+void initI2cBus() {
+  Wire.begin(I2C_SDA, I2C_SCL);
+  Wire.setClock(I2C_CLOCK_HZ);
+  Wire.setTimeOut(I2C_TIMEOUT_MS);
+}
+
+// Giải phóng bus I2C nếu chip PCF8574 bị kẹt chân SDA ở mức thấp do chạm/tuột dây
+void recoverI2cBus() {
+  Wire.end();
+
+  pinMode(I2C_SDA, INPUT_PULLUP);
+  pinMode(I2C_SCL, OUTPUT);
+  digitalWrite(I2C_SCL, HIGH);
+  delayMicroseconds(10);
+
+  for (int i = 0; i < 9; i++) {
+    if (digitalRead(I2C_SDA) == HIGH) break;
+    digitalWrite(I2C_SCL, LOW);
+    delayMicroseconds(10);
+    digitalWrite(I2C_SCL, HIGH);
+    delayMicroseconds(10);
+  }
+
+  // Phát tín hiệu STOP chuẩn I2C
+  pinMode(I2C_SDA, OUTPUT);
+  digitalWrite(I2C_SDA, LOW);
+  delayMicroseconds(10);
+  digitalWrite(I2C_SCL, HIGH);
+  delayMicroseconds(10);
+  digitalWrite(I2C_SDA, HIGH);
+  delayMicroseconds(10);
+
+  pinMode(I2C_SDA, INPUT_PULLUP);
+  pinMode(I2C_SCL, INPUT_PULLUP);
+
+  initI2cBus();
+}
+
+bool pcfWriteByte(uint8_t data) {
+  Wire.beginTransmission(LCD_ADDR);
+  Wire.write(data);
+  return (Wire.endTransmission() == 0);
+}
+
+bool lcdPulseNibble(uint8_t highNibbleWithCtrl) {
+  uint8_t val = highNibbleWithCtrl | LCD_BIT_BL;
+  if (!pcfWriteByte(val)) return false;
+  if (!pcfWriteByte(val | LCD_BIT_EN)) return false;
+  delayMicroseconds(2);
+  if (!pcfWriteByte(val & ~LCD_BIT_EN)) return false;
+  delayMicroseconds(50);
+  return true;
+}
+
+bool lcdSendCmdRaw(uint8_t cmd) {
+  if (!lcdPulseNibble(cmd & 0xF0)) return false;
+  if (!lcdPulseNibble((cmd << 4) & 0xF0)) return false;
+  return true;
+}
+
+// Đồng bộ lại chế độ 4-bit HD44780:
+// - clearScreen = true : dùng khi màn hình vừa mất nguồn có lại (xóa sạch ô vuông/rác)
+// - clearScreen = false: dùng định kỳ mỗi 4s hoặc sau nhiễu Servo (không nháy chữ, tự sửa lỗi lệch nibble)
+bool resyncLcd4Bit(bool clearScreen) {
+  if (!pcfWriteByte(LCD_BIT_BL)) return false;
+  delayMicroseconds(100);
+
+  // Chuỗi reset 4-bit chuẩn datasheet HD44780: 0x30 x3 -> 0x20
+  if (!lcdPulseNibble(0x30)) return false;
+  vTaskDelay(pdMS_TO_TICKS(5));
+  if (!lcdPulseNibble(0x30)) return false;
+  delayMicroseconds(150);
+  if (!lcdPulseNibble(0x30)) return false;
+  delayMicroseconds(150);
+  if (!lcdPulseNibble(0x20)) return false;
+  delayMicroseconds(150);
+
+  // 4-bit, 2 dòng, font 5x8 | Bật hiển thị, tắt con trỏ | Tự tăng con trỏ sang phải
+  if (!lcdSendCmdRaw(0x28)) return false;
+  if (!lcdSendCmdRaw(0x0C)) return false;
+  if (!lcdSendCmdRaw(0x06)) return false;
+
+  if (clearScreen) {
+    if (!lcdSendCmdRaw(0x01)) return false;
+    vTaskDelay(pdMS_TO_TICKS(3));
+  }
+
+  g_lastLine1 = "";
+  g_lastLine2 = "";
+  return true;
+}
+
+// =========================================================================
+// ===== HIỂN THỊ LCD 1602 I2C KHÔNG NHẤP NHÁY & TỰ CHỮA LỖI (CORE 1) ======
 // =========================================================================
 void renderLcdFrame() {
   if (displayMutex == NULL) return;
@@ -425,6 +543,52 @@ void renderLcdFrame() {
 
   xSemaphoreGive(displayMutex);
 
+  // ===== KIỂM TRA SỨC KHỎE & TỰ PHỤC HỒI LCD (NGOÀI displayMutex) =====
+  static bool s_lcdOnline = true;
+  static unsigned long s_lastResyncMs = 0;
+  static unsigned long s_lastRecoverTryMs = 0;
+  static DoorState s_prevDoorState = DOOR_IDLE;
+
+  if (!isLcdConnected()) {
+    s_lcdOnline = false;
+    if (now - s_lastRecoverTryMs >= LCD_BUS_RECOVER_MS) {
+      s_lastRecoverTryMs = now;
+      recoverI2cBus();
+    }
+    if (!isLcdConnected()) {
+      s_prevDoorState = dState;
+      return;
+    }
+  }
+
+  // Trường hợp 1: Màn hình vừa mất điện/tuột dây và mới có lại -> chờ ổn định nguồn rồi khởi tạo sạch
+  if (!s_lcdOnline) {
+    vTaskDelay(pdMS_TO_TICKS(60));
+    if (resyncLcd4Bit(true)) {
+      s_lcdOnline = true;
+      s_lastResyncMs = millis();
+#if ENABLE_DEBUG_SERIAL
+      Serial.println("[LCD] Da tu phuc hoi sau khi mat nguon / dut day I2C.");
+#endif
+    } else {
+      s_prevDoorState = dState;
+      return;
+    }
+  } else {
+    // Trường hợp 2: Tự đồng bộ 4-bit định kỳ mỗi 4 giây hoặc ngay khi Servo vừa đổi trạng thái (chống nhiễu EMI)
+    bool doorChanged = (dState != s_prevDoorState);
+    if (doorChanged || (now - s_lastResyncMs >= LCD_RESYNC_MS)) {
+      if (resyncLcd4Bit(false)) {
+        s_lastResyncMs = millis();
+      } else {
+        s_lcdOnline = false;
+        s_prevDoorState = dState;
+        return;
+      }
+    }
+  }
+  s_prevDoorState = dState;
+
   l1 = pad16(l1);
   l2 = pad16(l2);
 
@@ -437,6 +601,13 @@ void renderLcdFrame() {
     lcd.setCursor(0, 1);
     lcd.print(l2);
     g_lastLine2 = l2;
+  }
+
+  // Nếu dây bị tuột đúng lúc đang ghi -> đánh dấu để chu kỳ 100ms kế tiếp phục hồi ngay
+  if (!isLcdConnected()) {
+    s_lcdOnline = false;
+    g_lastLine1 = "";
+    g_lastLine2 = "";
   }
 }
 
@@ -1068,7 +1239,6 @@ void handleNetResponses() {
   while (xQueueReceive(netRespQueue, &resp, 0) == pdTRUE) {
     if (resp.type == RESP_WIFI_ONLINE) {
       showToast("DA KET NOI", "San sang!", 1500);
-      // Nếu lúc mất mạng có sự cố khóa bàn phím, đẩy cảnh báo bù lên Server ngay khi có mạng
       if (g_pendingOfflinePinLockAlert) {
         g_pendingOfflinePinLockAlert = false;
         enqueueSecurityAlert(
@@ -1144,7 +1314,6 @@ void handleNetResponses() {
       clearOpMessage();
 
       if (resp.statusCode == 1) {
-        // Tự động lưu/cập nhật mã băm PIN mới nhất xuống Flash NVS để dùng khi mất mạng
         if (submittedPin.length() == MAX_PIN_LEN) {
           saveOfflinePinHash(computePinHash(submittedPin));
         }
@@ -1169,7 +1338,6 @@ void handleNetResponses() {
           showToast("SAI MAT KHAU", "Con " + String(remainTries) + " lan thu", 2200);
         }
       } else {
-        // Lỗi kết nối mạng (-1) hoặc lỗi máy chủ (-2) -> tự động chuyển sang xác thực Offline
         if (submittedPin.length() == MAX_PIN_LEN && g_hasOfflinePin) {
           handleOfflinePinCheck(submittedPin);
         } else if (resp.statusCode == -2) {
@@ -1263,7 +1431,6 @@ void handleKeypadInput() {
     pinBuffer = "";
     syncPinStateToDisplay(false, 0, pinLockUntilMs);
 
-    // Mất Wi-Fi -> kiểm tra trực tiếp tức thì bằng bản băm Offline trong NVS
     if (!g_netWifiConnected) {
       handleOfflinePinCheck(submittedPin);
       return;
@@ -1351,18 +1518,18 @@ void setup() {
   netReqQueue  = xQueueCreate(6, sizeof(NetRequest));
   netRespQueue = xQueueCreate(8, sizeof(NetResponse));
 
-  // 1. Khởi tạo LCD 1602 I2C (chuẩn 100kHz cho PCF8574 ổn định)
-  Wire.begin(I2C_SDA, I2C_SCL);
-  Wire.setClock(100000);
+  // 1. Khởi tạo LCD 1602 I2C trên chân mới (SDA=23, SCL=22) tốc độ 50kHz chống nhiễu
+  initI2cBus();
   lcd.init();
+  initI2cBus();      // Đảm bảo bus luôn khóa đúng chân (23, 22) và tốc độ 50kHz sau lcd.init()
   lcd.backlight();
-  lcd.clear();
+  resyncLcd4Bit(true);
 
   setOpMessage("HE THONG CONG", "Khoi dong...");
-  xTaskCreatePinnedToCore(uiTask, "UiTask", 3072, NULL, 1, NULL, 1);
+  xTaskCreatePinnedToCore(uiTask, "UiTask", 4096, NULL, 1, NULL, 1);
 
-  // 2. Khởi tạo RC522 (đặt Gain 38dB cân bằng, tránh bão hòa sóng khi áp sát thẻ)
-  SPI.begin(18, 19, 23, SS_PIN);
+  // 2. Khởi tạo RC522 theo cụm chân mới (SCK=19, MISO=5, MOSI=18, SS=21, RST=17)
+  SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI, SS_PIN);
   rfid.PCD_Init();
   delay(40);
   rfid.PCD_AntennaOn();
