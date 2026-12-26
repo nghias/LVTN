@@ -15,6 +15,20 @@ const getApiBaseUrl = () => {
   return trimmed.endsWith("/api") ? trimmed : `${trimmed}/api`;
 };
 
+const clearClientAuthToken = () => {
+  if (typeof window === "undefined") return;
+
+  localStorage.removeItem("accessToken");
+  localStorage.removeItem("token");
+  sessionStorage.removeItem("accessToken");
+  sessionStorage.removeItem("token");
+
+  document.cookie =
+    "accessToken=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+  document.cookie =
+    "refreshToken=; path=/; max-age=0; expires=Thu, 01 Jan 1970 00:00:00 GMT";
+};
+
 const getClientAuthToken = (): string | null => {
   if (typeof window === "undefined") return null;
 
@@ -29,7 +43,34 @@ const getClientAuthToken = (): string | null => {
   }
 
   const match = document.cookie.match(/(?:^|;\s*)accessToken=([^;]*)/);
-  return match ? decodeURIComponent(match[1]) : null;
+  const cookieToken = match ? decodeURIComponent(match[1]) : null;
+  if (cookieToken && cookieToken !== "undefined" && cookieToken !== "null") {
+    return cookieToken;
+  }
+
+  return null;
+};
+
+// Kiểm tra hạn JWT ngay trên Client trước khi gọi API để tránh lỗi 401 ở Console
+const isJwtExpired = (token: string): boolean => {
+  try {
+    const parts = token.split(".");
+    if (parts.length !== 3) return true;
+
+    const base64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = base64.padEnd(
+      base64.length + ((4 - (base64.length % 4)) % 4),
+      "="
+    );
+    const payload = JSON.parse(atob(padded));
+
+    if (typeof payload?.exp === "number") {
+      return payload.exp * 1000 <= Date.now() + 5000;
+    }
+    return false;
+  } catch {
+    return true;
+  }
 };
 
 interface HomeHeaderProps {
@@ -62,8 +103,16 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
 
     const token = getClientAuthToken();
 
-    // Chưa có token -> khách chưa đăng nhập, bỏ qua gọi /auth/profile để tránh lỗi 401
+    // Chưa có token -> khách chưa đăng nhập, bỏ qua gọi /auth/profile
     if (!token) {
+      setUser(null);
+      setAuthChecked(true);
+      return;
+    }
+
+    // Token lỗi định dạng hoặc đã hết hạn -> xóa sạch luôn, không gửi lên Server
+    if (isJwtExpired(token)) {
+      clearClientAuthToken();
       setUser(null);
       setAuthChecked(true);
       return;
@@ -84,6 +133,9 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
         });
 
         if (!res.ok) {
+          if (res.status === 401 || res.status === 403) {
+            clearClientAuthToken();
+          }
           if (isMounted) setUser(null);
           return;
         }
@@ -142,6 +194,7 @@ export default function HomeHeader({ initialUser = null }: HomeHeaderProps) {
       async () => {
         try {
           await AuthService.logout();
+          clearClientAuthToken();
           setUser(null);
           showSuccess(
             "Đã đăng xuất khỏi hệ thống an toàn!",
