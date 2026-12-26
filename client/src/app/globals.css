@@ -4,27 +4,29 @@
   color-scheme: light;
   --background: #ffffff;
   --foreground: #0f172a;
+  --font-app: Arial, Helvetica, sans-serif;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-app), "Times New Roman", Times, serif;
-  --font-serif: var(--font-app), "Times New Roman", Times, serif;
-  --font-mono: var(--font-app), "Times New Roman", Times, serif;
+  --font-sans: var(--font-app);
+  --font-serif: var(--font-app);
+  --font-mono: var(--font-app);
 }
 
 html,
 body {
   background-color: var(--background);
   color: var(--foreground);
+  font-family: var(--font-app);
 }
 
-/* Ép duy nhất 1 font cho toàn bộ phần tử (ghi đè cả font-sans, font-mono, input, button và inline style) */
+/* Ép duy nhất Arial cho toàn bộ hệ thống (giữ nguyên icon và mẫu in hợp đồng PDF A4) */
 html,
 body,
-*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"])),
-*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"]))::before,
-*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"]))::after {
-  font-family: var(--font-app), "Times New Roman", Times, serif !important;
+*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"], .a4-contract-root, .a4-contract-root *)),
+*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"], .a4-contract-root, .a4-contract-root *))::before,
+*:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"], .a4-contract-root, .a4-contract-root *))::after {
+  font-family: var(--font-app) !important;
 }
