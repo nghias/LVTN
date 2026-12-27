@@ -189,6 +189,7 @@ SemaphoreHandle_t displayMutex = NULL;
 volatile DoorState g_doorState = DOOR_IDLE;
 volatile unsigned long g_doorOpenDeadlineMs = 0;
 volatile bool g_doorTrigger = false;
+volatile bool g_doorCloseTrigger = false; // Đóng cửa tức thì bằng phím D
 volatile bool g_manualMoveReq = false;
 volatile int g_manualTargetAngle = ANGLE_CLOSE;
 
@@ -508,7 +509,7 @@ void renderLcdFrame() {
       l1 = "THANH CONG!";
       l2 = "Dang mo cua...";
     } else if (dState == DOOR_OPEN) {
-      l1 = "CUA DANG MO";
+      l1 = "CUA MO (D:Dong)";
       l2 = "Dong sau: " + String(dRemainSec) + "s";
     } else {
       l1 = "DANG DONG CUA...";
@@ -643,6 +644,13 @@ void showToast(const String &l1, const String &l2, unsigned long durationMs) {
   }
 }
 
+void clearToast() {
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_toastUntil = 0;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
 void syncWriteModeToDisplay(bool active, unsigned long startMs) {
   if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
     g_lcdWriteMode = active;
@@ -672,8 +680,22 @@ void syncCardLockToDisplay(unsigned long lockUntil) {
 void triggerOpenDoor() {
   taskENTER_CRITICAL(&doorMux);
   g_doorTrigger = true;
+  g_doorCloseTrigger = false;
   g_manualMoveReq = false;
   taskEXIT_CRITICAL(&doorMux);
+}
+
+bool triggerCloseDoor() {
+  bool canClose = false;
+  taskENTER_CRITICAL(&doorMux);
+  if (g_doorState == DOOR_OPEN || g_doorState == DOOR_OPENING) {
+    g_doorCloseTrigger = true;
+    g_doorTrigger = false;
+    g_manualMoveReq = false;
+    canClose = true;
+  }
+  taskEXIT_CRITICAL(&doorMux);
+  return canClose;
 }
 
 #if ENABLE_DEBUG_SERIAL
@@ -695,6 +717,7 @@ void doorTask(void *pvParameters) {
 
   for (;;) {
     bool triggered = false;
+    bool closeTriggered = false;
     bool manualReq = false;
     int manualTarget = ANGLE_CLOSE;
 
@@ -703,13 +726,26 @@ void doorTask(void *pvParameters) {
       triggered = true;
       g_doorTrigger = false;
     }
+    if (g_doorCloseTrigger) {
+      closeTriggered = true;
+      g_doorCloseTrigger = false;
+    }
     if (g_manualMoveReq) {
       manualReq = true;
       manualTarget = g_manualTargetAngle;
     }
     taskEXIT_CRITICAL(&doorMux);
 
-    if (triggered) {
+    if (closeTriggered) {
+      if (localState == DOOR_OPEN || localState == DOOR_OPENING) {
+        localState = DOOR_CLOSING;
+        openDeadlineMs = 0;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_CLOSING;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    } else if (triggered) {
       if (localState == DOOR_OPEN) {
         openDeadlineMs = millis() + OPEN_TIME;
         taskENTER_CRITICAL(&doorMux);
@@ -1389,6 +1425,16 @@ void handleKeypadInput() {
 
   char k = keypad.getKey();
   if (!k) return;
+
+  // Phím D: ưu tiên đóng cửa ngay lập tức dù chưa hết thời gian tự đóng
+  if (k == 'D' && triggerCloseDoor()) {
+    if (pinBuffer.length() > 0) {
+      pinBuffer = "";
+      syncPinStateToDisplay(false, 0, pinLockUntilMs);
+    }
+    clearToast();
+    return;
+  }
 
   if (g_waitingNetAuth) return;
 
