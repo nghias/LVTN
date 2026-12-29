@@ -48,7 +48,7 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
         { label: 'Khách thuê', href: '/chuTro/khachThue' },
         { label: 'Hợp đồng', href: '/chuTro/hopDong' },
         { label: 'Tạm trú', href: '/chuTro/tamTru' },
-        { label: 'Thẻ ra vào', href: '/chuTro/theRaVao' },
+        { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
       ],
     },
     {
@@ -72,7 +72,7 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
     { label: 'Khách thuê', href: '/chuTro/khachThue' },
     { label: 'Hợp đồng', href: '/chuTro/hopDong' },
     { label: 'Tạm trú', href: '/chuTro/tamTru' },
-    { label: 'Thẻ ra vào', href: '/chuTro/theRaVao' },
+    { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
     { label: 'Phí dịch vụ', href: '/chuTro/phiDichVu' },
     { label: 'Điện nước', href: '/chuTro/dienNuoc' },
     { label: 'Hóa đơn', href: '/chuTro/hoaDon' },
