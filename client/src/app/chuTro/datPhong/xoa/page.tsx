@@ -88,10 +88,10 @@ export function DatPhongXoaModal({
         {/* Header */}
         <div className="px-6 py-4 bg-slate-50 border-b border-slate-200 flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center font-extrabold text-sm">
+            <span className="w-8 h-8 rounded-xl bg-rose-100 text-rose-600 flex items-center justify-center font-bold text-sm">
               !
             </span>
-            <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
+            <h3 className="text-sm sm:text-base font-bold text-slate-900">
               Xác nhận xóa đơn đặt cọc
             </h3>
           </div>
