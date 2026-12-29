@@ -696,7 +696,7 @@ export default function DatPhongPage() {
             <span className="inline-block rounded-full bg-amber-200 px-3 py-1 text-xs font-bold text-amber-900">
               {unavailableLabel}
             </span>
-            <h1 className="text-lg font-extrabold text-slate-900">
+            <h1 className="text-lg font-bold text-slate-900">
               Phòng {room.TenPhong} ({room.TenKhu}) hiện không còn trống
             </h1>
             <p className="text-xs text-slate-600">
@@ -833,7 +833,7 @@ export default function DatPhongPage() {
                     role="note"
                     className="flex items-start gap-2.5 text-xs text-amber-950 leading-relaxed"
                   >
-                    <span className="shrink-0 mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-200 text-amber-900 font-extrabold text-[11px]">
+                    <span className="shrink-0 mt-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-amber-200 text-amber-900 font-bold text-[11px]">
                       !
                     </span>
                     <p>
@@ -1106,7 +1106,7 @@ export default function DatPhongPage() {
                       <span className="block text-[10px] font-bold uppercase tracking-wide text-teal-700">
                         Cần thanh toán
                       </span>
-                      <span className="text-lg font-extrabold text-teal-800">
+                      <span className="text-lg font-bold text-teal-800">
                         {formatVND(fixedDeposit)}
                       </span>
                     </div>

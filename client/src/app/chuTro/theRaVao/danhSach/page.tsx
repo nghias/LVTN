@@ -233,7 +233,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             <p className="text-[11px] font-bold text-slate-500 uppercase">
               Đang hoạt động
             </p>
-            <p className="text-xl sm:text-2xl font-extrabold text-emerald-700 mt-1">
+            <p className="text-xl sm:text-2xl font-bold text-emerald-700 mt-1">
               {tongHoatDong}
             </p>
           </div>
@@ -241,7 +241,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             <p className="text-[11px] font-bold text-amber-700 uppercase">
               Chờ cấp lại
             </p>
-            <p className="text-xl sm:text-2xl font-extrabold text-amber-800 mt-1">
+            <p className="text-xl sm:text-2xl font-bold text-amber-800 mt-1">
               {tongChoCapLai}
             </p>
           </div>
@@ -249,7 +249,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             <p className="text-[11px] font-bold text-rose-700 uppercase">
               Đã khóa
             </p>
-            <p className="text-xl sm:text-2xl font-extrabold text-rose-700 mt-1">
+            <p className="text-xl sm:text-2xl font-bold text-rose-700 mt-1">
               {tongBiKhoa}
             </p>
           </div>
@@ -257,7 +257,7 @@ function DanhSachTheContent({ user }: { user: UserProfile }) {
             <p className="text-[11px] font-bold text-slate-500 uppercase">
               Đã thu hồi
             </p>
-            <p className="text-xl sm:text-2xl font-extrabold text-slate-700 mt-1">
+            <p className="text-xl sm:text-2xl font-bold text-slate-700 mt-1">
               {tongThuHoi}
             </p>
           </div>

@@ -200,7 +200,7 @@ export default function ChiTietPhongTroPage() {
                       {room.TenKhu}
                     </span>
                     <p className="text-xs text-slate-600">{room.DiaChi}</p>
-                    <p className="text-2xl font-extrabold text-teal-700 pt-1">
+                    <p className="text-2xl font-bold text-teal-700 pt-1">
                       {Number(room.Gia).toLocaleString('vi-VN')} đ / tháng
                     </p>
                   </div>

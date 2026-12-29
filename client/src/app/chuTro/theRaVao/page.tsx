@@ -417,7 +417,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="inline-flex h-2.5 w-2.5 rounded-full bg-red-600 animate-ping" />
-                <h2 className="text-sm sm:text-base font-extrabold text-red-900">
+                <h2 className="text-sm sm:text-base font-bold text-red-900">
                   Cảnh báo an ninh cổng ({canhBaoList.length})
                 </h2>
               </div>

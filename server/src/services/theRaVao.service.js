@@ -280,26 +280,32 @@ function maskUidSafe(uid = "") {
   return clean.length > 4 ? `****${clean.slice(-4)}` : `****${clean}`;
 }
 
-// Bóc tách Họ tên & Phòng/Vai trò cho log NFC trong trường hợp tài khoản chưa có thẻ RFID (MaThe = NULL)
-function extractNfcActorFromReason(lyDo = "") {
+// Bóc tách Họ tên & Phòng/Vai trò từ LyDo khi MaThe = NULL (log NFC chưa có thẻ hoặc thẻ đã bị xóa sau khi Thu hồi)
+function extractActorFromReason(lyDo = "") {
   const clean = String(lyDo || "").trim();
   if (!clean) return null;
 
-  const blockedMatch = clean.match(/^(.+?)\s*\(([^)]+)\)\s+quét NFC bị chặn/i);
-  if (blockedMatch) {
+  const nfcBlocked = clean.match(/^(.+?)\s*\(([^)]+)\)\s+quét NFC bị chặn/i);
+  if (nfcBlocked) {
     return {
-      hoTen: blockedMatch[1].trim(),
-      tenPhong: blockedMatch[2].trim(),
+      hoTen: nfcBlocked[1].trim(),
+      tenPhong: nfcBlocked[2].trim(),
     };
   }
 
-  const okMatch = clean.match(
-    /^Quét NFC điện thoại\s*-\s*(.+?)\s*\(([^)]+)\)$/i,
-  );
-  if (okMatch) {
+  const suffixWithRoom = clean.match(/\s-\s([^()-]+?)\s*\(([^)]+)\)\s*$/);
+  if (suffixWithRoom) {
     return {
-      hoTen: okMatch[1].trim(),
-      tenPhong: okMatch[2].trim(),
+      hoTen: suffixWithRoom[1].trim(),
+      tenPhong: suffixWithRoom[2].trim(),
+    };
+  }
+
+  const suffixNameOnly = clean.match(/\s-\s([^()-]+?)\s*$/);
+  if (suffixNameOnly) {
+    return {
+      hoTen: suffixNameOnly[1].trim(),
+      tenPhong: null,
     };
   }
 
@@ -988,14 +994,31 @@ const TheRaVaoService = {
 
     const excludeMaThe = session.mode === "REISSUE" ? session.maThe : 0;
     const dup = await TheRaVaoModel.findByUidHash(maUIDHash, excludeMaThe);
-    if (dup) {
-      session.lastError =
-        "Phôi thẻ vừa đặt đã được gán cho tài khoản khác! Vui lòng dùng phôi thẻ trắng khác.";
-      session.updatedAt = Date.now();
-      throw createServiceError(session.lastError, 409, "CONFLICT_DUPLICATE_UID");
-    }
+    let dupCardId = null;
+    let dupActorMeta = {};
 
-    let finalMaThe = session.maThe;
+    if (dup) {
+      const isSameOwner = Number(dup.MaND) === Number(session.maND);
+      const isReusableOldCard = ["ThuHoi", "BiKhoa"].includes(dup.TrangThai);
+
+      if (!isSameOwner && !isReusableOldCard) {
+        session.lastError =
+          "Phôi thẻ vừa đặt đang hoạt động cho tài khoản khác! Vui lòng Thu hồi thẻ cũ đó trước khi cấp lại mã mới.";
+        session.updatedAt = Date.now();
+        throw createServiceError(session.lastError, 409, "CONFLICT_DUPLICATE_UID");
+      }
+
+      dupCardId = Number(dup.MaThe);
+      const ref = await loadReferenceData();
+      const dupCtx = resolveUserContext(dup.MaND, ref);
+      dupActorMeta = {
+        actorName: dupCtx.HoTen || "",
+        actorDisplay:
+          dupCtx.HoTen && dupCtx.TenPhong
+            ? `${dupCtx.HoTen} (${dupCtx.TenPhong})`
+            : dupCtx.HoTen || "",
+      };
+    }
 
     if (session.mode === "NEW") {
       const existingUsable = await TheRaVaoModel.findUsableByMaND(session.maND);
@@ -1006,21 +1029,20 @@ const TheRaVaoService = {
         activeSessionByKhu.delete(session.maKhu);
         throw createServiceError(session.lastError, 409, "CONFLICT_CARD_EXISTS");
       }
-
-      finalMaThe = await TheRaVaoModel.create({
-        maND: session.maND,
-        maUIDHash,
-        maBiMatHash,
-        trangThai: "HoatDong",
-        ghiChu: session.ghiChu || "Cấp thẻ mới",
-      });
-    } else {
-      await TheRaVaoModel.reissueById(session.maThe, {
-        maUIDHash,
-        maBiMatHash,
-        ghiChu: session.ghiChu || "Cấp lại mã thẻ mới",
-      });
     }
+
+    const finalMaThe = await TheRaVaoModel.replaceOrReissueCard({
+      mode: session.mode,
+      maThe: session.maThe,
+      maND: session.maND,
+      maUIDHash,
+      maBiMatHash,
+      ghiChu:
+        session.ghiChu ||
+        (session.mode === "NEW" ? "Cấp thẻ mới" : "Cấp lại mã thẻ mới"),
+      dupCardId,
+      dupActorMeta,
+    });
 
     session.status = "SUCCESS";
     session.lastError = null;
@@ -1664,7 +1686,8 @@ const TheRaVaoService = {
         const ctx = resolveUserContext(t.MaND, ref, filterMaKhu);
         const soLuotQuet = scanCountMap.get(Number(t.MaThe)) || 0;
         const coTheXoa =
-          ["BiKhoa", "ThuHoi"].includes(t.TrangThai) && soLuotQuet === 0;
+          t.TrangThai === "ThuHoi" ||
+          (t.TrangThai === "BiKhoa" && soLuotQuet === 0);
 
         return {
           MaThe: t.MaThe,
@@ -1853,7 +1876,9 @@ const TheRaVaoService = {
       GhiChu: the.GhiChu,
       DaMaHoa: Boolean(the.MaUIDHash && the.MaBiMatHash),
       SoLuotQuet: soLuotQuet,
-      CoTheXoa: ["BiKhoa", "ThuHoi"].includes(the.TrangThai) && soLuotQuet === 0,
+      CoTheXoa:
+        the.TrangThai === "ThuHoi" ||
+        (the.TrangThai === "BiKhoa" && soLuotQuet === 0),
       HoTen: ctx.HoTen,
       SDT: ctx.SDT,
       MaPhong: ctx.MaPhong,
@@ -2132,16 +2157,17 @@ const TheRaVaoService = {
     });
   },
 
-  // Safe Referential-Check Delete -> 409 Conflict
+  // Xóa thẻ khỏi CSDL sau khi đã Thu hồi (giữ nguyên nhật ký lịch sử với MaThe = NULL)
   async xoaThe(user, maThe) {
     const the = await TheRaVaoModel.findById(maThe);
     if (!the) {
       throw createServiceError("Không tìm thấy thẻ cần xóa.", 404);
     }
 
+    const ref = await loadReferenceData();
+    const ctx = resolveUserContext(the.MaND, ref);
+
     if (isQuanLy(user)) {
-      const ref = await loadReferenceData();
-      const ctx = resolveUserContext(the.MaND, ref);
       const myKhuIds = new Set(
         ref.khuTros
           .filter((k) => Number(k.MaND) === getUserId(user))
@@ -2162,7 +2188,15 @@ const TheRaVaoService = {
       }
     }
 
-    const delResult = await TheRaVaoModel.deleteSafe(maThe);
+    const actorDisplay =
+      ctx.HoTen && ctx.TenPhong
+        ? `${ctx.HoTen} (${ctx.TenPhong})`
+        : ctx.HoTen || "";
+
+    const delResult = await TheRaVaoModel.deleteSafe(maThe, {
+      actorName: ctx.HoTen || "",
+      actorDisplay,
+    });
     if (!delResult.deleted) {
       throw createServiceError(
         delResult.message || "Không thể xóa thẻ ra vào.",
@@ -2230,9 +2264,9 @@ const TheRaVaoService = {
         const normalizedReason = ls.LyDo
           ? normalizeIotDetailText(ls.LyDo, ls.LyDo)
           : null;
-        const nfcActor =
-          !card && method === "NFC"
-            ? extractNfcActorFromReason(normalizedReason)
+        const parsedActor =
+          !card && (method === "NFC" || method === "RFID")
+            ? extractActorFromReason(normalizedReason)
             : null;
 
         return {
@@ -2245,8 +2279,8 @@ const TheRaVaoService = {
           NgayQuetThe: ls.NgayQuetThe,
           GioQuetThe: ls.GioQuetThe,
           MaND: card?.MaND || null,
-          HoTen: card?.HoTen || nfcActor?.hoTen || fallback.hoTen,
-          TenPhong: card?.TenPhong || nfcActor?.tenPhong || fallback.tenPhong,
+          HoTen: card?.HoTen || parsedActor?.hoTen || fallback.hoTen,
+          TenPhong: card?.TenPhong || parsedActor?.tenPhong || fallback.tenPhong,
           MaKhu: Number(ls.MaKhu),
           TenKhu: khu?.TenKhu || card?.TenKhu || null,
         };

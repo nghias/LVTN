@@ -333,7 +333,7 @@ export default function QuanLyPhongTroPage() {
                             </span>
                           </div>
 
-                          <p className="mt-1 text-base font-extrabold text-teal-700">
+                          <p className="mt-1 text-base font-bold text-teal-700">
                             {Number(room.Gia).toLocaleString('vi-VN')} đ / tháng
                           </p>
 

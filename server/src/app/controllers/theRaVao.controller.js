@@ -72,7 +72,7 @@ function handleServiceError(res, req, context, error, extra = {}) {
       success: false,
       code: "CONFLICT_REFERENCED",
       message:
-        "Không thể xóa thẻ vì đã phát sinh lịch sử quẹt thẻ. Vui lòng chuyển sang Thu hồi hoặc Bị khóa.",
+        "Không thể xóa thẻ do đang có dữ liệu liên kết. Vui lòng chuyển thẻ sang trạng thái Thu hồi trước khi xóa.",
     });
   }
 
@@ -546,9 +546,11 @@ const TheRaVaoController = {
         });
       }
       const data = await TheRaVaoService.xoaThe(req.user, maThe);
-      return res
-        .status(200)
-        .json({ success: true, message: "Đã xóa thẻ thành công!", data });
+      return res.status(200).json({
+        success: true,
+        message: "Đã xóa thẻ khỏi cơ sở dữ liệu thành công!",
+        data,
+      });
     } catch (error) {
       return handleServiceError(
         res,

@@ -13,6 +13,8 @@
   --font-sans: var(--font-app);
   --font-serif: var(--font-app);
   --font-mono: var(--font-app);
+  --font-weight-extrabold: 700;
+  --font-weight-black: 700;
 }
 
 html,
@@ -29,4 +31,10 @@ body,
 *:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"], .a4-contract-root, .a4-contract-root *))::before,
 *:not(:is(.fa, .fas, .far, .fab, .fa-solid, .fa-regular, .fa-brands, .bi, [class^="bi-"], [class*=" bi-"], .a4-contract-root, .a4-contract-root *))::after {
   font-family: var(--font-app) !important;
+}
+
+/* Chặn nhảy sang Arial Black khi có class font-bold / font-black */
+[class*="font-bold"],
+[class*="font-black"] {
+  font-weight: 700 !important;
 }

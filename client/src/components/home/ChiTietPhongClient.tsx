@@ -482,7 +482,7 @@ export default function ChiTietPhongClient({
                     </p>
                     <p
                       suppressHydrationWarning
-                      className="text-2xl sm:text-3xl font-extrabold text-teal-700 pt-1"
+                      className="text-2xl sm:text-3xl font-bold text-teal-700 pt-1"
                     >
                       {formatVND(currentRoom.Gia)}{" "}
                       <span className="text-sm font-semibold text-slate-500">
@@ -767,7 +767,7 @@ export default function ChiTietPhongClient({
                           Phòng {room.TenPhong}
                         </h3>
                         <span
-                          className={`text-xs font-extrabold ${statusCfg.textClass}`}
+                          className={`text-xs font-bold ${statusCfg.textClass}`}
                         >
                           {statusCfg.label}
                         </span>

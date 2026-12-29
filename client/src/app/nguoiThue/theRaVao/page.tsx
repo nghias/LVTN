@@ -366,7 +366,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         {/* Thông báo khóa cứng hoặc đang trong giờ giới nghiêm */}
         {isGateHardLocked && (
           <div className="p-4 rounded-2xl bg-red-50 border-2 border-red-300 text-red-900 text-xs space-y-1">
-            <p className="font-extrabold text-sm">
+            <p className="font-bold text-sm">
               Cổng cơ sở hiện đang ở chế độ KHÓA CỨNG!
             </p>
             <p>
@@ -377,7 +377,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
 
         {!isGateHardLocked && curfewActiveNow && (
           <div className="p-4 rounded-2xl bg-indigo-50 border border-indigo-300 text-indigo-900 text-xs space-y-1">
-            <p className="font-extrabold text-sm">
+            <p className="font-bold text-sm">
               Đang trong khung giờ giới nghiêm ({thongTinThue?.GioKhoaCua} –{" "}
               {thongTinThue?.GioMoKhoaCua})
             </p>

@@ -276,7 +276,7 @@ export default function NguoiThueThanhToanHoaDonPage() {
                     <span className="text-xs font-semibold text-teal-900">
                       Đã trả
                     </span>
-                    <p className="text-base font-extrabold text-teal-700 mt-0.5">
+                    <p className="text-base font-bold text-teal-700 mt-0.5">
                       {Number(hoaDon.TienDaTra).toLocaleString('vi-VN')} đ
                     </p>
                   </div>
@@ -285,7 +285,7 @@ export default function NguoiThueThanhToanHoaDonPage() {
                       <span className="text-xs font-semibold text-indigo-700">
                         Trả dư
                       </span>
-                      <p className="text-base font-extrabold text-indigo-700 mt-0.5">
+                      <p className="text-base font-bold text-indigo-700 mt-0.5">
                         +{tienThua.toLocaleString('vi-VN')} đ
                       </p>
                     </div>
@@ -294,7 +294,7 @@ export default function NguoiThueThanhToanHoaDonPage() {
                       <span className="text-xs font-semibold text-red-600">
                         Cần thanh toán
                       </span>
-                      <p className="text-base font-extrabold text-red-600 mt-0.5">
+                      <p className="text-base font-bold text-red-600 mt-0.5">
                         {Number(hoaDon.ConNo).toLocaleString('vi-VN')} đ
                       </p>
                     </div>

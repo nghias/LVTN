@@ -395,7 +395,7 @@ export default function XacNhanTraTienPage() {
                       <span className="text-xs font-semibold text-teal-900">
                         Số tiền đã trả
                       </span>
-                      <p className="text-lg font-extrabold text-teal-700 mt-1">
+                      <p className="text-lg font-bold text-teal-700 mt-1">
                         {Number(hoaDon.TienDaTra).toLocaleString('vi-VN')} đ
                       </p>
                     </div>
@@ -404,7 +404,7 @@ export default function XacNhanTraTienPage() {
                         <span className="text-xs font-semibold text-indigo-700">
                           Số tiền khách trả dư
                         </span>
-                        <p className="text-lg font-extrabold text-indigo-700 mt-1">
+                        <p className="text-lg font-bold text-indigo-700 mt-1">
                           +{tienThua.toLocaleString('vi-VN')} đ
                         </p>
                       </div>
@@ -413,7 +413,7 @@ export default function XacNhanTraTienPage() {
                         <span className="text-xs font-semibold text-red-600">
                           Số tiền còn phải thu
                         </span>
-                        <p className="text-lg font-extrabold text-red-600 mt-1">
+                        <p className="text-lg font-bold text-red-600 mt-1">
                           {Number(hoaDon.ConNo).toLocaleString('vi-VN')} đ
                         </p>
                       </div>
@@ -728,7 +728,7 @@ export default function XacNhanTraTienPage() {
                           >
                             <div className="space-y-1">
                               <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-sm font-extrabold text-teal-700">
+                                <span className="text-sm font-bold text-teal-700">
                                   {Number(gd.SoTien).toLocaleString('vi-VN')} đ
                                 </span>
                                 <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#00FFCC]/25 text-slate-900 border border-teal-200">

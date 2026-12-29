@@ -337,7 +337,7 @@ function GiaDienNuocContent({ userRole }: { userRole: string }) {
               </p>
             )}
           </div>
-          <div className="flex items-center gap-4 text-sm font-extrabold">
+          <div className="flex items-center gap-4 text-sm font-bold">
             <span className="text-amber-800">
               Điện: {formatVND(giaHienTai.GiaDien)}/kWh
             </span>
