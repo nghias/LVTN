@@ -212,12 +212,12 @@ const LichSuTheModel = {
 
       if (deletedByAge > 0 || deletedByCap > 0) {
         console.log(
-          `[LichSuThe AutoCleanup] Da xoa ${deletedByAge} dong qua ${retentionDays} ngay va ${deletedByCap} dong vuot nguong ${maxRows}.`,
+          `[LichSuThe AutoCleanup] Đã xóa ${deletedByAge} dòng quá ${retentionDays} ngày và ${deletedByCap} dòng vượt ngưỡng ${maxRows}.`,
         );
       }
       return { deletedByAge, deletedByCap };
     } catch (error) {
-      console.error("[LichSuThe AutoCleanup] Loi:", error.message);
+      console.error("[LichSuThe AutoCleanup] Lỗi:", error.message);
       return { deletedByAge: 0, deletedByCap: 0 };
     } finally {
       cleanupRunning = false;

@@ -161,7 +161,7 @@ async function getGatePolicyCached(maKhu) {
 function logAccessAsync(payload) {
   setImmediate(() => {
     LichSuTheModel.create(payload).catch((err) => {
-      console.error("[LichSuThe] Ghi log that bai:", err.message);
+      console.error("[LichSuThe] Ghi log thất bại:", err.message);
     });
   });
 }
@@ -179,6 +179,64 @@ function normalizeOfflineMethod(rawMethod = "") {
     RemoteWeb: "RemoteWeb",
   };
   return map[clean] || clean.slice(0, 30) || "PIN_Offline";
+}
+
+const CARD_STATUS_LABELS = {
+  HoatDong: "Hoạt động",
+  BiKhoa: "Bị khóa",
+  ThuHoi: "Thu hồi",
+  ChoCapLai: "Chờ cấp lại",
+};
+
+// Ánh xạ chuỗi ASCII từ ESP32 sang tiếng Việt có dấu trước khi lưu DB / hiển thị Web
+const IOT_DETAIL_TEXT_MAP = {
+  "co bam ban phim khi cong dang khoa cung":
+    "Cố bấm bàn phím khi cổng đang khóa cứng",
+  "co bam ban phim trong gio gioi nghiem":
+    "Cố bấm bàn phím trong giờ giới nghiêm",
+  "co nhap pin khi cong khoa cung (offline)":
+    "Cố nhập mật khẩu khi cổng đang khóa cứng (Offline)",
+  "co nhap pin trong gio gioi nghiem (offline)":
+    "Cố nhập mật khẩu trong giờ giới nghiêm (Offline)",
+  "mo cua bang pin du phong (offline)":
+    "Mở cửa bằng mật khẩu dự phòng (Offline)",
+  "nhap sai mat khau ban phim (offline)":
+    "Nhập sai mật khẩu bàn phím (Offline)",
+  "co quet the khi cong dang khoa cung":
+    "Cố quẹt thẻ khi cổng đang khóa cứng",
+  "co quet the trong gio gioi nghiem":
+    "Cố quẹt thẻ trong giờ giới nghiêm",
+  "co quet the khi cong khoa cung (offline)":
+    "Cố quẹt thẻ khi cổng đang khóa cứng (Offline)",
+  "co quet the trong gio gioi nghiem (offline)":
+    "Cố quẹt thẻ trong giờ giới nghiêm (Offline)",
+};
+
+function normalizeIotDetailText(rawText = "", fallback = "") {
+  const clean = String(rawText || "").trim();
+  if (!clean) return fallback;
+
+  const key = clean.toLowerCase();
+  if (IOT_DETAIL_TEXT_MAP[key]) {
+    return IOT_DETAIL_TEXT_MAP[key];
+  }
+
+  // Bắt các chuỗi động có chứa số lần sai từ cảnh báo an ninh ESP32
+  const wrongPinMatch = clean.match(
+    /^Nhap sai mat khau ban phim (\d+) lan lien tiep(\s*\(Offline\))?$/i,
+  );
+  if (wrongPinMatch) {
+    return `Nhập sai mật khẩu bàn phím ${wrongPinMatch[1]} lần liên tiếp${wrongPinMatch[2] ? " (Offline)" : ""}`;
+  }
+
+  const wrongCardMatch = clean.match(
+    /^Quet the (?:la\/sai|sai|khong hop le) (\d+) lan lien tiep(\s*\(Offline\))?$/i,
+  );
+  if (wrongCardMatch) {
+    return `Quẹt thẻ không hợp lệ ${wrongCardMatch[1]} lần liên tiếp${wrongCardMatch[2] ? " (Offline)" : ""}`;
+  }
+
+  return clean;
 }
 
 // ===== HÀNG ĐỢI LỆNH ĐIỀU KHIỂN CỔNG XUỐNG ESP32 =====
@@ -648,12 +706,13 @@ const TheRaVaoService = {
     }
 
     if (the.TrangThai !== "HoatDong") {
+      const trangThaiLabel = CARD_STATUS_LABELS[the.TrangThai] || the.TrangThai;
       logAccessAsync({
         maThe: the.MaThe,
         maKhu: khuId,
         phuongThuc: "RFID",
         ketQua: "ThatBai",
-        lyDo: `Thẻ đang ở trạng thái ${the.TrangThai}`,
+        lyDo: `Thẻ đang ở trạng thái ${trangThaiLabel}`,
       });
       return {
         allow: false,
@@ -997,7 +1056,7 @@ const TheRaVaoService = {
       maKhu: khuId,
       phuongThuc: cleanMethod,
       ketQua: cleanResult,
-      lyDo: String(chiTiet || "").trim() || "Đồng bộ nhật ký từ thiết bị cổng",
+      lyDo: normalizeIotDetailText(chiTiet, "Đồng bộ nhật ký từ thiết bị cổng"),
       thoiGianEpoch: Number(thoiGianEpoch) || 0,
     });
 
@@ -1022,14 +1081,15 @@ const TheRaVaoService = {
     const lockSec = Math.max(1, Number(khoaTrongGiay) || 300);
     const khoaPhut = Math.max(1, Math.round(lockSec / 60));
     const isCardAlert = loaiCanhBao === "QUET_THE_SAI_LIEN_TUC";
+    const cleanChiTiet = normalizeIotDetailText(chiTiet, "");
 
     const tieuDe = isCardAlert
       ? `[Cảnh báo cổng - ${tenKhu}] Quẹt thẻ lạ/sai ${soLanSai} lần liên tiếp`
       : `[Cảnh báo cổng - ${tenKhu}] Nhập sai mật khẩu ${soLanSai} lần liên tiếp`;
 
     const noiDung = isCardAlert
-      ? `Phát hiện quẹt thẻ không hợp lệ ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Đầu đọc RFID đã tự khóa ${khoaPhut} phút (bàn phím mật khẩu và NFC vẫn hoạt động).${chiTiet ? ` Chi tiết: ${chiTiet}` : ""}`
-      : `Phát hiện nhập sai mật khẩu ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Bàn phím đã tự khóa ${khoaPhut} phút (thẻ RFID và NFC vẫn hoạt động).${chiTiet ? ` Chi tiết: ${chiTiet}` : ""}`;
+      ? `Phát hiện quẹt thẻ không hợp lệ ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Đầu đọc RFID đã tự khóa ${khoaPhut} phút (bàn phím mật khẩu và NFC vẫn hoạt động).${cleanChiTiet ? ` Chi tiết: ${cleanChiTiet}` : ""}`
+      : `Phát hiện nhập sai mật khẩu ${soLanSai} lần liên tiếp tại cổng ${tenKhu}. Bàn phím đã tự khóa ${khoaPhut} phút (thẻ RFID và NFC vẫn hoạt động).${cleanChiTiet ? ` Chi tiết: ${cleanChiTiet}` : ""}`;
 
     const nowMs = Date.now();
     const alertItem = {
@@ -1044,7 +1104,7 @@ const TheRaVaoService = {
       soLanSai: Number(soLanSai) || (isCardAlert ? 3 : 5),
       khoaTrongGiay: lockSec,
       khoaDen: new Date(nowMs + lockSec * 1000).toISOString(),
-      chiTiet: String(chiTiet || "").trim(),
+      chiTiet: cleanChiTiet,
       thoiGian: new Date(nowMs).toISOString(),
       createdAtMs: nowMs,
     };
@@ -1096,7 +1156,7 @@ const TheRaVaoService = {
       }
     } catch (notifyErr) {
       console.warn(
-        "[CanhBaoAnNinh] Ghi bang ThongBao bo qua:",
+        "[CanhBaoAnNinh] Ghi bảng ThongBao bỏ qua:",
         notifyErr.message,
       );
     }
@@ -1437,7 +1497,7 @@ const TheRaVaoService = {
       MaThe: ls.MaThe,
       PhuongThuc: ls.PhuongThuc || "RFID",
       KetQua: ls.KetQua || "ThanhCong",
-      LyDo: ls.LyDo || null,
+      LyDo: ls.LyDo ? normalizeIotDetailText(ls.LyDo, ls.LyDo) : null,
       ThoiGianQuet: ls.ThoiGianQuet,
       NgayQuetThe: ls.NgayQuetThe,
       GioQuetThe: ls.GioQuetThe,
@@ -2085,7 +2145,7 @@ const TheRaVaoService = {
           MaThe: ls.MaThe,
           PhuongThuc: method,
           KetQua: ls.KetQua || "ThanhCong",
-          LyDo: ls.LyDo || null,
+          LyDo: ls.LyDo ? normalizeIotDetailText(ls.LyDo, ls.LyDo) : null,
           ThoiGianQuet: ls.ThoiGianQuet,
           NgayQuetThe: ls.NgayQuetThe,
           GioQuetThe: ls.GioQuetThe,

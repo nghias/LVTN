@@ -109,7 +109,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
   const [lyDo, setLyDo] = useState<string>("");
   const [submitting, setSubmitting] = useState<boolean>(false);
 
-  // Bộ lọc lịch sử cá nhân
+  // Bộ lọc lịch sử cá nhân (tự động lọc ngay khi chọn ngày)
   const [tuNgay, setTuNgay] = useState<string>("");
   const [denNgay, setDenNgay] = useState<string>("");
 
@@ -118,6 +118,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
     denNgay: "",
   });
   const isFetchingRef = useRef<boolean>(false);
+  const requestSeqRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
   const knownLogIdsRef = useRef<Set<number>>(new Set());
 
@@ -147,6 +148,8 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         denNgay: overrides?.denNgay ?? appliedFiltersRef.current.denNgay,
       };
 
+      const reqId = ++requestSeqRef.current;
+
       try {
         isFetchingRef.current = true;
         if (!silent) setLoading(true);
@@ -154,6 +157,8 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
         const res = await theRaVaoService.getTheCuaToi(filterParams, {
           silent,
         });
+        if (reqId !== requestSeqRef.current) return;
+
         if (res.success && res.data) {
           const nextLogs: LichSuTheItem[] = res.data.lichSu || [];
 
@@ -175,6 +180,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
           setThongTinThue(res.data.thongTinThue || null);
         }
       } catch (err: unknown) {
+        if (reqId !== requestSeqRef.current) return;
         if (!silent) {
           showErrorRef.current(
             err instanceof Error
@@ -183,16 +189,25 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
           );
         }
       } finally {
-        isFetchingRef.current = false;
-        if (!silent) setLoading(false);
+        if (reqId === requestSeqRef.current) {
+          isFetchingRef.current = false;
+          if (!silent) setLoading(false);
+        }
       }
     },
     []
   );
 
+  // Tự động lọc ngay khi thay đổi Từ ngày / Đến ngày
   useEffect(() => {
-    loadData(undefined, false);
+    const nextFilters = { tuNgay, denNgay };
+    appliedFiltersRef.current = nextFilters;
+    initializedRef.current = false;
+    loadData(nextFilters, false);
+  }, [tuNgay, denNgay, loadData]);
 
+  // Tự động đồng bộ lượt mở cổng mới mỗi 4 giây
+  useEffect(() => {
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") {
         loadData(undefined, true);
@@ -265,19 +280,9 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
     }
   };
 
-  const handleApplyFilter = (e: React.FormEvent) => {
-    e.preventDefault();
-    appliedFiltersRef.current = { tuNgay, denNgay };
-    initializedRef.current = false;
-    loadData({ tuNgay, denNgay }, false);
-  };
-
   const handleResetFilter = () => {
     setTuNgay("");
     setDenNgay("");
-    appliedFiltersRef.current = { tuNgay: "", denNgay: "" };
-    initializedRef.current = false;
-    loadData({ tuNgay: "", denNgay: "" }, false);
   };
 
   const theHienTai = dsThe[0] || null;
@@ -619,10 +624,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
               </p>
             </div>
 
-            <form
-              onSubmit={handleApplyFilter}
-              className="flex flex-wrap items-end gap-2"
-            >
+            <div className="flex flex-wrap items-end gap-2">
               <div>
                 <label className="block text-[11px] font-bold text-slate-600 mb-1">
                   Từ ngày
@@ -631,7 +633,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   type="date"
                   value={tuNgay}
                   onChange={(e) => setTuNgay(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold cursor-pointer"
                 />
               </div>
               <div>
@@ -642,25 +644,19 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   type="date"
                   value={denNgay}
                   onChange={(e) => setDenNgay(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+                  className="px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold cursor-pointer"
                 />
               </div>
-              <button
-                type="submit"
-                className="px-4 py-1.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer"
-              >
-                Lọc
-              </button>
               {(tuNgay || denNgay) && (
                 <button
                   type="button"
                   onClick={handleResetFilter}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold cursor-pointer transition"
                 >
                   Xem hết
                 </button>
               )}
-            </form>
+            </div>
           </div>
 
           {loading ? (
@@ -726,7 +722,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                           <span className="font-medium text-slate-800">
                             {ls.TenPhong || thongTinThue?.TenPhong || "—"}
                           </span>{" "}
-                          • {ls.TenKhu || thongTinThue?.TenKhu || "—"}
+                          - {ls.TenKhu || thongTinThue?.TenKhu || "—"}
                         </td>
                       </tr>
                     );

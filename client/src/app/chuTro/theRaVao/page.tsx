@@ -16,6 +16,7 @@ import {
 import { isWebNfcSupported, readNfcDoorTag } from "@/utils/webNfc.util";
 
 const AUTO_REFRESH_MS = 4000;
+const KEYWORD_DEBOUNCE_MS = 300;
 
 const METHOD_META: Record<string, { label: string; className: string }> = {
   RFID: {
@@ -148,6 +149,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   const [selectedPhuongThuc, setSelectedPhuongThuc] = useState<string>("");
   const [selectedKetQua, setSelectedKetQua] = useState<string>("");
   const [keyword, setKeyword] = useState<string>("");
+  const [debouncedKeyword, setDebouncedKeyword] = useState<string>("");
   const [tuNgay, setTuNgay] = useState<string>("");
   const [denNgay, setDenNgay] = useState<string>("");
 
@@ -160,6 +162,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     keyword: "",
   });
   const isFetchingRef = useRef<boolean>(false);
+  const requestSeqRef = useRef<number>(0);
   const initializedRef = useRef<boolean>(false);
   const knownLogIdsRef = useRef<Set<number>>(new Set());
   const knownAlertIdsRef = useRef<Set<number>>(new Set());
@@ -170,6 +173,14 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
       nfcAbortRef.current?.abort();
     };
   }, []);
+
+  // Debounce từ khóa để lọc tự động mượt mà khi người dùng gõ
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedKeyword(keyword);
+    }, KEYWORD_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [keyword]);
 
   const hasActiveLock = canhBaoList.some(
     (cb) => new Date(cb.khoaDen).getTime() > nowMs
@@ -205,11 +216,15 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
         keyword: overrides?.keyword ?? current.keyword,
       };
 
+      const reqId = ++requestSeqRef.current;
+
       try {
         isFetchingRef.current = true;
         if (!silent) setLoading(true);
 
         const res = await theRaVaoService.getLichSuRaVao(params, { silent });
+        if (reqId !== requestSeqRef.current) return;
+
         if (res.success) {
           const nextLogs: LichSuTheItem[] = res.data || [];
           const nextAlerts: CanhBaoAnNinhItem[] = res.canhBao || [];
@@ -244,6 +259,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           if (res.khuTroList) setKhuTroList(res.khuTroList);
         }
       } catch (err: unknown) {
+        if (reqId !== requestSeqRef.current) return;
         if (!silent) {
           showErrorRef.current(
             err instanceof Error
@@ -252,21 +268,37 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           );
         }
       } finally {
-        isFetchingRef.current = false;
-        if (!silent) setLoading(false);
+        if (reqId === requestSeqRef.current) {
+          isFetchingRef.current = false;
+          if (!silent) setLoading(false);
+        }
       }
     },
     [isChuTro]
   );
 
+  // Tự động lọc ngay mỗi khi thay đổi bất kỳ điều kiện lọc nào
   useEffect(() => {
-    appliedFiltersRef.current = {
-      ...appliedFiltersRef.current,
+    const nextFilters = {
       maKhu: selectedMaKhu,
+      tuNgay,
+      denNgay,
+      phuongThuc: selectedPhuongThuc,
+      ketQua: selectedKetQua,
+      keyword: debouncedKeyword,
     };
+    appliedFiltersRef.current = nextFilters;
     initializedRef.current = false;
-    fetchLichSu({ maKhu: selectedMaKhu }, false);
-  }, [selectedMaKhu, fetchLichSu]);
+    fetchLichSu(nextFilters, false);
+  }, [
+    selectedMaKhu,
+    selectedPhuongThuc,
+    selectedKetQua,
+    tuNgay,
+    denNgay,
+    debouncedKeyword,
+    fetchLichSu,
+  ]);
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -333,36 +365,13 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     setNfcState("idle");
   };
 
-  const handleFilterSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    appliedFiltersRef.current = {
-      maKhu: selectedMaKhu,
-      tuNgay,
-      denNgay,
-      phuongThuc: selectedPhuongThuc,
-      ketQua: selectedKetQua,
-      keyword,
-    };
-    initializedRef.current = false;
-    fetchLichSu(appliedFiltersRef.current, false);
-  };
-
   const handleClearFilter = () => {
     setTuNgay("");
     setDenNgay("");
     setSelectedPhuongThuc("");
     setSelectedKetQua("");
     setKeyword("");
-    appliedFiltersRef.current = {
-      maKhu: selectedMaKhu,
-      tuNgay: "",
-      denNgay: "",
-      phuongThuc: "",
-      ketQua: "",
-      keyword: "",
-    };
-    initializedRef.current = false;
-    fetchLichSu(appliedFiltersRef.current, false);
+    setDebouncedKeyword("");
   };
 
   const hasActiveFilter = Boolean(
@@ -605,17 +614,14 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           </div>
         )}
 
-        {/* Bộ lọc mở rộng: Từ khóa, Phương thức, Kết quả, Từ ngày, Đến ngày */}
-        <form
-          onSubmit={handleFilterSubmit}
-          className="bg-slate-50 p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end w-full"
-        >
-          <div className="lg:col-span-3">
+        {/* Bộ lọc tự động: Lọc ngay khi chọn / nhập */}
+        <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end w-full">
+          <div className={hasActiveFilter ? "lg:col-span-3" : "lg:col-span-4"}>
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Tìm kiếm
             </label>
             <input
-              type="text"
+              type="search"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               placeholder="Tên người mở, phòng, chi tiết..."
@@ -630,7 +636,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             <select
               value={selectedPhuongThuc}
               onChange={(e) => setSelectedPhuongThuc(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold cursor-pointer"
             >
               <option value="">Tất cả phương thức</option>
               <option value="RFID">Thẻ từ RFID</option>
@@ -648,7 +654,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             <select
               value={selectedKetQua}
               onChange={(e) => setSelectedKetQua(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold cursor-pointer"
             >
               <option value="">Tất cả kết quả</option>
               <option value="ThanhCong">Thành công</option>
@@ -664,7 +670,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="date"
               value={tuNgay}
               onChange={(e) => setTuNgay(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold cursor-pointer"
             />
           </div>
 
@@ -676,29 +682,23 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="date"
               value={denNgay}
               onChange={(e) => setDenNgay(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold cursor-pointer"
             />
           </div>
 
-          <div className="lg:col-span-1 flex gap-1.5">
-            <button
-              type="submit"
-              className="flex-1 px-3 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer whitespace-nowrap"
-            >
-              Lọc
-            </button>
-            {hasActiveFilter && (
+          {hasActiveFilter && (
+            <div className="lg:col-span-1">
               <button
                 type="button"
                 onClick={handleClearFilter}
                 title="Xóa bộ lọc"
-                className="px-2.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
+                className="w-full px-3 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap transition"
               >
-                ✕
+                Xóa lọc
               </button>
-            )}
-          </div>
-        </form>
+            </div>
+          )}
+        </div>
 
         {loading ? (
           <div className="py-16 text-center text-slate-500 text-sm">

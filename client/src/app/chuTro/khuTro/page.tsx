@@ -26,6 +26,77 @@ import {
 
 type StatusFilter = 'ALL' | KhuTroStatus;
 
+const HOURS_24 = Array.from({ length: 24 }, (_, i) =>
+  String(i).padStart(2, '0')
+);
+const MINUTES_60 = Array.from({ length: 60 }, (_, i) =>
+  String(i).padStart(2, '0')
+);
+
+function splitHHMM(timeStr?: string | null): { hour: string; minute: string } {
+  const match = String(timeStr || '')
+    .trim()
+    .match(/^([01]\d|2[0-3]):([0-5]\d)/);
+  if (!match) return { hour: '00', minute: '00' };
+  return { hour: match[1], minute: match[2] };
+}
+
+function Time24Select({
+  idPrefix,
+  label,
+  value,
+  onChange,
+}: {
+  idPrefix: string;
+  label: string;
+  value: string;
+  onChange: (nextVal: string) => void;
+}) {
+  const { hour, minute } = splitHHMM(value);
+
+  return (
+    <div>
+      <label
+        htmlFor={`${idPrefix}-hour`}
+        className="block text-[11px] font-semibold text-slate-600 mb-1"
+      >
+        {label}
+      </label>
+      <div className="flex items-center gap-1.5">
+        <select
+          id={`${idPrefix}-hour`}
+          aria-label={`${label} (Giờ)`}
+          value={hour}
+          onChange={(e) => onChange(`${e.target.value}:${minute}`)}
+          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] cursor-pointer"
+        >
+          {HOURS_24.map((h) => (
+            <option key={h} value={h}>
+              {h} giờ
+            </option>
+          ))}
+        </select>
+
+        <span className="text-xs font-bold text-slate-400">:</span>
+
+        <select
+          id={`${idPrefix}-minute`}
+          aria-label={`${label} (Phút)`}
+          value={minute}
+          onChange={(e) => onChange(`${hour}:${e.target.value}`)}
+          className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono font-bold text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#00FFCC] cursor-pointer"
+        >
+          {MINUTES_60.map((m) => (
+            <option key={m} value={m}>
+              {m} phút
+            </option>
+          ))}
+        </select>
+      </div>
+    </div>
+  );
+}
+
 function renderDoorLiveLabel(state?: DoorLiveState) {
   switch (state) {
     case 'OPEN':
@@ -199,11 +270,16 @@ export default function QuanLyKhuTroPage() {
   };
 
   const handleOpenCurfewEditor = (khu: KhuTroItem, live?: GateStatusItem) => {
+    const rawStart = live?.GioKhoaCua || khu.GioKhoaCua || '00:00';
+    const rawEnd = live?.GioMoKhoaCua || khu.GioMoKhoaCua || '06:00';
+    const startParts = splitHHMM(rawStart);
+    const endParts = splitHHMM(rawEnd);
+
     setEditingCurfewMaKhu(khu.MaKhu);
     setCurfewForm({
       enabled: Boolean(live?.BatGioiNghiem ?? khu.BatGioiNghiem),
-      gioKhoaCua: live?.GioKhoaCua || khu.GioKhoaCua || '00:00',
-      gioMoKhoaCua: live?.GioMoKhoaCua || khu.GioMoKhoaCua || '06:00',
+      gioKhoaCua: `${startParts.hour}:${startParts.minute}`,
+      gioMoKhoaCua: `${endParts.hour}:${endParts.minute}`,
     });
   };
 
@@ -212,7 +288,7 @@ export default function QuanLyKhuTroPage() {
     const end = curfewForm.gioMoKhoaCua.trim();
 
     if (curfewForm.enabled && (!start || !end)) {
-      showError('Vui lòng nhập đầy đủ giờ khóa cửa và giờ mở khóa cửa.');
+      showError('Vui lòng chọn đầy đủ giờ khóa cửa và giờ mở khóa cửa.');
       return;
     }
     if ((start && !end) || (!start && end)) {
@@ -442,7 +518,8 @@ export default function QuanLyKhuTroPage() {
                   const isReading = nfcWorkingKey === `READ-${khu.MaKhu}`;
                   const isToggling = togglingStatusId === khu.MaKhu;
 
-                  const gateMode = live?.TrangThaiCong || khu.TrangThaiCong || 'NORMAL';
+                  const gateMode =
+                    live?.TrangThaiCong || khu.TrangThaiCong || 'NORMAL';
                   const isHardLocked = gateMode === 'LOCKED';
                   const isOpenHold = gateMode === 'OPEN_HOLD';
                   const curfewEnabled = Boolean(
@@ -718,7 +795,7 @@ export default function QuanLyKhuTroPage() {
                         </div>
 
                         {isEditingCurfew && (
-                          <div className="pt-2.5 border-t border-indigo-200 space-y-2.5">
+                          <div className="pt-2.5 border-t border-indigo-200 space-y-3">
                             <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer select-none">
                               <input
                                 type="checkbox"
@@ -734,40 +811,30 @@ export default function QuanLyKhuTroPage() {
                               Tự động đóng cửa & chặn mở cổng trong khung giờ này
                             </label>
 
-                            <div className="grid grid-cols-2 gap-2">
-                              <div>
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Giờ khóa cửa
-                                </label>
-                                <input
-                                  type="time"
-                                  value={curfewForm.gioKhoaCua}
-                                  onChange={(e) =>
-                                    setCurfewForm((prev) => ({
-                                      ...prev,
-                                      gioKhoaCua: e.target.value,
-                                    }))
-                                  }
-                                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
-                                />
-                              </div>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <Time24Select
+                                idPrefix={`curfew-start-${khu.MaKhu}`}
+                                label="Giờ khóa cửa (00h – 23h)"
+                                value={curfewForm.gioKhoaCua}
+                                onChange={(val) =>
+                                  setCurfewForm((prev) => ({
+                                    ...prev,
+                                    gioKhoaCua: val,
+                                  }))
+                                }
+                              />
 
-                              <div>
-                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
-                                  Giờ mở khóa cửa
-                                </label>
-                                <input
-                                  type="time"
-                                  value={curfewForm.gioMoKhoaCua}
-                                  onChange={(e) =>
-                                    setCurfewForm((prev) => ({
-                                      ...prev,
-                                      gioMoKhoaCua: e.target.value,
-                                    }))
-                                  }
-                                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
-                                />
-                              </div>
+                              <Time24Select
+                                idPrefix={`curfew-end-${khu.MaKhu}`}
+                                label="Giờ mở khóa cửa (00h – 23h)"
+                                value={curfewForm.gioMoKhoaCua}
+                                onChange={(val) =>
+                                  setCurfewForm((prev) => ({
+                                    ...prev,
+                                    gioMoKhoaCua: val,
+                                  }))
+                                }
+                              />
                             </div>
 
                             <div className="flex items-center justify-end gap-2">
