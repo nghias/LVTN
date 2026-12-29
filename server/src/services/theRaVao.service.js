@@ -188,9 +188,12 @@ const CARD_STATUS_LABELS = {
   ChoCapLai: "Chờ cấp lại",
 };
 
-// Ánh xạ chuỗi ASCII từ ESP32 sang tiếng Việt có dấu trước khi lưu DB / hiển thị Web
+// Ánh xạ chuỗi ASCII từ ESP32 (main.cpp & keypad_input.cpp) sang tiếng Việt có dấu
 const IOT_DETAIL_TEXT_MAP = {
+  // Bàn phím mật khẩu (Online & Offline)
   "co bam ban phim khi cong dang khoa cung":
+    "Cố bấm bàn phím khi cổng đang khóa cứng",
+  "co bam ban phim khi cong khoa cung":
     "Cố bấm bàn phím khi cổng đang khóa cứng",
   "co bam ban phim trong gio gioi nghiem":
     "Cố bấm bàn phím trong giờ giới nghiêm",
@@ -202,7 +205,11 @@ const IOT_DETAIL_TEXT_MAP = {
     "Mở cửa bằng mật khẩu dự phòng (Offline)",
   "nhap sai mat khau ban phim (offline)":
     "Nhập sai mật khẩu bàn phím (Offline)",
+
+  // Quẹt thẻ RFID khi khóa cứng / giờ giới nghiêm
   "co quet the khi cong dang khoa cung":
+    "Cố quẹt thẻ khi cổng đang khóa cứng",
+  "co quet the khi cong khoa cung":
     "Cố quẹt thẻ khi cổng đang khóa cứng",
   "co quet the trong gio gioi nghiem":
     "Cố quẹt thẻ trong giờ giới nghiêm",
@@ -210,30 +217,58 @@ const IOT_DETAIL_TEXT_MAP = {
     "Cố quẹt thẻ khi cổng đang khóa cứng (Offline)",
   "co quet the trong gio gioi nghiem (offline)":
     "Cố quẹt thẻ trong giờ giới nghiêm (Offline)",
+
+  // Cảnh báo an ninh thẻ RFID từ main.cpp (handleBackendRejectedCard)
+  "quet the sai co so": "Quẹt thẻ sai cơ sở",
+  "quet the dang bi khoa": "Quẹt thẻ đang bị khóa",
+  "the het hieu luc su dung": "Thẻ hết hiệu lực sử dụng",
+  "backend tu choi ma the": "Hệ thống từ chối mã thẻ",
 };
 
 function normalizeIotDetailText(rawText = "", fallback = "") {
   const clean = String(rawText || "").trim();
   if (!clean) return fallback;
 
-  const key = clean.toLowerCase();
-  if (IOT_DETAIL_TEXT_MAP[key]) {
-    return IOT_DETAIL_TEXT_MAP[key];
+  // Tách phần đuôi động "(UID ****XXXX)" nếu có để dịch chuẩn phần mô tả phía trước
+  let uidSuffix = "";
+  let baseText = clean;
+  const uidMatch = baseText.match(/\s*(\(UID\s+[^)]+\))\s*$/i);
+  if (uidMatch) {
+    uidSuffix = ` ${uidMatch[1]}`;
+    baseText = baseText.slice(0, uidMatch.index).trim();
   }
 
-  // Bắt các chuỗi động có chứa số lần sai từ cảnh báo an ninh ESP32
-  const wrongPinMatch = clean.match(
-    /^Nhap sai mat khau ban phim (\d+) lan lien tiep(\s*\(Offline\))?$/i,
+  const key = baseText.toLowerCase();
+  if (IOT_DETAIL_TEXT_MAP[key]) {
+    return `${IOT_DETAIL_TEXT_MAP[key]}${uidSuffix}`;
+  }
+
+  // Bắt chuỗi động cảnh báo sai mật khẩu (hỗ trợ cả "(Offline)" và "(che do Offline)")
+  const wrongPinMatch = baseText.match(
+    /^Nhap sai mat khau ban phim (\d+) lan lien tiep(?:\s*\((?:che do\s+)?offline\))?$/i,
   );
   if (wrongPinMatch) {
-    return `Nhập sai mật khẩu bàn phím ${wrongPinMatch[1]} lần liên tiếp${wrongPinMatch[2] ? " (Offline)" : ""}`;
+    let offlineSuffix = "";
+    if (/\(che do\s+offline\)$/i.test(baseText)) {
+      offlineSuffix = " (chế độ Offline)";
+    } else if (/\(offline\)$/i.test(baseText)) {
+      offlineSuffix = " (Offline)";
+    }
+    return `Nhập sai mật khẩu bàn phím ${wrongPinMatch[1]} lần liên tiếp${offlineSuffix}${uidSuffix}`;
   }
 
-  const wrongCardMatch = clean.match(
-    /^Quet the (?:la\/sai|sai|khong hop le) (\d+) lan lien tiep(\s*\(Offline\))?$/i,
+  // Bắt chuỗi động cảnh báo quẹt thẻ sai
+  const wrongCardMatch = baseText.match(
+    /^Quet the (?:la\/sai|sai|khong hop le) (\d+) lan lien tiep(?:\s*\((?:che do\s+)?offline\))?$/i,
   );
   if (wrongCardMatch) {
-    return `Quẹt thẻ không hợp lệ ${wrongCardMatch[1]} lần liên tiếp${wrongCardMatch[2] ? " (Offline)" : ""}`;
+    let offlineSuffix = "";
+    if (/\(che do\s+offline\)$/i.test(baseText)) {
+      offlineSuffix = " (chế độ Offline)";
+    } else if (/\(offline\)$/i.test(baseText)) {
+      offlineSuffix = " (Offline)";
+    }
+    return `Quẹt thẻ không hợp lệ ${wrongCardMatch[1]} lần liên tiếp${offlineSuffix}${uidSuffix}`;
   }
 
   return clean;
