@@ -274,6 +274,38 @@ function normalizeIotDetailText(rawText = "", fallback = "") {
   return clean;
 }
 
+function maskUidSafe(uid = "") {
+  const clean = String(uid || "").trim().toUpperCase();
+  if (!clean) return "****";
+  return clean.length > 4 ? `****${clean.slice(-4)}` : `****${clean}`;
+}
+
+// Bóc tách Họ tên & Phòng/Vai trò cho log NFC trong trường hợp tài khoản chưa có thẻ RFID (MaThe = NULL)
+function extractNfcActorFromReason(lyDo = "") {
+  const clean = String(lyDo || "").trim();
+  if (!clean) return null;
+
+  const blockedMatch = clean.match(/^(.+?)\s*\(([^)]+)\)\s+quét NFC bị chặn/i);
+  if (blockedMatch) {
+    return {
+      hoTen: blockedMatch[1].trim(),
+      tenPhong: blockedMatch[2].trim(),
+    };
+  }
+
+  const okMatch = clean.match(
+    /^Quét NFC điện thoại\s*-\s*(.+?)\s*\(([^)]+)\)$/i,
+  );
+  if (okMatch) {
+    return {
+      hoTen: okMatch[1].trim(),
+      tenPhong: okMatch[2].trim(),
+    };
+  }
+
+  return null;
+}
+
 // ===== HÀNG ĐỢI LỆNH ĐIỀU KHIỂN CỔNG XUỐNG ESP32 =====
 function enqueueRemoteDoorOpen(maKhu, payload) {
   const khuId = Number(maKhu);
@@ -700,29 +732,50 @@ const TheRaVaoService = {
       getGatePolicyCached(khuId),
     ]);
 
-    // 1. Chặn tức thì nếu cổng đang Khóa cứng hoặc trong Giờ giới nghiêm
-    if (khuPolicy?.TrangThaiCong === "LOCKED") {
-      logAccessAsync({
-        maThe: the?.MaThe || null,
-        maKhu: khuId,
-        phuongThuc: "RFID",
-        ketQua: "ThatBai",
-        lyDo: "Bị chặn do cổng đang ở chế độ khóa cứng",
-      });
-      return {
-        allow: false,
-        reasonCode: "GATE_LOCKED",
-        message: "Cổng hiện đang bị khóa cứng bởi quản lý.",
-      };
-    }
+    // 1. Chặn tức thì nếu cổng đang Khóa cứng hoặc trong Giờ giới nghiêm (vẫn định danh nếu thẻ đã đăng ký)
+    const isGateLocked = khuPolicy?.TrangThaiCong === "LOCKED";
+    const isCurfewBlocked = Boolean(khuPolicy && isCurfewActiveForKhu(khuPolicy));
 
-    if (khuPolicy && isCurfewActiveForKhu(khuPolicy)) {
+    if (isGateLocked || isCurfewBlocked) {
+      let actorSuffix = ` (UID ${maskUidSafe(cleanUid)})`;
+      if (the) {
+        const fastCtx = await getFastCardAuthContext(Number(the.MaND), khuId);
+        const laChuTro = fastCtx.quyen === "ChuTro";
+        const laQuanLyKhu =
+          fastCtx.quyen === "QuanLy" ||
+          (khuPolicy && Number(khuPolicy.MaND) === Number(the.MaND));
+        const vaiTroHoacPhong = laChuTro
+          ? "Chủ trọ"
+          : laQuanLyKhu
+            ? "Quản lý cơ sở"
+            : fastCtx.activeRental?.TenPhong || null;
+
+        if (fastCtx.hoTen) {
+          actorSuffix = ` - ${fastCtx.hoTen}${vaiTroHoacPhong ? ` (${vaiTroHoacPhong})` : ""}`;
+        }
+      }
+
+      if (isGateLocked) {
+        logAccessAsync({
+          maThe: the?.MaThe || null,
+          maKhu: khuId,
+          phuongThuc: "RFID",
+          ketQua: "ThatBai",
+          lyDo: `Cố quẹt thẻ khi cổng đang khóa cứng${actorSuffix}`,
+        });
+        return {
+          allow: false,
+          reasonCode: "GATE_LOCKED",
+          message: "Cổng hiện đang bị khóa cứng bởi quản lý.",
+        };
+      }
+
       logAccessAsync({
         maThe: the?.MaThe || null,
         maKhu: khuId,
         phuongThuc: "RFID",
         ketQua: "ThatBai",
-        lyDo: `Bị chặn trong giờ giới nghiêm (${khuPolicy.GioKhoaCua} - ${khuPolicy.GioMoKhoaCua})`,
+        lyDo: `Cố quẹt thẻ trong giờ giới nghiêm (${khuPolicy.GioKhoaCua} - ${khuPolicy.GioMoKhoaCua})${actorSuffix}`,
       });
       return {
         allow: false,
@@ -2174,19 +2227,26 @@ const TheRaVaoService = {
         const khu = ref.khuMap.get(Number(ls.MaKhu));
         const method = ls.PhuongThuc || "RFID";
         const fallback = fallbackDisplayForSystemLog(method);
+        const normalizedReason = ls.LyDo
+          ? normalizeIotDetailText(ls.LyDo, ls.LyDo)
+          : null;
+        const nfcActor =
+          !card && method === "NFC"
+            ? extractNfcActorFromReason(normalizedReason)
+            : null;
 
         return {
           MaLS: ls.MaLS,
           MaThe: ls.MaThe,
           PhuongThuc: method,
           KetQua: ls.KetQua || "ThanhCong",
-          LyDo: ls.LyDo ? normalizeIotDetailText(ls.LyDo, ls.LyDo) : null,
+          LyDo: normalizedReason,
           ThoiGianQuet: ls.ThoiGianQuet,
           NgayQuetThe: ls.NgayQuetThe,
           GioQuetThe: ls.GioQuetThe,
           MaND: card?.MaND || null,
-          HoTen: card?.HoTen || fallback.hoTen,
-          TenPhong: card?.TenPhong || fallback.tenPhong,
+          HoTen: card?.HoTen || nfcActor?.hoTen || fallback.hoTen,
+          TenPhong: card?.TenPhong || nfcActor?.tenPhong || fallback.tenPhong,
           MaKhu: Number(ls.MaKhu),
           TenKhu: khu?.TenKhu || card?.TenKhu || null,
         };

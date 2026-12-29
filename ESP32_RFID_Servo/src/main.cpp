@@ -199,10 +199,17 @@ static void handleNetResponses() {
       clearOpMessage();
 
       if (resp.statusCode == 1) {
-        wrongCardCount = 0;
-        cardLockUntilMs = 0;
-        syncCardLockToDisplay(0);
-        triggerOpenDoor();
+        // Chốt bảo vệ 2 lớp tại mạch: tuyệt đối không mở nếu đang Khóa cứng hoặc Giờ giới nghiêm
+        if (g_gateMode == GATE_LOCKED) {
+          showToast("CONG KHOA CUNG!", "Lien he quan ly", 2200);
+        } else if (isCurfewActiveNow()) {
+          showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2200);
+        } else {
+          wrongCardCount = 0;
+          cardLockUntilMs = 0;
+          syncCardLockToDisplay(0);
+          triggerOpenDoor();
+        }
       } else if (resp.statusCode == 0) {
         String rc = String(resp.reasonCode);
         if (rc == "WRONG_FACILITY") {
@@ -442,31 +449,59 @@ static void handleRfidScan(unsigned long now) {
   }
 
   // Nhánh B: Chế độ quẹt thẻ mở cửa
-  // B1. Chặn tức thì nếu đang Khóa cứng cổng
-  if (g_gateMode == GATE_LOCKED) {
-    lastCardUid = uid;
-    lastCardTimeMs = now;
-    lastCardCooldownMs = 1800;
-    char uidMasked[16];
-    maskUidSafe(uid.c_str(), uidMasked, sizeof(uidMasked));
-    String detail = "Co quet the khi cong khoa cung (UID " + String(uidMasked) + ")";
-    recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
-    showToast("CONG KHOA CUNG!", "Lien he quan ly", 2000);
-    rfidHaltCard();
-    return;
-  }
+  bool isGateLockedNow = (g_gateMode == GATE_LOCKED);
+  bool isCurfewBlockedNow = isCurfewActiveNow();
 
-  // B2. Chặn tức thì nếu đang trong khung giờ giới nghiêm
-  if (isCurfewActiveNow()) {
+  // B1 & B2. Khi đang Khóa cứng hoặc Giờ giới nghiêm:
+  // - Có Wi-Fi: đọc mã bí mật gửi lên Backend để định danh chủ thẻ & ghi lịch sử (KHÔNG mở cửa)
+  // - Mất Wi-Fi / thẻ trắng / lỗi đọc: chặn cục bộ & lưu log Offline theo UID che
+  if (isGateLockedNow || isCurfewBlockedNow) {
     lastCardUid = uid;
     lastCardTimeMs = now;
     lastCardCooldownMs = 1800;
+    clearPinBuffer();
+
+    if (isWifiConnected()) {
+      String cardSecret = "";
+      CardReadStatus readSt = readSecretFromCardWithRetry(cardSecret, 3);
+      rfidHaltCard();
+
+      if (readSt == CARD_READ_OK) {
+        NetRequest req;
+        memset(&req, 0, sizeof(req));
+        req.type = NET_VERIFY_CARD;
+        req.reqId = allocReqId();
+        copySafeStr(req.uid, sizeof(req.uid), uid.c_str());
+        copySafeStr(req.secret, sizeof(req.secret), cardSecret.c_str());
+
+        if (enqueueNetRequest(req, 0)) {
+          g_activeReqId = req.reqId;
+          g_activeReqType = NET_VERIFY_CARD;
+          g_pendingPinForCache = "";
+          g_waitingNetAuth = true;
+          g_waitingNetStartMs = millis();
+          setOpMessage(
+            isGateLockedNow ? "CONG KHOA CUNG!" : "GIO GIOI NGHIEM",
+            "Dang ghi nhan..."
+          );
+          return;
+        }
+      }
+    } else {
+      rfidHaltCard();
+    }
+
     char uidMasked[16];
     maskUidSafe(uid.c_str(), uidMasked, sizeof(uidMasked));
-    String detail = "Co quet the trong gio gioi nghiem (UID " + String(uidMasked) + ")";
-    recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
-    showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2000);
-    rfidHaltCard();
+    if (isGateLockedNow) {
+      String detail = "Co quet the khi cong khoa cung (UID " + String(uidMasked) + ")";
+      recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
+      showToast("CONG KHOA CUNG!", "Lien he quan ly", 2000);
+    } else {
+      String detail = "Co quet the trong gio gioi nghiem (UID " + String(uidMasked) + ")";
+      recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
+      showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2000);
+    }
     return;
   }
 

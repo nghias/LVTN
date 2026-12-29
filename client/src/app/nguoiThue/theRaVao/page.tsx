@@ -251,6 +251,8 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
       showError(
         err instanceof Error ? err.message : "Không thể mở cổng bằng NFC."
       );
+      // Cập nhật lại lịch sử cá nhân ngay khi bị chặn trong giờ giới nghiêm / khóa cứng
+      loadData(undefined, true);
     } finally {
       nfcAbortRef.current = null;
       setNfcState("idle");
@@ -440,9 +442,7 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   disabled={
                     nfcState === "verifying" ||
                     !thongTinThue ||
-                    thongTinThue.DaCaiDatTheCuaNFC === false ||
-                    isGateHardLocked ||
-                    curfewActiveNow
+                    thongTinThue.DaCaiDatTheCuaNFC === false
                   }
                   onClick={handleQuetNfcMoCong}
                   className="w-full sm:w-auto px-6 py-3.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] active:scale-[0.99] text-slate-900 border border-teal-300 text-sm font-bold shadow-xs transition flex items-center justify-center gap-2.5 cursor-pointer disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed"
@@ -464,11 +464,11 @@ function NguoiThueQuanLyRaVaoContent({ user }: { user: UserProfile }) {
                   </svg>
                   <span>
                     {nfcState === "verifying"
-                      ? "Đang mở cổng..."
+                      ? "Đang xác thực..."
                       : isGateHardLocked
-                        ? "Cổng đang khóa cứng"
+                        ? "Quét NFC (Đang khóa cứng)"
                         : curfewActiveNow
-                          ? "Đang giờ giới nghiêm"
+                          ? "Quét NFC (Đang giới nghiêm)"
                           : "Quét NFC mở cổng"}
                   </span>
                 </button>
