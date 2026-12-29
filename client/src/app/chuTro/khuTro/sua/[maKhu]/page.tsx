@@ -1,4 +1,3 @@
-// client/src/app/chuTro/khuTro/sua/[maKhu]/page.tsx
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
@@ -23,6 +22,9 @@ export default function SuaKhuTroPage() {
     moTa: '',
     maND: 0,
     trangThai: 'HoatDong',
+    gioKhoaCua: '',
+    gioMoKhoaCua: '',
+    batGioiNghiem: false,
   });
   const [quanLyList, setQuanLyList] = useState<QuanLyUserItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -51,6 +53,9 @@ export default function SuaKhuTroPage() {
             moTa: khuRes.data.MoTa || '',
             maND: Number(khuRes.data.MaND) || 0,
             trangThai: khuRes.data.TrangThai || 'HoatDong',
+            gioKhoaCua: khuRes.data.GioKhoaCua || '',
+            gioMoKhoaCua: khuRes.data.GioMoKhoaCua || '',
+            batGioiNghiem: Boolean(khuRes.data.BatGioiNghiem),
           });
         }
         setQuanLyList(qlRes.data || []);

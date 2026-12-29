@@ -26,6 +26,9 @@ router.put('/:maKhu', KhuTroController.updateKhuTro);
 router.patch('/:maKhu/trang-thai', KhuTroController.updateTrangThaiKhuTro);
 router.delete('/:maKhu', KhuTroController.deleteKhuTro);
 
+// Cập nhật khung giờ khóa / mở khóa cửa (giờ giới nghiêm)
+router.put('/:maKhu/gio-dong-mo-cua', KhuTroController.updateGioDongMoCua);
+
 // Đổi mật khẩu mở cửa & Ghi mã thẻ NFC gắn cổng
 router.put('/:maKhu/mat-khau', KhuTroController.updateMatKhauCua);
 router.put('/:maKhu/ma-mo-cua', KhuTroController.updateMaMoCua);

@@ -4,6 +4,7 @@ const db = require("../../database/db");
 const DEFAULT_RETENTION_DAYS = Number(process.env.LICH_SU_RETENTION_DAYS) || 30;
 const DEFAULT_MAX_ROWS = Number(process.env.LICH_SU_MAX_ROWS) || 5000;
 const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000; // 6 giờ dọn tự động 1 lần
+const MIN_VALID_EPOCH = 1700000000;
 
 let lastCleanupAt = 0;
 let cleanupRunning = false;
@@ -11,27 +12,44 @@ let schedulerStarted = false;
 
 const LichSuTheModel = {
   async create(payload, conn = db) {
-    // Hỗ trợ gọi bằng object { maThe, maKhu, phuongThuc, ketQua, lyDo }
+    // Hỗ trợ gọi bằng object { maThe, maKhu, phuongThuc, ketQua, lyDo, thoiGianEpoch }
     const isObj = payload && typeof payload === "object";
     const maThe = isObj
-      ? payload.maThe != null
+      ? payload.maThe != null && Number(payload.maThe) > 0
         ? Number(payload.maThe)
         : null
       : Number(payload);
     const maKhu = isObj ? Number(payload.maKhu) : null;
-    const phuongThuc = isObj ? payload.phuongThuc || "RFID" : "RFID";
-    const ketQua = isObj ? payload.ketQua || "ThanhCong" : "ThanhCong";
-    const lyDo = isObj && payload.lyDo ? String(payload.lyDo).trim() : null;
+    const phuongThuc = isObj
+      ? String(payload.phuongThuc || "RFID").trim().slice(0, 30)
+      : "RFID";
+    const ketQua = isObj
+      ? String(payload.ketQua || "ThanhCong").trim().slice(0, 20)
+      : "ThanhCong";
+    const lyDo =
+      isObj && payload.lyDo
+        ? String(payload.lyDo).trim().slice(0, 255)
+        : null;
+
+    const rawEpoch = isObj ? Number(payload.thoiGianEpoch) : 0;
+    const hasValidEpoch =
+      Number.isFinite(rawEpoch) && rawEpoch >= MIN_VALID_EPOCH;
 
     if (!Number.isInteger(maKhu) || maKhu <= 0) {
       throw new Error("Thiếu MaKhu hợp lệ khi ghi LichSuThe.");
     }
 
-    const [result] = await conn.execute(
-      `INSERT INTO LichSuThe (MaThe, MaKhu, ThoiGianQuet, PhuongThuc, KetQua, LyDo)
-       VALUES (?, ?, NOW(), ?, ?, ?)`,
-      [maThe, maKhu, phuongThuc, ketQua, lyDo],
-    );
+    const sql = hasValidEpoch
+      ? `INSERT INTO LichSuThe (MaThe, MaKhu, ThoiGianQuet, PhuongThuc, KetQua, LyDo)
+         VALUES (?, ?, FROM_UNIXTIME(?), ?, ?, ?)`
+      : `INSERT INTO LichSuThe (MaThe, MaKhu, ThoiGianQuet, PhuongThuc, KetQua, LyDo)
+         VALUES (?, ?, NOW(), ?, ?, ?)`;
+
+    const params = hasValidEpoch
+      ? [maThe, maKhu, Math.floor(rawEpoch), phuongThuc, ketQua, lyDo]
+      : [maThe, maKhu, phuongThuc, ketQua, lyDo];
+
+    const [result] = await conn.execute(sql, params);
 
     // Kích hoạt dọn ngầm (không chặn phản hồi mở cổng về ESP32)
     this.triggerCleanupIfNeeded();
@@ -47,7 +65,7 @@ const LichSuTheModel = {
     return Number(rows[0]?.total || 0);
   },
 
-  // Trả ThoiGianQuet (cột V2-Clean) kèm alias NgayQuetThe & GioQuetThe để tương thích UI
+  // Lịch sử theo danh sách MaThe (dùng cho màn hình Thẻ của tôi của Khách thuê)
   async findByMaTheList(maTheList, { tuNgay, denNgay, limit = 200 } = {}) {
     const cleanIds = [
       ...new Set(
@@ -76,6 +94,66 @@ const LichSuTheModel = {
       `SELECT
          MaLS,
          MaThe,
+         MaKhu,
+         PhuongThuc,
+         KetQua,
+         LyDo,
+         DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d %H:%i:%s') AS ThoiGianQuet,
+         DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d') AS NgayQuetThe,
+         DATE_FORMAT(ThoiGianQuet, '%H:%i:%s') AS GioQuetThe
+       FROM LichSuThe
+       WHERE ${conditions.join(" AND ")}
+       ORDER BY ThoiGianQuet DESC, MaLS DESC
+       LIMIT ${safeLimit}`,
+      params,
+    );
+    return rows;
+  },
+
+  // Lịch sử toàn diện theo danh sách MaKhu (bao gồm RFID, PIN, PIN_Offline, NFC, RemoteWeb)
+  async findByMaKhuList(
+    maKhuList,
+    { tuNgay, denNgay, phuongThuc, ketQua, limit = 300 } = {},
+  ) {
+    const cleanIds = [
+      ...new Set(
+        (Array.isArray(maKhuList) ? maKhuList : [])
+          .map((id) => Number(id))
+          .filter((id) => Number.isInteger(id) && id > 0),
+      ),
+    ];
+    if (cleanIds.length === 0) return [];
+
+    const conditions = [`MaKhu IN (${cleanIds.map(() => "?").join(",")})`];
+    const params = [...cleanIds];
+
+    if (tuNgay && String(tuNgay).trim() !== "") {
+      conditions.push(`ThoiGianQuet >= CONCAT(?, ' 00:00:00')`);
+      params.push(String(tuNgay).trim());
+    }
+    if (denNgay && String(denNgay).trim() !== "") {
+      conditions.push(`ThoiGianQuet <= CONCAT(?, ' 23:59:59')`);
+      params.push(String(denNgay).trim());
+    }
+    if (phuongThuc && String(phuongThuc).trim() !== "") {
+      conditions.push(`PhuongThuc = ?`);
+      params.push(String(phuongThuc).trim());
+    }
+    if (ketQua && String(ketQua).trim() !== "") {
+      conditions.push(`KetQua = ?`);
+      params.push(String(ketQua).trim());
+    }
+
+    const safeLimit = Math.min(1000, Math.max(1, Number(limit) || 300));
+
+    const [rows] = await db.execute(
+      `SELECT
+         MaLS,
+         MaThe,
+         MaKhu,
+         PhuongThuc,
+         KetQua,
+         LyDo,
          DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d %H:%i:%s') AS ThoiGianQuet,
          DATE_FORMAT(ThoiGianQuet, '%Y-%m-%d') AS NgayQuetThe,
          DATE_FORMAT(ThoiGianQuet, '%H:%i:%s') AS GioQuetThe
@@ -134,7 +212,7 @@ const LichSuTheModel = {
 
       if (deletedByAge > 0 || deletedByCap > 0) {
         console.log(
-          `[LichSuThe AutoCleanup] Da xoa ${deletedByAge} dong qua${retentionDays} ngay va ${deletedByCap} dong vuot nguong${maxRows}.`,
+          `[LichSuThe AutoCleanup] Da xoa ${deletedByAge} dong qua ${retentionDays} ngay va ${deletedByCap} dong vuot nguong ${maxRows}.`,
         );
       }
       return { deletedByAge, deletedByCap };

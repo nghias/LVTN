@@ -15,6 +15,9 @@ export interface KhuTroFormValues {
   maND: number;
   moTa: string;
   trangThai: KhuTroStatus;
+  gioKhoaCua?: string;
+  gioMoKhoaCua?: string;
+  batGioiNghiem?: boolean;
 }
 
 interface KhuTroFormProps {
@@ -31,6 +34,9 @@ interface KhuTroFormProps {
     MoTa: string;
     MaND: number;
     TrangThai?: KhuTroStatus;
+    GioKhoaCua: string | null;
+    GioMoKhoaCua: string | null;
+    BatGioiNghiem: boolean;
   }) => Promise<void>;
 }
 
@@ -51,6 +57,16 @@ export default function KhuTroForm({
   const [trangThai, setTrangThai] = useState<KhuTroStatus>(
     initialData?.trangThai || 'HoatDong'
   );
+  const [batGioiNghiem, setBatGioiNghiem] = useState<boolean>(
+    Boolean(initialData?.batGioiNghiem)
+  );
+  const [gioKhoaCua, setGioKhoaCua] = useState<string>(
+    initialData?.gioKhoaCua || ''
+  );
+  const [gioMoKhoaCua, setGioMoKhoaCua] = useState<string>(
+    initialData?.gioMoKhoaCua || ''
+  );
+  const [curfewError, setCurfewError] = useState<string>('');
 
   useEffect(() => {
     if (!initialData) return;
@@ -62,6 +78,15 @@ export default function KhuTroForm({
     }
     if (initialData.trangThai !== undefined) {
       setTrangThai(initialData.trangThai);
+    }
+    if (initialData.batGioiNghiem !== undefined) {
+      setBatGioiNghiem(Boolean(initialData.batGioiNghiem));
+    }
+    if (initialData.gioKhoaCua !== undefined) {
+      setGioKhoaCua(initialData.gioKhoaCua || '');
+    }
+    if (initialData.gioMoKhoaCua !== undefined) {
+      setGioMoKhoaCua(initialData.gioMoKhoaCua || '');
     }
   }, [initialData]);
 
@@ -93,12 +118,45 @@ export default function KhuTroForm({
   const { errors, validateField, validateAll } =
     useFormValidation<KhuTroFormValues>(rules);
 
+  const validateCurfew = (
+    enabled: boolean,
+    startTime: string,
+    endTime: string
+  ): string => {
+    const start = startTime.trim();
+    const end = endTime.trim();
+
+    if (enabled && (!start || !end)) {
+      return 'Vui lòng chọn đầy đủ giờ khóa cửa và giờ mở khóa cửa khi bật giờ giới nghiêm.';
+    }
+    if ((start && !end) || (!start && end)) {
+      return 'Vui lòng nhập đầy đủ cả hai mốc giờ khóa cửa và giờ mở khóa cửa.';
+    }
+    if (start && end && start === end) {
+      return 'Giờ khóa cửa và giờ mở khóa cửa không được trùng nhau.';
+    }
+    return '';
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const resolvedMaND = maND > 0 ? maND : quanLyList[0]?.MaND || 1;
-    if (!validateAll({ tenKhu, diaChi, maND: resolvedMaND, moTa, trangThai })) {
+    const baseValid = validateAll({
+      tenKhu,
+      diaChi,
+      maND: resolvedMaND,
+      moTa,
+      trangThai,
+    });
+    const cfErr = validateCurfew(batGioiNghiem, gioKhoaCua, gioMoKhoaCua);
+    setCurfewError(cfErr);
+
+    if (!baseValid || cfErr) {
       return;
     }
+
+    const cleanStart = gioKhoaCua.trim() || null;
+    const cleanEnd = gioMoKhoaCua.trim() || null;
 
     await onSubmit({
       TenKhu: tenKhu.trim(),
@@ -106,6 +164,9 @@ export default function KhuTroForm({
       MoTa: moTa.trim(),
       MaND: resolvedMaND,
       ...(canChangeStatus ? { TrangThai: trangThai } : {}),
+      GioKhoaCua: cleanStart,
+      GioMoKhoaCua: cleanEnd,
+      BatGioiNghiem: Boolean(batGioiNghiem && cleanStart && cleanEnd),
     });
   };
 
@@ -187,6 +248,67 @@ export default function KhuTroForm({
           </select>
         </FormField>
       )}
+
+      {/* Khối cài đặt khung giờ giới nghiêm (khóa / mở khóa cổng tự động) */}
+      <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <p className="text-sm font-bold text-slate-900">
+              Khung giờ giới nghiêm (Tự động khóa / mở khóa cổng)
+            </p>
+            <p className="text-xs text-slate-500">
+              Đúng giờ khóa, cửa tự đóng và chặn thẻ từ, mật khẩu, NFC cho đến giờ mở khóa.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={batGioiNghiem}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setBatGioiNghiem(checked);
+                if (checked && !gioKhoaCua && !gioMoKhoaCua) {
+                  setGioKhoaCua('00:00');
+                  setGioMoKhoaCua('06:00');
+                }
+                setCurfewError('');
+              }}
+              className="w-4 h-4 accent-teal-600 rounded cursor-pointer"
+            />
+            Bật giờ giới nghiêm
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <FormField label="Giờ khóa cửa (Bắt đầu giới nghiêm)">
+            <input
+              type="time"
+              value={gioKhoaCua}
+              onChange={(e) => {
+                setGioKhoaCua(e.target.value);
+                if (curfewError) setCurfewError('');
+              }}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+            />
+          </FormField>
+
+          <FormField label="Giờ mở khóa cửa (Hoạt động lại)">
+            <input
+              type="time"
+              value={gioMoKhoaCua}
+              onChange={(e) => {
+                setGioMoKhoaCua(e.target.value);
+                if (curfewError) setCurfewError('');
+              }}
+              className="w-full px-4 py-2.5 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+            />
+          </FormField>
+        </div>
+
+        {curfewError && (
+          <p className="text-xs font-medium text-red-600">{curfewError}</p>
+        )}
+      </div>
 
       <FormField
         label="Mô tả khu trọ"

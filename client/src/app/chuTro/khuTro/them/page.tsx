@@ -1,4 +1,3 @@
-// client/src/app/chuTro/khuTro/them/page.tsx
 'use client';
 
 import { useCallback, useEffect, useState } from 'react';
@@ -43,6 +42,9 @@ export default function ThemKhuTroPage() {
           initialData={{
             maND: quanLyList[0]?.MaND || 0,
             trangThai: 'HoatDong',
+            gioKhoaCua: '00:00',
+            gioMoKhoaCua: '06:00',
+            batGioiNghiem: false,
           }}
           quanLyList={quanLyList}
           canChangeManager

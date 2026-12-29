@@ -17,6 +17,16 @@ export type TrangThaiTheRaVao =
   | "BiKhoa"
   | "ThuHoi";
 
+export type PhuongThucRaVao =
+  | "RFID"
+  | "NFC"
+  | "PIN"
+  | "PIN_Offline"
+  | "RemoteWeb"
+  | string;
+
+export type KetQuaRaVao = "ThanhCong" | "ThatBai" | string;
+
 export interface TheRaVaoServiceError extends Error {
   httpStatus?: number;
   code?: string;
@@ -42,6 +52,7 @@ export interface TheRaVaoItem {
   TenPhong?: string | null;
   MaKhu?: number | null;
   TenKhu?: string | null;
+  ManagedKhuIds?: number[];
   VaiTroHienThi?: string;
 }
 
@@ -53,16 +64,20 @@ export interface NguoiChuaCoTheItem {
   TenPhong: string | null;
   MaKhu: number | null;
   TenKhu: string | null;
+  ManagedKhuIds?: number[];
   VaiTroHienThi: string;
 }
 
 export interface LichSuTheItem {
   MaLS: number;
-  MaThe: number;
+  MaThe: number | null;
+  PhuongThuc?: PhuongThucRaVao;
+  KetQua?: KetQuaRaVao;
+  LyDo?: string | null;
   ThoiGianQuet?: string;
   NgayQuetThe: string;
   GioQuetThe: string;
-  MaND?: number;
+  MaND?: number | null;
   HoTen: string;
   TenPhong?: string | null;
   MaKhu?: number | null;
@@ -175,6 +190,8 @@ export const theRaVaoService = {
       maKhu?: string;
       tuNgay?: string;
       denNgay?: string;
+      phuongThuc?: string;
+      ketQua?: string;
       keyword?: string;
     },
     options?: { silent?: boolean }
@@ -183,6 +200,8 @@ export const theRaVaoService = {
     if (params?.maKhu) qs.set("maKhu", params.maKhu);
     if (params?.tuNgay) qs.set("tuNgay", params.tuNgay);
     if (params?.denNgay) qs.set("denNgay", params.denNgay);
+    if (params?.phuongThuc) qs.set("phuongThuc", params.phuongThuc);
+    if (params?.ketQua) qs.set("ketQua", params.ketQua);
     if (params?.keyword) qs.set("keyword", params.keyword);
     const query = qs.toString() ? `?${qs.toString()}` : "";
     return request(`/lich-su${query}`, {
@@ -231,6 +250,7 @@ export const theRaVaoService = {
     mode: "NEW" | "REISSUE";
     maND?: number;
     maThe?: number;
+    maKhu?: number;
     ghiChu?: string;
   }) =>
     request("/phien-ghi/bat-dau", {

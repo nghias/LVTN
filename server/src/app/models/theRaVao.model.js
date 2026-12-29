@@ -2,6 +2,7 @@
 const db = require("../../database/db");
 
 const VALID_CARD_STATUSES = ["HoatDong", "BiKhoa", "ThuHoi", "ChoCapLai"];
+const USABLE_CARD_STATUSES = ["HoatDong", "BiKhoa", "ChoCapLai"];
 
 const SELECT_CARD_COLUMNS = `
   MaThe,
@@ -14,6 +15,9 @@ const SELECT_CARD_COLUMNS = `
 `;
 
 const TheRaVaoModel = {
+  VALID_CARD_STATUSES,
+  USABLE_CARD_STATUSES,
+
   async findAll(conn = db) {
     const [rows] = await conn.execute(
       `SELECT ${SELECT_CARD_COLUMNS}
@@ -54,6 +58,78 @@ const TheRaVaoModel = {
        ORDER BY MaThe DESC`,
       [Number(maND)],
     );
+    return rows;
+  },
+
+  // Chỉ lấy thẻ chưa bị ThuHoi (HoatDong / BiKhoa / ChoCapLai) của 1 người dùng
+  async findUsableByMaND(maND, conn = db) {
+    const [rows] = await conn.execute(
+      `SELECT ${SELECT_CARD_COLUMNS}
+       FROM TheRaVao
+       WHERE MaND = ?
+         AND TrangThai IN ('HoatDong', 'BiKhoa', 'ChoCapLai')
+       ORDER BY MaThe DESC`,
+      [Number(maND)],
+    );
+    return rows;
+  },
+
+  // Danh sách MaND hiện đang sở hữu thẻ chưa bị ThuHoi (dùng để lọc người chưa có thẻ)
+  async findUsersWithUsableCard(conn = db) {
+    const [rows] = await conn.execute(
+      `SELECT DISTINCT MaND
+       FROM TheRaVao
+       WHERE TrangThai IN ('HoatDong', 'BiKhoa', 'ChoCapLai')`,
+    );
+    return rows.map((r) => Number(r.MaND));
+  },
+
+  // Lấy danh sách Quản lý & Chủ trọ đang hoạt động chưa có thẻ khả dụng
+  async findActiveStaffWithoutUsableCard(
+    { maKhuIds = null, includeChuTro = false } = {},
+    conn = db,
+  ) {
+    const roles = includeChuTro ? ["ChuTro", "QuanLy"] : ["QuanLy"];
+    const rolePlaceholders = roles.map(() => "?").join(",");
+
+    let sql = `
+      SELECT
+        nd.MaND,
+        nd.Quyen,
+        tt.HoTen,
+        tt.SDT
+      FROM NguoiDung nd
+      LEFT JOIN ThongTinCaNhan tt ON nd.MaND = tt.MaND
+      WHERE nd.TrangThai = 'HoatDong'
+        AND nd.Quyen IN (${rolePlaceholders})
+        AND NOT EXISTS (
+          SELECT 1
+          FROM TheRaVao t
+          WHERE t.MaND = nd.MaND
+            AND t.TrangThai IN ('HoatDong', 'BiKhoa', 'ChoCapLai')
+        )
+    `;
+    const params = [...roles];
+
+    // Nếu không phải Chủ trọ (tức Quản lý gọi): chỉ lấy nhân sự phụ trách đúng phạm vi maKhuIds
+    if (!includeChuTro && Array.isArray(maKhuIds) && maKhuIds.length > 0) {
+      const cleanIds = maKhuIds
+        .map((id) => Number(id))
+        .filter((id) => Number.isInteger(id) && id > 0);
+      if (cleanIds.length === 0) return [];
+      sql += `
+        AND EXISTS (
+          SELECT 1
+          FROM KhuTro kt
+          WHERE kt.MaND = nd.MaND
+            AND kt.MaKhu IN (${cleanIds.map(() => "?").join(",")})
+        )
+      `;
+      params.push(...cleanIds);
+    }
+
+    sql += ` ORDER BY FIELD(nd.Quyen, 'ChuTro', 'QuanLy'), nd.MaND ASC`;
+    const [rows] = await conn.execute(sql, params);
     return rows;
   },
 
@@ -117,7 +193,8 @@ const TheRaVaoModel = {
     if (!VALID_CARD_STATUSES.includes(trangThai)) {
       throw new Error(`Trạng thái thẻ không hợp lệ: ${trangThai}`);
     }
-    const note = ghiChu !== null && ghiChu !== undefined ? String(ghiChu).trim() : "";
+    const note =
+      ghiChu !== null && ghiChu !== undefined ? String(ghiChu).trim() : "";
     const [result] = await conn.execute(
       `UPDATE TheRaVao
        SET TrangThai = ?,

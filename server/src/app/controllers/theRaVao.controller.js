@@ -117,7 +117,10 @@ const TheRaVaoController = {
           message: "Thông tin cơ sở không hợp lệ.",
         });
       }
-      const data = await TheRaVaoService.layLenhGhiThe(maKhu);
+      const data = await TheRaVaoService.layLenhGhiThe(maKhu, {
+        door: req.query?.door,
+        curfew: req.query?.curfew,
+      });
       return res.status(200).json(data);
     } catch (error) {
       logServerError("TheRaVaoController.iotLayLenhGhi", req, error);
@@ -167,6 +170,64 @@ const TheRaVaoController = {
         req,
         "TheRaVaoController.iotCanhBaoAnNinh",
         error,
+      );
+    }
+  },
+
+  async iotNhatKyOffline(req, res) {
+    try {
+      const data = await TheRaVaoService.ghiNhanNhatKyOffline(req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.iotNhatKyOffline",
+        error,
+      );
+    }
+  },
+
+  // === Điều khiển cổng & Khóa cứng (Chủ trọ / Quản lý) ===
+  async getTrangThaiCong(req, res) {
+    try {
+      const data = await TheRaVaoService.getTrangThaiCong(
+        req.user,
+        req.query || {},
+      );
+      return res.status(200).json({ success: true, data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.getTrangThaiCong",
+        error,
+      );
+    }
+  },
+
+  async dieuKhienCong(req, res) {
+    try {
+      const maKhu = Number(req.params.maKhu);
+      if (!Number.isInteger(maKhu) || maKhu <= 0) {
+        return res.status(400).json({
+          success: false,
+          message: "Thông tin cơ sở không hợp lệ.",
+        });
+      }
+      const data = await TheRaVaoService.dieuKhienCong(
+        req.user,
+        maKhu,
+        req.body || {},
+      );
+      return res.status(200).json({ success: true, ...data });
+    } catch (error) {
+      return handleServiceError(
+        res,
+        req,
+        "TheRaVaoController.dieuKhienCong",
+        error,
+        { maKhu: req.params.maKhu },
       );
     }
   },

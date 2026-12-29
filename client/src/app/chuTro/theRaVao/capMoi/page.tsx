@@ -1,7 +1,7 @@
 // client/src/app/chuTro/theRaVao/capMoi/page.tsx
 "use client";
 
-import React, { Suspense, useEffect, useState, useRef } from "react";
+import React, { Suspense, useEffect, useState, useRef, useMemo } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import ProtectedRoute from "@/components/common/ProtectedRoute";
 import QuanLyHeader from "@/components/layout/QuanLyHeader";
@@ -34,10 +34,12 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
     NguoiChuaCoTheItem[]
   >([]);
   const [selectedMaND, setSelectedMaND] = useState<string>("");
+  const [readerMaKhu, setReaderMaKhu] = useState<string>("");
   const [ghiChu, setGhiChu] = useState<string>("Cấp thẻ ra vào mới");
 
   const [submitting, setSubmitting] = useState<boolean>(false);
   const [sessionId, setSessionId] = useState<string>("");
+  const [sessionKhuName, setSessionKhuName] = useState<string>("");
   const [sessionState, setSessionState] = useState<PhienGhiStatus | null>(null);
   const activeSessionRef = useRef<string>("");
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -74,6 +76,58 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMaKhu]);
 
+  const selectedPerson = useMemo(
+    () => dsNguoiChuaCoThe.find((u) => String(u.MaND) === selectedMaND) || null,
+    [dsNguoiChuaCoThe, selectedMaND]
+  );
+
+  // Danh sách đầu đọc RC522 hợp lệ cho người đang chọn
+  const availableReaders = useMemo(() => {
+    if (!selectedPerson || khuTroList.length === 0) return [];
+    const isStaff =
+      selectedPerson.VaiTroHienThi === "Chủ trọ" ||
+      selectedPerson.VaiTroHienThi.startsWith("Quản lý");
+
+    if (!isStaff) {
+      return khuTroList.filter(
+        (k) => Number(k.MaKhu) === Number(selectedPerson.MaKhu)
+      );
+    }
+
+    const managed = selectedPerson.ManagedKhuIds || [];
+    if (selectedPerson.VaiTroHienThi === "Chủ trọ" || managed.length === 0) {
+      return khuTroList;
+    }
+    const filtered = khuTroList.filter((k) => managed.includes(Number(k.MaKhu)));
+    return filtered.length > 0 ? filtered : khuTroList;
+  }, [selectedPerson, khuTroList]);
+
+  useEffect(() => {
+    if (!selectedPerson) {
+      setReaderMaKhu("");
+      return;
+    }
+    if (
+      selectedMaKhu &&
+      availableReaders.some((k) => String(k.MaKhu) === selectedMaKhu)
+    ) {
+      setReaderMaKhu(selectedMaKhu);
+      return;
+    }
+    if (
+      selectedPerson.MaKhu &&
+      availableReaders.some(
+        (k) => Number(k.MaKhu) === Number(selectedPerson.MaKhu)
+      )
+    ) {
+      setReaderMaKhu(String(selectedPerson.MaKhu));
+      return;
+    }
+    setReaderMaKhu(
+      availableReaders[0] ? String(availableReaders[0].MaKhu) : ""
+    );
+  }, [selectedPerson, selectedMaKhu, availableReaders]);
+
   useEffect(() => {
     const cancelIfWaiting = () => {
       if (activeSessionRef.current) {
@@ -106,6 +160,7 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
       await theRaVaoService.huyPhienGhi(sid).catch(() => {});
     }
     setSessionId("");
+    setSessionKhuName("");
     setSessionState(null);
   };
 
@@ -120,14 +175,17 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
       setSubmitting(true);
       stopPolling();
 
+      const resolvedReaderId = readerMaKhu ? Number(readerMaKhu) : undefined;
       const res = await theRaVaoService.batDauPhienGhi({
         mode: "NEW",
         maND: Number(selectedMaND),
+        ...(resolvedReaderId ? { maKhu: resolvedReaderId } : {}),
         ghiChu,
       });
 
       const sid: string = res.sessionId;
       setSessionId(sid);
+      setSessionKhuName(res.tenKhu || selectedPerson?.TenKhu || "");
       activeSessionRef.current = sid;
       setSessionState({
         sessionId: sid,
@@ -167,9 +225,6 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
     }
   };
 
-  const selectedPerson = dsNguoiChuaCoThe.find(
-    (u) => String(u.MaND) === selectedMaND
-  );
   const isWaiting = sessionState?.status === "WAITING";
   const isSuccess = sessionState?.status === "SUCCESS";
 
@@ -193,7 +248,7 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
             Cấp Thẻ Ra Vào Mới
           </h1>
           <p className="text-xs text-slate-500 mt-1">
-            Chỉ hiển thị những người dùng chưa có thẻ trên hệ thống (mỗi người chỉ được cấp 1 thẻ duy nhất).
+            Hiển thị Chủ trọ, Quản lý cơ sở và Khách thuê đang hoạt động chưa có thẻ khả dụng trên hệ thống.
           </p>
         </div>
 
@@ -222,7 +277,7 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
 
             <div>
               <label className="block text-xs font-bold text-slate-700 mb-1.5">
-                Chọn người được cấp thẻ (Chỉ người chưa có thẻ)
+                Chọn người được cấp thẻ (Quản lý, Chủ trọ &amp; Khách thuê chưa có thẻ)
               </label>
               {loading ? (
                 <p className="text-xs text-slate-500">Đang tải danh sách...</p>
@@ -240,13 +295,36 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
                 >
                   {dsNguoiChuaCoThe.map((u) => (
                     <option key={u.MaND} value={u.MaND}>
-                      {u.HoTen} — {u.TenPhong || u.VaiTroHienThi} (
-                      {u.TenKhu || "—"})
+                      [{u.VaiTroHienThi}] {u.HoTen}
+                      {u.TenPhong && u.TenPhong !== u.VaiTroHienThi
+                        ? ` — ${u.TenPhong}`
+                        : ""}{" "}
+                      ({u.TenKhu || "—"})
                     </option>
                   ))}
                 </select>
               )}
             </div>
+
+            {selectedPerson && availableReaders.length > 1 && (
+              <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1.5">
+                  Chọn đầu đọc RC522 để ghi phôi thẻ
+                </label>
+                <select
+                  value={readerMaKhu}
+                  disabled={isWaiting || isSuccess}
+                  onChange={(e) => setReaderMaKhu(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-teal-300 bg-white text-xs font-bold disabled:opacity-60"
+                >
+                  {availableReaders.map((k) => (
+                    <option key={k.MaKhu} value={k.MaKhu}>
+                      Đầu đọc cổng: {k.TenKhu}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {selectedPerson && (
@@ -261,12 +339,12 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
                 </p>
                 <p className="text-xs text-slate-600">
                   Vai trò:{" "}
-                  <b className="text-slate-900">
+                  <span className="px-2 py-0.5 rounded-full bg-teal-50 text-teal-800 border border-teal-200 font-bold">
                     {selectedPerson.VaiTroHienThi}
-                  </b>
+                  </span>
                 </p>
                 <p className="text-xs text-slate-600">
-                  Phòng:{" "}
+                  Phòng / Vị trí:{" "}
                   <b className="text-slate-900">
                     {selectedPerson.TenPhong || "—"}
                   </b>
@@ -342,7 +420,8 @@ function CapTheMoiContent({ user }: { user: UserProfile }) {
               {isWaiting && (
                 <>
                   <p className="text-sm font-bold animate-pulse">
-                    Đang chờ đặt phôi thẻ trắng lên đầu đọc RC522... (Còn{" "}
+                    Đang chờ đặt phôi thẻ trắng lên đầu đọc RC522
+                    {sessionKhuName ? ` (${sessionKhuName})` : ""}... (Còn{" "}
                     {sessionState.remainingSec} giây)
                   </p>
                   <p className="text-xs">

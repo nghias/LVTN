@@ -11,7 +11,9 @@ import {
   theRaVaoService,
   TheRaVaoItem,
   PhienGhiStatus,
+  KhuTroSimple,
 } from "@/services/theRaVao.service";
+import { KhuTroService } from "@/services/khuTro.service";
 
 const CARD_STATUS_META: Record<
   string,
@@ -48,9 +50,12 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
 
   const [loading, setLoading] = useState<boolean>(true);
   const [cardInfo, setCardInfo] = useState<TheRaVaoItem | null>(null);
+  const [khuTroList, setKhuTroList] = useState<KhuTroSimple[]>([]);
+  const [readerMaKhu, setReaderMaKhu] = useState<string>("");
   const [ghiChu, setGhiChu] = useState<string>("Cấp lại thẻ do mất/quên thẻ");
 
   const [submitting, setSubmitting] = useState<boolean>(false);
+  const [sessionKhuName, setSessionKhuName] = useState<string>("");
   const [sessionState, setSessionState] = useState<PhienGhiStatus | null>(null);
   const activeSessionRef = useRef<string>("");
   const pollTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -67,9 +72,22 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
     const loadDetail = async () => {
       try {
         setLoading(true);
-        const res = await theRaVaoService.getChiTietThe(maThe);
+        const [res, khuRes] = await Promise.all([
+          theRaVaoService.getChiTietThe(maThe),
+          KhuTroService.getList({ trangThai: "HoatDong" }).catch(() => null),
+        ]);
+
+        if (khuRes?.data) {
+          setKhuTroList(
+            khuRes.data.map((k) => ({ MaKhu: k.MaKhu, TenKhu: k.TenKhu }))
+          );
+        }
+
         if (res.success && res.data) {
           setCardInfo(res.data);
+          if (res.data.MaKhu) {
+            setReaderMaKhu(String(res.data.MaKhu));
+          }
           if (res.data.TrangThai === "ChoCapLai" && res.data.GhiChu) {
             setGhiChu(`Cấp lại theo yêu cầu: ${res.data.GhiChu}`);
           }
@@ -116,6 +134,7 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
       activeSessionRef.current = "";
       await theRaVaoService.huyPhienGhi(sid).catch(() => {});
     }
+    setSessionKhuName("");
     setSessionState(null);
   };
 
@@ -127,13 +146,16 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
       setSubmitting(true);
       stopPolling();
 
+      const resolvedReaderId = readerMaKhu ? Number(readerMaKhu) : undefined;
       const res = await theRaVaoService.batDauPhienGhi({
         mode: "REISSUE",
         maThe: cardInfo.MaThe,
+        ...(resolvedReaderId ? { maKhu: resolvedReaderId } : {}),
         ghiChu,
       });
 
       const sid: string = res.sessionId;
+      setSessionKhuName(res.tenKhu || cardInfo.TenKhu || "");
       activeSessionRef.current = sid;
       setSessionState({
         sessionId: sid,
@@ -185,6 +207,10 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
 
   const isWaiting = sessionState?.status === "WAITING";
   const isSuccess = sessionState?.status === "SUCCESS";
+  const isStaffCard =
+    cardInfo?.VaiTroHienThi === "Chủ trọ" ||
+    Boolean(cardInfo?.VaiTroHienThi?.startsWith("Quản lý"));
+
   const statusMeta = cardInfo
     ? CARD_STATUS_META[cardInfo.TrangThai] || {
         label: cardInfo.TrangThai,
@@ -290,6 +316,27 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                     Đang hoạt động
                   </span>
                 </p>
+
+                {isStaffCard && khuTroList.length > 1 && (
+                  <div className="pt-1">
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Chọn đầu đọc RC522 để ghi thẻ
+                    </label>
+                    <select
+                      value={readerMaKhu}
+                      disabled={isWaiting || isSuccess}
+                      onChange={(e) => setReaderMaKhu(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-teal-300 bg-white text-xs font-bold disabled:opacity-60"
+                    >
+                      {khuTroList.map((k) => (
+                        <option key={k.MaKhu} value={k.MaKhu}>
+                          Đầu đọc cổng: {k.TenKhu}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 <div className="pt-1">
                   <label className="block text-xs font-bold text-slate-700 mb-1">
                     Ghi chú cấp lại
@@ -319,8 +366,9 @@ function CapLaiTheContent({ user }: { user: UserProfile }) {
                 {isWaiting && (
                   <>
                     <p className="text-sm font-bold animate-pulse">
-                      Đang chờ đặt phôi thẻ lên đầu đọc RC522 ({cardInfo.TenKhu}
-                      )... (Còn {sessionState.remainingSec} giây)
+                      Đang chờ đặt phôi thẻ lên đầu đọc RC522 (
+                      {sessionKhuName || cardInfo.TenKhu})... (Còn{" "}
+                      {sessionState.remainingSec} giây)
                     </p>
                     <p className="text-xs">
                       Đặt phôi thẻ trắng mới (hoặc nạp lại mã lên thẻ cũ) vào đầu đọc. Hệ thống sẽ mã hóa và cập nhật trực tiếp khi ghi hoàn tất.

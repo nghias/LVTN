@@ -11,7 +11,13 @@ import {
   KhuTroService,
   SafeDeleteConflictError,
 } from '@/services/khuTro.service';
-import { KhuTroItem, KhuTroStatus } from '@/types/phongTro.type';
+import {
+  DoorLiveState,
+  GateControlAction,
+  GateStatusItem,
+  KhuTroItem,
+  KhuTroStatus,
+} from '@/types/phongTro.type';
 import {
   generateDoorNfcCode,
   readNfcDoorTag,
@@ -20,21 +26,55 @@ import {
 
 type StatusFilter = 'ALL' | KhuTroStatus;
 
+function renderDoorLiveLabel(state?: DoorLiveState) {
+  switch (state) {
+    case 'OPEN':
+      return 'Cửa đang mở';
+    case 'OPEN_HOLD':
+      return 'Đang mở giữ sự cố';
+    case 'OPENING':
+      return 'Đang xoay mở...';
+    case 'CLOSING':
+      return 'Đang xoay đóng...';
+    case 'CLOSED':
+      return 'Cửa đang đóng';
+    default:
+      return 'Chưa có tín hiệu';
+  }
+}
+
 export default function QuanLyKhuTroPage() {
   const { showSuccess, showError, showConfirm } = useAlertModal();
 
-  // Bộ lọc lưu tự động theo phiên làm việc
   const [statusFilter, setStatusFilter, isReady] =
     useSessionState<StatusFilter>('statusFilter', 'ALL');
   const [keyword, setKeyword] = useSessionState<string>('keyword', '');
 
   const [khuTroList, setKhuTroList] = useState<KhuTroItem[]>([]);
+  const [gateStatusMap, setGateStatusMap] = useState<
+    Record<number, GateStatusItem>
+  >({});
   const [loading, setLoading] = useState<boolean>(true);
 
   const [editingPassMaKhu, setEditingPassMaKhu] = useState<number | null>(null);
   const [newPassword, setNewPassword] = useState<string>('');
   const [savingPass, setSavingPass] = useState<boolean>(false);
 
+  const [editingCurfewMaKhu, setEditingCurfewMaKhu] = useState<number | null>(
+    null
+  );
+  const [curfewForm, setCurfewForm] = useState<{
+    enabled: boolean;
+    gioKhoaCua: string;
+    gioMoKhoaCua: string;
+  }>({
+    enabled: false,
+    gioKhoaCua: '00:00',
+    gioMoKhoaCua: '06:00',
+  });
+  const [savingCurfew, setSavingCurfew] = useState<boolean>(false);
+
+  const [gateBusyKey, setGateBusyKey] = useState<string>('');
   const [nfcWorkingKey, setNfcWorkingKey] = useState<string>('');
   const [togglingStatusId, setTogglingStatusId] = useState<number | null>(null);
 
@@ -43,11 +83,34 @@ export default function QuanLyKhuTroPage() {
     message: string;
   } | null>(null);
 
+  const fetchGateStatuses = useCallback(async () => {
+    try {
+      const res = await KhuTroService.getTrangThaiCong();
+      const map: Record<number, GateStatusItem> = {};
+      for (const item of res.data || []) {
+        map[item.MaKhu] = item;
+      }
+      setGateStatusMap(map);
+    } catch {
+      // Bỏ qua lỗi poll nền để tránh làm phiền người dùng
+    }
+  }, []);
+
   const fetchKhuTroList = useCallback(async () => {
     try {
       setLoading(true);
-      const res = await KhuTroService.getList({ trangThai: statusFilter });
-      setKhuTroList(res.data || []);
+      const [listRes, gateRes] = await Promise.all([
+        KhuTroService.getList({ trangThai: statusFilter }),
+        KhuTroService.getTrangThaiCong().catch(() => null),
+      ]);
+      setKhuTroList(listRes.data || []);
+      if (gateRes?.data) {
+        const map: Record<number, GateStatusItem> = {};
+        for (const item of gateRes.data) {
+          map[item.MaKhu] = item;
+        }
+        setGateStatusMap(map);
+      }
     } catch (err: unknown) {
       if (err instanceof Error) showError(err.message);
     } finally {
@@ -59,8 +122,18 @@ export default function QuanLyKhuTroPage() {
     if (!isReady) return;
     setEditingPassMaKhu(null);
     setNewPassword('');
+    setEditingCurfewMaKhu(null);
     fetchKhuTroList();
   }, [isReady, fetchKhuTroList]);
+
+  // Đồng bộ trạng thái cổng ESP32 thực tế mỗi 5 giây
+  useEffect(() => {
+    if (!isReady) return;
+    const timer = setInterval(() => {
+      fetchGateStatuses();
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isReady, fetchGateStatuses]);
 
   const filteredList = khuTroList.filter((k) => {
     if (!keyword.trim()) return true;
@@ -71,6 +144,102 @@ export default function QuanLyKhuTroPage() {
       (k.TenQuanLy || '').toLowerCase().includes(kw)
     );
   });
+
+  const executeGateControl = async (
+    khu: KhuTroItem,
+    action: GateControlAction,
+    lyDo?: string
+  ) => {
+    const key = `${khu.MaKhu}-${action}`;
+    try {
+      setGateBusyKey(key);
+      const res = await KhuTroService.dieuKhienCong(khu.MaKhu, {
+        action,
+        lyDo,
+      });
+      showSuccess(res.message);
+      await fetchGateStatuses();
+      setKhuTroList((prev) =>
+        prev.map((item) =>
+          item.MaKhu === khu.MaKhu
+            ? { ...item, TrangThaiCong: res.trangThaiCong }
+            : item
+        )
+      );
+    } catch (err: unknown) {
+      if (err instanceof Error) showError(err.message);
+    } finally {
+      setGateBusyKey('');
+    }
+  };
+
+  const handleGateActionClick = (
+    khu: KhuTroItem,
+    action: GateControlAction
+  ) => {
+    if (action === 'LOCK') {
+      showConfirm(
+        `Bật KHÓA CỨNG cổng "${khu.TenKhu}" ngay lập tức? Cửa sẽ đóng ngay và toàn bộ thẻ từ RFID, mật khẩu bàn phím (kể cả Offline) và NFC sẽ bị vô hiệu hóa cho đến khi Quản lý hoặc Chủ trọ gỡ khóa.`,
+        'Xác nhận khóa cứng cổng khẩn cấp',
+        () => executeGateControl(khu, 'LOCK', 'Khóa cứng khẩn cấp từ quản lý cơ sở')
+      );
+      return;
+    }
+
+    if (action === 'OPEN_HOLD') {
+      showConfirm(
+        `Bật chế độ MỞ GIỮ CỬA liên tục cho "${khu.TenKhu}"? Cửa sẽ giữ mở không tự đóng cho đến khi bạn bấm Đóng cửa hoặc Tắt mở giữ.`,
+        'Xác nhận mở giữ cửa sự cố',
+        () => executeGateControl(khu, 'OPEN_HOLD', 'Mở giữ cửa xử lý sự cố')
+      );
+      return;
+    }
+
+    executeGateControl(khu, action);
+  };
+
+  const handleOpenCurfewEditor = (khu: KhuTroItem, live?: GateStatusItem) => {
+    setEditingCurfewMaKhu(khu.MaKhu);
+    setCurfewForm({
+      enabled: Boolean(live?.BatGioiNghiem ?? khu.BatGioiNghiem),
+      gioKhoaCua: live?.GioKhoaCua || khu.GioKhoaCua || '00:00',
+      gioMoKhoaCua: live?.GioMoKhoaCua || khu.GioMoKhoaCua || '06:00',
+    });
+  };
+
+  const handleSaveCurfew = async (maKhu: number) => {
+    const start = curfewForm.gioKhoaCua.trim();
+    const end = curfewForm.gioMoKhoaCua.trim();
+
+    if (curfewForm.enabled && (!start || !end)) {
+      showError('Vui lòng nhập đầy đủ giờ khóa cửa và giờ mở khóa cửa.');
+      return;
+    }
+    if ((start && !end) || (!start && end)) {
+      showError('Vui lòng chọn đủ cả hai mốc giờ khóa cửa và giờ mở khóa cửa.');
+      return;
+    }
+    if (start && end && start === end) {
+      showError('Giờ khóa cửa và giờ mở khóa cửa không được trùng nhau.');
+      return;
+    }
+
+    try {
+      setSavingCurfew(true);
+      const res = await KhuTroService.updateGioDongMoCua(maKhu, {
+        GioKhoaCua: start || null,
+        GioMoKhoaCua: end || null,
+        BatGioiNghiem: Boolean(curfewForm.enabled && start && end),
+      });
+      showSuccess(res.message || 'Đã cập nhật khung giờ khóa/mở khóa cửa!');
+      setEditingCurfewMaKhu(null);
+      fetchKhuTroList();
+    } catch (err: unknown) {
+      if (err instanceof Error) showError(err.message);
+    } finally {
+      setSavingCurfew(false);
+    }
+  };
 
   const handleUpdateTrangThai = async (
     khu: KhuTroItem,
@@ -198,7 +367,7 @@ export default function QuanLyKhuTroPage() {
                   Quản Lý Cơ Sở (Khu Trọ)
                 </h1>
                 <p className="text-xs text-slate-500 mt-1">
-                  Quản lý thông tin cơ sở, trạng thái hoạt động, mật khẩu mở cửa và thẻ NFC gắn cổng
+                  Quản lý thông tin cơ sở, điều khiển đóng/mở/khóa cứng cổng, giờ giới nghiêm, mật khẩu và thẻ NFC
                 </p>
               </div>
 
@@ -265,19 +434,37 @@ export default function QuanLyKhuTroPage() {
             ) : (
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                 {filteredList.map((khu) => {
+                  const live = gateStatusMap[khu.MaKhu];
                   const isPaused = khu.TrangThai === 'NgungHoatDong';
                   const isEditingPass = editingPassMaKhu === khu.MaKhu;
+                  const isEditingCurfew = editingCurfewMaKhu === khu.MaKhu;
                   const isWriting = nfcWorkingKey === `WRITE-${khu.MaKhu}`;
                   const isReading = nfcWorkingKey === `READ-${khu.MaKhu}`;
                   const isToggling = togglingStatusId === khu.MaKhu;
+
+                  const gateMode = live?.TrangThaiCong || khu.TrangThaiCong || 'NORMAL';
+                  const isHardLocked = gateMode === 'LOCKED';
+                  const isOpenHold = gateMode === 'OPEN_HOLD';
+                  const curfewEnabled = Boolean(
+                    live?.BatGioiNghiem ?? khu.BatGioiNghiem
+                  );
+                  const curfewActive = Boolean(
+                    live?.DangTrongGioGioiNghiem ?? khu.DangTrongGioGioiNghiem
+                  );
+                  const gioKhoa = live?.GioKhoaCua || khu.GioKhoaCua || null;
+                  const gioMoKhoa =
+                    live?.GioMoKhoaCua || khu.GioMoKhoaCua || null;
+                  const isGateBusy = gateBusyKey.startsWith(`${khu.MaKhu}-`);
 
                   return (
                     <div
                       key={khu.MaKhu}
                       className={`rounded-2xl border shadow-xs p-5 space-y-4 flex flex-col justify-between ${
-                        isPaused
-                          ? 'bg-slate-50 border-amber-200'
-                          : 'bg-white border-slate-200'
+                        isHardLocked
+                          ? 'bg-red-50/30 border-red-300'
+                          : isPaused
+                            ? 'bg-slate-50 border-amber-200'
+                            : 'bg-white border-slate-200'
                       }`}
                     >
                       <div className="space-y-2">
@@ -357,7 +544,254 @@ export default function QuanLyKhuTroPage() {
                         )}
                       </div>
 
-                      {/* Khối 1: Mật khẩu mở cửa (Keypad) */}
+                      {/* Khối 1: Điều khiển cổng từ xa & Khóa cứng khẩn cấp */}
+                      <div
+                        className={`p-3.5 rounded-xl border space-y-3 ${
+                          isHardLocked
+                            ? 'bg-red-50 border-red-200'
+                            : isOpenHold
+                              ? 'bg-amber-50 border-amber-200'
+                              : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="space-y-0.5">
+                            <p className="text-xs font-bold text-slate-900">
+                              Điều khiển cổng ra vào (IoT)
+                            </p>
+                            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                              <span
+                                className={`inline-flex items-center gap-1 font-semibold ${
+                                  live?.ThietBiOnline
+                                    ? 'text-emerald-700'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                <span
+                                  className={`w-2 h-2 rounded-full ${
+                                    live?.ThietBiOnline
+                                      ? 'bg-emerald-500'
+                                      : 'bg-slate-400'
+                                  }`}
+                                />
+                                {live?.ThietBiOnline
+                                  ? `ESP32 Online · ${renderDoorLiveLabel(live.TrangThaiCuaThucTe)}`
+                                  : 'Thiết bị đang ngoại tuyến'}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {isHardLocked && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-red-600 text-white">
+                                ĐANG KHÓA CỨNG
+                              </span>
+                            )}
+                            {isOpenHold && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500 text-white">
+                                MỞ GIỮ SỰ CỐ
+                              </span>
+                            )}
+                            {curfewActive && !isHardLocked && (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800">
+                                Đang giờ giới nghiêm
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                          <button
+                            type="button"
+                            disabled={isGateBusy}
+                            onClick={() => handleGateActionClick(khu, 'OPEN')}
+                            className="px-3 py-2 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                          >
+                            {gateBusyKey === `${khu.MaKhu}-OPEN`
+                              ? 'Đang mở...'
+                              : isHardLocked || curfewActive
+                                ? 'Mở đặc cách'
+                                : 'Mở cửa'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={isGateBusy}
+                            onClick={() => handleGateActionClick(khu, 'CLOSE')}
+                            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                          >
+                            {gateBusyKey === `${khu.MaKhu}-CLOSE`
+                              ? 'Đang đóng...'
+                              : 'Đóng cửa'}
+                          </button>
+
+                          {isHardLocked ? (
+                            <button
+                              type="button"
+                              disabled={isGateBusy}
+                              onClick={() =>
+                                handleGateActionClick(khu, 'UNLOCK')
+                              }
+                              className="px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                            >
+                              {gateBusyKey === `${khu.MaKhu}-UNLOCK`
+                                ? 'Đang gỡ...'
+                                : 'Gỡ khóa cứng'}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isGateBusy}
+                              onClick={() => handleGateActionClick(khu, 'LOCK')}
+                              className="px-3 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                            >
+                              {gateBusyKey === `${khu.MaKhu}-LOCK`
+                                ? 'Đang khóa...'
+                                : 'Khóa cứng'}
+                            </button>
+                          )}
+
+                          {isOpenHold ? (
+                            <button
+                              type="button"
+                              disabled={isGateBusy}
+                              onClick={() =>
+                                handleGateActionClick(khu, 'CLOSE')
+                              }
+                              className="px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                            >
+                              Tắt mở giữ
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isGateBusy}
+                              onClick={() =>
+                                handleGateActionClick(khu, 'OPEN_HOLD')
+                              }
+                              className="px-3 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold transition cursor-pointer disabled:opacity-60"
+                            >
+                              Mở giữ sự cố
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Khối 2: Khung giờ khóa / mở khóa cửa (Giờ giới nghiêm) */}
+                      <div className="p-3.5 rounded-xl bg-indigo-50/50 border border-indigo-200 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div>
+                            <p className="text-xs font-bold text-slate-900">
+                              Giờ khóa / mở khóa cửa (Giới nghiêm)
+                            </p>
+                            <p className="text-[11px] text-slate-600 mt-0.5">
+                              {curfewEnabled && gioKhoa && gioMoKhoa ? (
+                                <>
+                                  Đang bật:{' '}
+                                  <span className="font-mono font-bold text-indigo-900">
+                                    Khóa {gioKhoa} → Mở lại {gioMoKhoa}
+                                  </span>
+                                </>
+                              ) : gioKhoa && gioMoKhoa ? (
+                                <>
+                                  Đang tắt (Khung lưu sẵn:{' '}
+                                  <span className="font-mono font-semibold">
+                                    {gioKhoa} – {gioMoKhoa}
+                                  </span>
+                                  )
+                                </>
+                              ) : (
+                                'Chưa thiết lập khung giờ giới nghiêm'
+                              )}
+                            </p>
+                          </div>
+
+                          {!isEditingCurfew && (
+                            <button
+                              type="button"
+                              onClick={() => handleOpenCurfewEditor(khu, live)}
+                              className="px-3 py-1.5 rounded-lg bg-white hover:bg-slate-100 border border-slate-300 text-xs font-bold text-slate-800 cursor-pointer"
+                            >
+                              Cài đặt giờ
+                            </button>
+                          )}
+                        </div>
+
+                        {isEditingCurfew && (
+                          <div className="pt-2.5 border-t border-indigo-200 space-y-2.5">
+                            <label className="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={curfewForm.enabled}
+                                onChange={(e) =>
+                                  setCurfewForm((prev) => ({
+                                    ...prev,
+                                    enabled: e.target.checked,
+                                  }))
+                                }
+                                className="w-4 h-4 accent-indigo-600 cursor-pointer"
+                              />
+                              Tự động đóng cửa & chặn mở cổng trong khung giờ này
+                            </label>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Giờ khóa cửa
+                                </label>
+                                <input
+                                  type="time"
+                                  value={curfewForm.gioKhoaCua}
+                                  onChange={(e) =>
+                                    setCurfewForm((prev) => ({
+                                      ...prev,
+                                      gioKhoaCua: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                                />
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                                  Giờ mở khóa cửa
+                                </label>
+                                <input
+                                  type="time"
+                                  value={curfewForm.gioMoKhoaCua}
+                                  onChange={(e) =>
+                                    setCurfewForm((prev) => ({
+                                      ...prev,
+                                      gioMoKhoaCua: e.target.value,
+                                    }))
+                                  }
+                                  className="w-full px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-mono focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
+                                />
+                              </div>
+                            </div>
+
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => setEditingCurfewMaKhu(null)}
+                                className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600 text-xs font-bold cursor-pointer"
+                              >
+                                Hủy
+                              </button>
+                              <button
+                                type="button"
+                                disabled={savingCurfew}
+                                onClick={() => handleSaveCurfew(khu.MaKhu)}
+                                className="px-3.5 py-1.5 rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold disabled:opacity-60 cursor-pointer"
+                              >
+                                {savingCurfew ? 'Đang lưu...' : 'Lưu khung giờ'}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Khối 3: Mật khẩu mở cửa (Keypad) */}
                       <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
                           <div>
@@ -428,7 +862,7 @@ export default function QuanLyKhuTroPage() {
                         )}
                       </div>
 
-                      {/* Khối 2: Thẻ NFC gắn cổng */}
+                      {/* Khối 4: Thẻ NFC gắn cổng */}
                       <div className="p-3.5 rounded-xl bg-teal-50/50 border border-teal-200 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs font-bold text-slate-900">

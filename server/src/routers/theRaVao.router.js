@@ -14,7 +14,7 @@ const verifyDeviceKey = (req, res, next) => {
   next();
 };
 
-// 1. Nhóm API cho ESP32 (Giữ nguyên 100% endpoint phần cứng)
+// 1. Nhóm API cho ESP32 (Giữ nguyên 100% endpoint cũ + bổ sung nhat-ky-offline)
 router.post("/iot/quet-the", verifyDeviceKey, TheRaVaoController.iotQuetThe);
 router.get("/iot/lenh-ghi", verifyDeviceKey, TheRaVaoController.iotLayLenhGhi);
 router.post(
@@ -31,6 +31,11 @@ router.post(
   "/iot/canh-bao",
   verifyDeviceKey,
   TheRaVaoController.iotCanhBaoAnNinh,
+);
+router.post(
+  "/iot/nhat-ky-offline",
+  verifyDeviceKey,
+  TheRaVaoController.iotNhatKyOffline,
 );
 
 // 2. Nhóm API mở cổng bằng NFC trên điện thoại
@@ -55,7 +60,21 @@ router.post(
   TheRaVaoController.yeuCauCapLai,
 );
 
-// 4. Nhóm API cho Chủ trọ & Quản lý
+// 4. Nhóm API điều khiển cổng & khóa cứng cho Chủ trọ & Quản lý
+router.get(
+  "/cong/trang-thai",
+  verifyToken,
+  authorizeRoles("ChuTro", "QuanLy"),
+  TheRaVaoController.getTrangThaiCong,
+);
+router.post(
+  "/cong/:maKhu/dieu-khien",
+  verifyToken,
+  authorizeRoles("ChuTro", "QuanLy"),
+  TheRaVaoController.dieuKhienCong,
+);
+
+// 5. Nhóm API quản lý thẻ & lịch sử cho Chủ trọ & Quản lý
 router.get(
   "/lich-su",
   verifyToken,

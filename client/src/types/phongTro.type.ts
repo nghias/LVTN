@@ -7,6 +7,21 @@ export type CachTinhDichVu = 'TheoPhong' | 'TheoNguoi' | 'TheoSoLuong';
 export type TrangThaiDichVu = 'DangApDung' | 'NgungApDung';
 export type PhamViApDung = 'ToanHeThong' | 'RiengCoSo';
 
+export type GateMode = 'NORMAL' | 'LOCKED' | 'OPEN_HOLD';
+export type GateControlAction =
+  | 'OPEN'
+  | 'CLOSE'
+  | 'LOCK'
+  | 'UNLOCK'
+  | 'OPEN_HOLD';
+export type DoorLiveState =
+  | 'CLOSED'
+  | 'OPEN'
+  | 'OPEN_HOLD'
+  | 'OPENING'
+  | 'CLOSING'
+  | 'UNKNOWN';
+
 export interface SafeDeleteConflictDetails {
   code?: 'REFERENTIAL_CONFLICT' | 'LAST_GLOBAL_PRICE' | string;
   suggestedTrangThai?: string;
@@ -30,6 +45,20 @@ export class SafeDeleteConflictError extends Error {
   }
 }
 
+export interface GateStatusItem {
+  MaKhu: number;
+  TenKhu: string;
+  TrangThai: KhuTroStatus;
+  TrangThaiCong: GateMode;
+  GioKhoaCua: string | null;
+  GioMoKhoaCua: string | null;
+  BatGioiNghiem: boolean;
+  DangTrongGioGioiNghiem: boolean;
+  ThietBiOnline: boolean;
+  TrangThaiCuaThucTe: DoorLiveState;
+  LanDongBoCuoi: string | null;
+}
+
 export interface KhuTroItem {
   MaKhu: number;
   MaND: number;
@@ -37,6 +66,11 @@ export interface KhuTroItem {
   MoTa: string;
   DiaChi: string;
   TrangThai: KhuTroStatus;
+  GioKhoaCua?: string | null;
+  GioMoKhoaCua?: string | null;
+  BatGioiNghiem?: boolean;
+  TrangThaiCong?: GateMode;
+  DangTrongGioGioiNghiem?: boolean;
   DaCoMatKhau: boolean;
   DaGanTheNFC: boolean;
   TenQuanLy: string;
@@ -53,6 +87,9 @@ export interface KhuTroCreatePayload {
   MoTa?: string;
   MatKhau?: string;
   MaMoCua?: string;
+  GioKhoaCua?: string | null;
+  GioMoKhoaCua?: string | null;
+  BatGioiNghiem?: boolean;
   TrangThai?: KhuTroStatus;
 }
 
@@ -61,6 +98,9 @@ export interface KhuTroUpdatePayload {
   TenKhu: string;
   DiaChi: string;
   MoTa?: string;
+  GioKhoaCua?: string | null;
+  GioMoKhoaCua?: string | null;
+  BatGioiNghiem?: boolean;
   TrangThai?: KhuTroStatus;
 }
 

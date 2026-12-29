@@ -1,6 +1,9 @@
 // client/src/services/khuTro.service.ts
 import { ApiResponse } from '../types/auth.type';
 import {
+  GateControlAction,
+  GateMode,
+  GateStatusItem,
   KhuTroCreatePayload,
   KhuTroItem,
   KhuTroStatus,
@@ -21,13 +24,14 @@ const API_BASE_URL = RAW_API_URL.endsWith('/api')
   ? RAW_API_URL
   : `${RAW_API_URL}/api`;
 const KHU_TRO_API = `${API_BASE_URL}/khu-tro`;
+const THE_RA_VAO_API = `${API_BASE_URL}/the-ra-vao`;
 
-async function requestKhuTro<T>(
-  endpoint: string,
+async function requestJson<T>(
+  url: string,
   options: RequestInit = {}
 ): Promise<T> {
   const token = getClientAuthToken();
-  const res = await fetch(`${KHU_TRO_API}${endpoint}`, {
+  const res = await fetch(url, {
     ...options,
     credentials: 'include',
     cache: 'no-store',
@@ -66,6 +70,10 @@ async function requestKhuTro<T>(
   return data as T;
 }
 
+function requestKhuTro<T>(endpoint: string, options: RequestInit = {}) {
+  return requestJson<T>(`${KHU_TRO_API}${endpoint}`, options);
+}
+
 export const KhuTroService = {
   getList: (params?: { trangThai?: KhuTroStatus | 'ALL' | '' }) => {
     const query = new URLSearchParams();
@@ -94,6 +102,19 @@ export const KhuTroService = {
       body: JSON.stringify(payload),
     }),
 
+  updateGioDongMoCua: (
+    maKhu: number,
+    payload: {
+      GioKhoaCua: string | null;
+      GioMoKhoaCua: string | null;
+      BatGioiNghiem: boolean;
+    }
+  ) =>
+    requestKhuTro<ApiResponse<KhuTroItem>>(`/${maKhu}/gio-dong-mo-cua`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   updateTrangThai: (maKhu: number, trangThai: KhuTroStatus) =>
     requestKhuTro<ApiResponse<KhuTroItem>>(`/${maKhu}/trang-thai`, {
       method: 'PATCH',
@@ -115,5 +136,30 @@ export const KhuTroService = {
   delete: (maKhu: number) =>
     requestKhuTro<ApiResponse<null>>(`/${maKhu}`, {
       method: 'DELETE',
+    }),
+
+  // Lấy trạng thái cổng thực tế từ ESP32 (online/offline, cửa đóng/mở, khóa cứng, giới nghiêm)
+  getTrangThaiCong: (maKhu?: number) => {
+    const qs = maKhu ? `?maKhu=${maKhu}` : '';
+    return requestJson<ApiResponse<GateStatusItem[]>>(
+      `${THE_RA_VAO_API}/cong/trang-thai${qs}`
+    );
+  },
+
+  // Gửi lệnh điều khiển cổng từ Quản lý / Chủ trọ (OPEN | CLOSE | LOCK | UNLOCK | OPEN_HOLD)
+  dieuKhienCong: (
+    maKhu: number,
+    payload: { action: GateControlAction; lyDo?: string }
+  ) =>
+    requestJson<{
+      success: boolean;
+      maKhu: number;
+      tenKhu: string;
+      action: GateControlAction;
+      trangThaiCong: GateMode;
+      message: string;
+    }>(`${THE_RA_VAO_API}/cong/${maKhu}/dieu-khien`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };

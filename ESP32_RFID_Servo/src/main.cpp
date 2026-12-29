@@ -1,4 +1,5 @@
-// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C tự phục hồi + RC522 + Keypad HX-543 + 4-Task FreeRTOS + Offline PIN NVS)
+// src/main.cpp - Mạch Cơ sở 1 (ESP32 + LCD 1602 I2C tự phục hồi + RC522 + Keypad HX-543
+// + 4-Task FreeRTOS + Offline PIN NVS + Giờ giới nghiêm + Khóa cứng/Mở từ xa + Keep-Alive TLS + Log Offline)
 #include <Arduino.h>
 #include <SPI.h>
 #include <Wire.h>
@@ -13,9 +14,11 @@
 #include <ArduinoJson.h>
 #include <Preferences.h>
 #include <mbedtls/md.h>
+#include <time.h>
+#include <sys/time.h>
 
 // ===== CHẾ ĐỘ BẢO MẬT SERIAL =====
-// Đặt 1 tạm thời khi cần xem log UID / secret / phản hồi Backend để bắt lỗi thẻ.
+// Đặt 1 tạm thời khi cần đo tốc độ quét thẻ [PERF] hoặc test lệnh qua Serial.
 // Đổi lại 0 khi triển khai thực tế tại cổng (khóa lệnh USB debug, ẩn log nhạy cảm).
 #define ENABLE_DEBUG_SERIAL 0
 
@@ -79,7 +82,6 @@ const unsigned long PIN_LOCK_MS     = 5UL * 60UL * 1000UL;  // Khóa bàn phím 
 const unsigned long PIN_IDLE_MS     = 15000;                // Tự xóa ô PIN sau 15 giây không bấm
 
 // Mật khẩu dự phòng khởi tạo lần đầu (chỉ dùng nếu NVS chưa từng lưu mã từ Server).
-// Để "" để chỉ tự động học sau lần nhập đúng online đầu tiên; hoặc tạm điền 6 số (VD "555555") khi cần test ngay không mạng.
 const char* DEFAULT_OFFLINE_PIN     = "";
 
 // ===== CẤU HÌNH GÓC & TỐC ĐỘ MỞ CỬA =====
@@ -110,10 +112,12 @@ const int   MA_KHU     = 1;   // Cơ sở 1 (đổi thành 2 nếu nạp cho Cơ
 
 const byte TARGET_BLOCK = 4;
 
-const unsigned long POLL_INTERVAL_MS  = 2000;
-const unsigned long WRITE_TIMEOUT_MS  = 60000;
-const unsigned long WIFI_RETRY_MS     = 8000;
-const unsigned long AUTH_WATCHDOG_MS  = 22000;
+const unsigned long POLL_INTERVAL_MS    = 2500;   // Poll nhẹ trên kết nối Keep-Alive ấm
+const unsigned long WRITE_TIMEOUT_MS    = 60000;
+const unsigned long WIFI_RETRY_MS       = 8000;
+const unsigned long AUTH_WATCHDOG_MS    = 18000;
+const unsigned long BLOCK_LOG_COOLDOWN  = 10000;  // Chống spam log khi người dùng thử liên tục lúc khóa cứng/giới nghiêm
+const int64_t       MIN_VALID_EPOCH     = 1700000000LL; // Mốc xác nhận đồng hồ đã đồng bộ
 
 MFRC522 rfid(SS_PIN, RST_PIN);
 MFRC522::MIFARE_Key key;
@@ -128,12 +132,20 @@ enum CardReadStatus {
   CARD_READ_FAIL
 };
 
+// ===== CHẾ ĐỘ CỔNG (BÌNH THƯỜNG / KHÓA CỨNG / MỞ GIỮ SỰ CỐ) =====
+enum GateMode : uint8_t {
+  GATE_NORMAL    = 0,
+  GATE_LOCKED    = 1,   // Quản lý / Chủ trọ khóa cứng (chặn toàn bộ thẻ/PIN/NFC)
+  GATE_OPEN_HOLD = 2    // Quản lý / Chủ trọ mở giữ cửa liên tục khi có sự cố
+};
+
 // ===== HÀNG ĐỢI GIAO TIẾP KHÔNG CHẶN GIỮA CORE 1 (UI/INPUT) & CORE 0 (NETWORK) =====
-enum NetReqType {
+enum NetReqType : uint8_t {
   NET_VERIFY_CARD,
   NET_VERIFY_PIN,
   NET_CONFIRM_WRITE,
-  NET_SEND_ALERT
+  NET_SEND_ALERT,
+  NET_SEND_ACCESS_LOG
 };
 
 struct NetRequest {
@@ -143,17 +155,21 @@ struct NetRequest {
   char secret[24];
   char pin[12];
   char sessionId[48];
-  char alertType[32];
-  char alertDetail[88];
+  char alertType[32];     // Dùng chung cho alertType hoặc log method
+  char alertDetail[88];   // Dùng chung cho alertDetail hoặc log detail
+  char logResult[16];     // "ThanhCong" | "ThatBai"
+  int64_t eventEpoch;
   int wrongCount;
   int lockSec;
 };
 
-enum NetRespType {
+enum NetRespType : uint8_t {
   RESP_CARD_RESULT,
   RESP_PIN_RESULT,
   RESP_WRITE_CONFIRM,
-  RESP_REMOTE_OPEN,
+  RESP_REMOTE_OPEN,       // Tương thích ngược lệnh mở cửa NFC (openDoor: true)
+  RESP_REMOTE_CMD,        // Lệnh Quản lý/Chủ trọ: OPEN (có bypassLock) hoặc CLOSE
+  RESP_GATE_POLICY,       // Đồng bộ chế độ cổng (LOCKED/NORMAL/OPEN_HOLD) + Giờ giới nghiêm + serverTime
   RESP_WRITE_JOB,
   RESP_WRITE_CANCEL,
   RESP_WIFI_ONLINE,
@@ -163,23 +179,49 @@ enum NetRespType {
 struct NetResponse {
   NetRespType type;
   uint32_t reqId;
-  int statusCode; // 1=OK, 0=Backend từ chối (tính khóa), 2=Thiếu thông tin (không khóa), -1=Lỗi mạng, -2=Lỗi máy chủ 500/JSON
+  int statusCode; // 1=OK, 0=Backend từ chối, 2=Thiếu thông tin, -1=Lỗi mạng, -2=Lỗi server
   char reasonCode[24];
-  char label[20];
+  char label[24];
   char sessionId[48];
   char secret[24];
   char uidMasked[16];
   char pinHash[66];
+  char cmdId[36];
+  char cmdAction[12];     // "OPEN" | "CLOSE"
+  bool bypassLock;
+  uint8_t gateMode;
+  bool hasGateMode;
+  bool hasCurfew;
+  bool curfewEnabled;
+  int16_t curfewStartMin;
+  int16_t curfewEndMin;
+  int64_t serverTime;
 };
 
 QueueHandle_t netReqQueue = NULL;
 QueueHandle_t netRespQueue = NULL;
 
+// ===== BỘ ĐỆM VÒNG LƯU LOG OFFLINE (TỰ ĐẨY BÙ KHI CÓ MẠNG) =====
+#define MAX_OFFLINE_LOGS 20
+struct OfflineLogItem {
+  char method[24];
+  char result[16];
+  char detail[80];
+  int64_t epochSec;
+};
+
+OfflineLogItem g_offlineLogs[MAX_OFFLINE_LOGS];
+int g_offlineLogHead = 0;
+int g_offlineLogCount = 0;
+unsigned long g_lastOfflineLogFlushMs = 0;
+unsigned long g_lastBlockLogMs = 0;
+
 // ===== BIẾN ĐỒNG BỘ ĐA LUỒNG (FreeRTOS) =====
-enum DoorState {
+enum DoorState : uint8_t {
   DOOR_IDLE,
   DOOR_OPENING,
   DOOR_OPEN,
+  DOOR_OPEN_HOLD,
   DOOR_CLOSING
 };
 
@@ -189,7 +231,8 @@ SemaphoreHandle_t displayMutex = NULL;
 volatile DoorState g_doorState = DOOR_IDLE;
 volatile unsigned long g_doorOpenDeadlineMs = 0;
 volatile bool g_doorTrigger = false;
-volatile bool g_doorCloseTrigger = false; // Đóng cửa tức thì bằng phím D
+volatile bool g_doorCloseTrigger = false; // Đóng cửa tức thì bằng phím D hoặc từ Web
+volatile bool g_doorHoldOpen = false;     // Giữ mở liên tục khi Quản lý bật sự cố
 volatile bool g_manualMoveReq = false;
 volatile int g_manualTargetAngle = ANGLE_CLOSE;
 
@@ -198,6 +241,8 @@ volatile bool g_pinTypingFlag = false;
 volatile bool g_localWriteBlockPoll = false;
 volatile bool g_waitingNetAuth = false;
 volatile bool g_hasOfflinePin = false;
+volatile uint8_t g_sharedGateMode = GATE_NORMAL;
+volatile bool g_sharedCurfewActive = false;
 
 // Trạng thái hiển thị LCD (được bảo vệ bởi displayMutex)
 bool g_opActive = false;
@@ -216,10 +261,14 @@ int g_lcdPinLen = 0;
 unsigned long g_lcdPinLockUntil = 0;
 unsigned long g_lcdCardLockUntil = 0;
 
+uint8_t g_lcdGateMode = GATE_NORMAL;
+bool g_lcdCurfewActive = false;
+int16_t g_lcdCurfewEndMin = 360;
+
 String g_lastLine1 = "";
 String g_lastLine2 = "";
 
-// Trạng thái luồng chính (Core 1: Bàn phím + RC522 + NVS Offline PIN)
+// Trạng thái luồng chính (Core 1: Bàn phím + RC522 + Giờ giới nghiêm + Khóa cứng + NVS Offline PIN)
 String pinBuffer = "";
 unsigned long lastKeyPressMs = 0;
 int wrongPinCount = 0;
@@ -232,6 +281,15 @@ bool g_pendingOfflinePinLockAlert = false;
 
 int wrongCardCount = 0;
 unsigned long cardLockUntilMs = 0;
+
+// Cấu hình chế độ cổng & khung giờ giới nghiêm (lưu bền trong NVS)
+uint8_t g_gateMode = GATE_NORMAL;
+bool g_curfewEnabled = false;
+int16_t g_curfewStartMin = 0;    // Mặc định 00:00 (12h đêm)
+int16_t g_curfewEndMin   = 360;  // Mặc định 06:00 (6h sáng)
+bool g_prevCurfewActive = false;
+unsigned long g_lastCurfewCheckMs = 0;
+String g_lastExecutedCmdId = "";
 
 bool isWriteMode = false;
 bool isRemoteWrite = false;
@@ -247,7 +305,7 @@ String lastCardUid = "";
 unsigned long lastCardTimeMs = 0;
 unsigned long lastCardCooldownMs = 0;
 
-// ===== TIỆN ÍCH & BĂM MẬT KHẨU OFFLINE (HMAC-SHA256 + NVS) =====
+// ===== TIỆN ÍCH CHUNG, THỜI GIAN VN (UTC+7) & BĂM MẬT KHẨU OFFLINE =====
 uint32_t allocReqId() {
   uint32_t id = g_nextReqId++;
   if (id == 0) id = g_nextReqId++;
@@ -261,6 +319,65 @@ String formatCountdownMMSS(unsigned long remainMs) {
   char buf[8];
   snprintf(buf, sizeof(buf), "%02lu:%02lu", mins, secs);
   return String(buf);
+}
+
+String formatMinutesHHMM(int totalMin) {
+  totalMin = ((totalMin % 1440) + 1440) % 1440;
+  char buf[6];
+  snprintf(buf, sizeof(buf), "%02d:%02d", totalMin / 60, totalMin % 60);
+  return String(buf);
+}
+
+int parseHHMMToMinutes(const char* str, int fallbackMin) {
+  if (!str || strlen(str) < 4) return fallbackMin;
+  int hh = -1, mm = -1;
+  if (sscanf(str, "%d:%d", &hh, &mm) == 2) {
+    if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
+      return hh * 60 + mm;
+    }
+  }
+  return fallbackMin;
+}
+
+bool getVietnamHourMin(int &outHour, int &outMin) {
+  time_t nowUtc = time(nullptr);
+  if ((int64_t)nowUtc < MIN_VALID_EPOCH) return false;
+  time_t vnSec = nowUtc + 7 * 3600;
+  struct tm tmVn;
+  gmtime_r(&vnSec, &tmVn);
+  outHour = tmVn.tm_hour;
+  outMin  = tmVn.tm_min;
+  return true;
+}
+
+void syncClockFromServer(int64_t serverEpoch) {
+  if (serverEpoch < MIN_VALID_EPOCH) return;
+  int64_t localEpoch = (int64_t)time(nullptr);
+  int64_t diff = localEpoch - serverEpoch;
+  if (diff < 0) diff = -diff;
+  if (localEpoch < MIN_VALID_EPOCH || diff > 10) {
+    struct timeval tv;
+    tv.tv_sec = (time_t)serverEpoch;
+    tv.tv_usec = 0;
+    settimeofday(&tv, nullptr);
+  }
+}
+
+bool isCurfewActiveNow() {
+  if (!g_curfewEnabled) return false;
+  if (g_curfewStartMin == g_curfewEndMin) return false;
+
+  int h = 0, m = 0;
+  if (!getVietnamHourMin(h, m)) return false;
+
+  int nowMin = h * 60 + m;
+  if (g_curfewStartMin < g_curfewEndMin) {
+    // Khung giờ trong cùng 1 ngày (VD: 00:00 -> 06:00)
+    return (nowMin >= g_curfewStartMin && nowMin < g_curfewEndMin);
+  } else {
+    // Khung giờ vắt qua nửa đêm (VD: 23:00 -> 06:00)
+    return (nowMin >= g_curfewStartMin || nowMin < g_curfewEndMin);
+  }
 }
 
 String pad16(String text) {
@@ -319,20 +436,27 @@ bool constantTimeHexEqual(const String &a, const String &b) {
   return diff == 0;
 }
 
-void loadOfflinePinHash() {
+void loadSecurityPrefsFromNvs() {
   if (secPrefs.begin("gate_sec", true)) {
-    g_cachedPinHash = secPrefs.getString("pin_hash", "");
+    g_cachedPinHash  = secPrefs.getString("pin_hash", "");
+    uint8_t savedMode = secPrefs.getUChar("gate_mode", GATE_NORMAL);
+    // Chỉ giữ lại khóa cứng qua lần mất điện (tránh mở giữ ngoài ý muốn khi có điện lại)
+    g_gateMode       = (savedMode == GATE_LOCKED) ? GATE_LOCKED : GATE_NORMAL;
+    g_curfewEnabled  = secPrefs.getBool("cf_en", false);
+    g_curfewStartMin = (int16_t)secPrefs.getUShort("cf_start", 0);
+    g_curfewEndMin   = (int16_t)secPrefs.getUShort("cf_end", 360);
     secPrefs.end();
   }
   if (g_cachedPinHash.length() != 64 && strlen(DEFAULT_OFFLINE_PIN) == MAX_PIN_LEN) {
     g_cachedPinHash = computePinHash(String(DEFAULT_OFFLINE_PIN));
   }
   g_hasOfflinePin = (g_cachedPinHash.length() == 64);
+  g_sharedGateMode = g_gateMode;
 }
 
 void saveOfflinePinHash(const String &newHash) {
   if (newHash.length() != 64) return;
-  if (constantTimeHexEqual(newHash, g_cachedPinHash)) return; // Không ghi lặp để bảo vệ tuổi thọ Flash
+  if (constantTimeHexEqual(newHash, g_cachedPinHash)) return;
 
   if (secPrefs.begin("gate_sec", false)) {
     secPrefs.putString("pin_hash", newHash);
@@ -342,6 +466,25 @@ void saveOfflinePinHash(const String &newHash) {
 #if ENABLE_DEBUG_SERIAL
     Serial.println("[NVS] Da cap nhat ban bam mat khau Offline.");
 #endif
+  }
+}
+
+void saveGatePolicyToNvs(uint8_t mode, bool cfEn, int16_t cfStart, int16_t cfEnd) {
+  uint8_t persistMode = (mode == GATE_LOCKED) ? GATE_LOCKED : GATE_NORMAL;
+  if (secPrefs.begin("gate_sec", false)) {
+    if (secPrefs.getUChar("gate_mode", 255) != persistMode) {
+      secPrefs.putUChar("gate_mode", persistMode);
+    }
+    if (secPrefs.getBool("cf_en", !cfEn) != cfEn) {
+      secPrefs.putBool("cf_en", cfEn);
+    }
+    if ((int16_t)secPrefs.getUShort("cf_start", 9999) != cfStart) {
+      secPrefs.putUShort("cf_start", (uint16_t)cfStart);
+    }
+    if ((int16_t)secPrefs.getUShort("cf_end", 9999) != cfEnd) {
+      secPrefs.putUShort("cf_end", (uint16_t)cfEnd);
+    }
+    secPrefs.end();
   }
 }
 
@@ -359,7 +502,6 @@ void initI2cBus() {
   Wire.setTimeOut(I2C_TIMEOUT_MS);
 }
 
-// Giải phóng bus I2C nếu chip PCF8574 bị kẹt chân SDA ở mức thấp do chạm/tuột dây
 void recoverI2cBus() {
   Wire.end();
 
@@ -376,7 +518,6 @@ void recoverI2cBus() {
     delayMicroseconds(10);
   }
 
-  // Phát tín hiệu STOP chuẩn I2C
   pinMode(I2C_SDA, OUTPUT);
   digitalWrite(I2C_SDA, LOW);
   delayMicroseconds(10);
@@ -413,14 +554,10 @@ bool lcdSendCmdRaw(uint8_t cmd) {
   return true;
 }
 
-// Đồng bộ lại chế độ 4-bit HD44780:
-// - clearScreen = true : dùng khi màn hình vừa mất nguồn có lại (xóa sạch ô vuông/rác)
-// - clearScreen = false: dùng định kỳ mỗi 4s hoặc sau nhiễu Servo (không nháy chữ, tự sửa lỗi lệch nibble)
 bool resyncLcd4Bit(bool clearScreen) {
   if (!pcfWriteByte(LCD_BIT_BL)) return false;
   delayMicroseconds(100);
 
-  // Chuỗi reset 4-bit chuẩn datasheet HD44780: 0x30 x3 -> 0x20
   if (!lcdPulseNibble(0x30)) return false;
   vTaskDelay(pdMS_TO_TICKS(5));
   if (!lcdPulseNibble(0x30)) return false;
@@ -430,7 +567,6 @@ bool resyncLcd4Bit(bool clearScreen) {
   if (!lcdPulseNibble(0x20)) return false;
   delayMicroseconds(150);
 
-  // 4-bit, 2 dòng, font 5x8 | Bật hiển thị, tắt con trỏ | Tự tăng con trỏ sang phải
   if (!lcdSendCmdRaw(0x28)) return false;
   if (!lcdSendCmdRaw(0x0C)) return false;
   if (!lcdSendCmdRaw(0x06)) return false;
@@ -494,6 +630,9 @@ void renderLcdFrame() {
     if (dState == DOOR_OPEN) {
       l1 = "GHI THE (" + String(wRemainSec) + "s)";
       l2 = "Cua mo con: " + String(dRemainSec) + "s";
+    } else if (dState == DOOR_OPEN_HOLD) {
+      l1 = "GHI THE (" + String(wRemainSec) + "s)";
+      l2 = "Cua dang mo giu";
     } else if (dState == DOOR_OPENING) {
       l1 = "GHI THE (" + String(wRemainSec) + "s)";
       l2 = "Cua dang mo...";
@@ -505,7 +644,10 @@ void renderLcdFrame() {
       l2 = "Giu sat dau doc";
     }
   } else if (dState != DOOR_IDLE) {
-    if (dState == DOOR_OPENING) {
+    if (dState == DOOR_OPEN_HOLD) {
+      l1 = "MO GIU SU CO!";
+      l2 = "Quan ly mo cua";
+    } else if (dState == DOOR_OPENING) {
       l1 = "THANH CONG!";
       l2 = "Dang mo cua...";
     } else if (dState == DOOR_OPEN) {
@@ -515,6 +657,19 @@ void renderLcdFrame() {
       l1 = "DANG DONG CUA...";
       l2 = "Xin cam on!";
     }
+  } else if (g_lcdGateMode == GATE_LOCKED) {
+    l1 = "CONG KHOA CUNG!";
+    l2 = "Lien he quan ly";
+  } else if (g_lcdCurfewActive) {
+    int hh = 0, mm = 0;
+    if (getVietnamHourMin(hh, mm)) {
+      char buf[17];
+      snprintf(buf, sizeof(buf), "GIOI NGHIEM %02d:%02d", hh, mm);
+      l1 = String(buf);
+    } else {
+      l1 = "GIO GIOI NGHIEM";
+    }
+    l2 = "Mo lai luc " + formatMinutesHHMM(g_lcdCurfewEndMin);
   } else if (cardLocked && pinLocked) {
     unsigned long cRem = g_lcdCardLockUntil - now;
     unsigned long pRem = g_lcdPinLockUntil - now;
@@ -562,21 +717,16 @@ void renderLcdFrame() {
     }
   }
 
-  // Trường hợp 1: Màn hình vừa mất điện/tuột dây và mới có lại -> chờ ổn định nguồn rồi khởi tạo sạch
   if (!s_lcdOnline) {
     vTaskDelay(pdMS_TO_TICKS(60));
     if (resyncLcd4Bit(true)) {
       s_lcdOnline = true;
       s_lastResyncMs = millis();
-#if ENABLE_DEBUG_SERIAL
-      Serial.println("[LCD] Da tu phuc hoi sau khi mat nguon / dut day I2C.");
-#endif
     } else {
       s_prevDoorState = dState;
       return;
     }
   } else {
-    // Trường hợp 2: Tự đồng bộ 4-bit định kỳ mỗi 4 giây hoặc ngay khi Servo vừa đổi trạng thái (chống nhiễu EMI)
     bool doorChanged = (dState != s_prevDoorState);
     if (doorChanged || (now - s_lastResyncMs >= LCD_RESYNC_MS)) {
       if (resyncLcd4Bit(false)) {
@@ -604,7 +754,6 @@ void renderLcdFrame() {
     g_lastLine2 = l2;
   }
 
-  // Nếu dây bị tuột đúng lúc đang ghi -> đánh dấu để chu kỳ 100ms kế tiếp phục hồi ngay
   if (!isLcdConnected()) {
     s_lcdOnline = false;
     g_lastLine1 = "";
@@ -676,6 +825,17 @@ void syncCardLockToDisplay(unsigned long lockUntil) {
   }
 }
 
+void syncGatePolicyToDisplay(uint8_t mode, bool curfewAct, int16_t curfewEnd) {
+  g_sharedGateMode = mode;
+  g_sharedCurfewActive = curfewAct;
+  if (displayMutex && xSemaphoreTake(displayMutex, pdMS_TO_TICKS(40)) == pdTRUE) {
+    g_lcdGateMode = mode;
+    g_lcdCurfewActive = curfewAct;
+    g_lcdCurfewEndMin = curfewEnd;
+    xSemaphoreGive(displayMutex);
+  }
+}
+
 // ===== TIẾN TRÌNH ĐỘC LẬP ĐIỀU KHIỂN CỬA (SERVO - CORE 1) =====
 void triggerOpenDoor() {
   taskENTER_CRITICAL(&doorMux);
@@ -685,10 +845,29 @@ void triggerOpenDoor() {
   taskEXIT_CRITICAL(&doorMux);
 }
 
-bool triggerCloseDoor() {
+void triggerHoldOpenDoor(bool hold) {
+  taskENTER_CRITICAL(&doorMux);
+  g_doorHoldOpen = hold;
+  if (hold) {
+    g_doorCloseTrigger = false;
+    g_manualMoveReq = false;
+  } else {
+    g_doorTrigger = false;
+    if (g_doorState == DOOR_OPEN_HOLD || g_doorState == DOOR_OPEN || g_doorState == DOOR_OPENING) {
+      g_doorCloseTrigger = true;
+    }
+  }
+  taskEXIT_CRITICAL(&doorMux);
+}
+
+bool triggerCloseDoor(bool forceExitHold = false) {
   bool canClose = false;
   taskENTER_CRITICAL(&doorMux);
-  if (g_doorState == DOOR_OPEN || g_doorState == DOOR_OPENING) {
+  if (forceExitHold) {
+    g_doorHoldOpen = false;
+  }
+  if (!g_doorHoldOpen &&
+      (g_doorState == DOOR_OPEN || g_doorState == DOOR_OPENING || g_doorState == DOOR_OPEN_HOLD)) {
     g_doorCloseTrigger = true;
     g_doorTrigger = false;
     g_manualMoveReq = false;
@@ -718,6 +897,7 @@ void doorTask(void *pvParameters) {
   for (;;) {
     bool triggered = false;
     bool closeTriggered = false;
+    bool holdOpen = false;
     bool manualReq = false;
     int manualTarget = ANGLE_CLOSE;
 
@@ -730,14 +910,31 @@ void doorTask(void *pvParameters) {
       closeTriggered = true;
       g_doorCloseTrigger = false;
     }
+    holdOpen = g_doorHoldOpen;
     if (g_manualMoveReq) {
       manualReq = true;
       manualTarget = g_manualTargetAngle;
     }
     taskEXIT_CRITICAL(&doorMux);
 
-    if (closeTriggered) {
-      if (localState == DOOR_OPEN || localState == DOOR_OPENING) {
+    // Ưu tiên chế độ Mở giữ khẩn cấp từ Quản lý
+    if (holdOpen) {
+      if (localState == DOOR_IDLE || localState == DOOR_CLOSING) {
+        localState = DOOR_OPENING;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_OPENING;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
+      } else if (localState == DOOR_OPEN) {
+        localState = DOOR_OPEN_HOLD;
+        openDeadlineMs = 0;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_OPEN_HOLD;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
+      }
+    } else if (closeTriggered || localState == DOOR_OPEN_HOLD) {
+      if (localState == DOOR_OPEN || localState == DOOR_OPENING || localState == DOOR_OPEN_HOLD) {
         localState = DOOR_CLOSING;
         openDeadlineMs = 0;
         taskENTER_CRITICAL(&doorMux);
@@ -763,6 +960,13 @@ void doorTask(void *pvParameters) {
       if (currentAngle != ANGLE_OPEN) {
         currentAngle += (ANGLE_OPEN > currentAngle) ? 1 : -1;
         doorServo.write(currentAngle);
+      } else if (holdOpen) {
+        localState = DOOR_OPEN_HOLD;
+        openDeadlineMs = 0;
+        taskENTER_CRITICAL(&doorMux);
+        g_doorState = DOOR_OPEN_HOLD;
+        g_doorOpenDeadlineMs = 0;
+        taskEXIT_CRITICAL(&doorMux);
       } else {
         localState = DOOR_OPEN;
         openDeadlineMs = millis() + OPEN_TIME;
@@ -779,6 +983,8 @@ void doorTask(void *pvParameters) {
         g_doorOpenDeadlineMs = 0;
         taskEXIT_CRITICAL(&doorMux);
       }
+    } else if (localState == DOOR_OPEN_HOLD) {
+      // Giữ nguyên ở ANGLE_OPEN cho tới khi Quản lý tắt mở giữ / đóng cửa
     } else if (localState == DOOR_CLOSING) {
       if (currentAngle != ANGLE_CLOSE) {
         currentAngle += (ANGLE_CLOSE > currentAngle) ? 1 : -1;
@@ -805,79 +1011,89 @@ void doorTask(void *pvParameters) {
   }
 }
 
-// ===== TIẾN TRÌNH MẠNG CHUYÊN BIỆT TRÊN CORE 0 (KHÔNG CHẶN BÀN PHÍM/RFID) =====
+// ===== TIẾN TRÌNH MẠNG CHUYÊN BIỆT TRÊN CORE 0 (KEEP-ALIVE HTTPS SIÊU NHANH) =====
 WiFiClientSecure g_tlsClient;
+HTTPClient g_http;
 
-int performHttpsPost(const String &endpoint, const String &payload, String &outBody, uint16_t timeoutMs = 9000) {
+void resetHttpsConnection() {
+  g_http.setReuse(false);
+  g_http.end();
+  g_tlsClient.stop();
+  g_http.setReuse(true);
+}
+
+int performHttpsPost(const String &endpoint, const String &payload, String &outBody, uint16_t timeoutMs = 8000) {
   if (WiFi.status() != WL_CONNECTED) return -1;
 
   for (int attempt = 0; attempt < 2; attempt++) {
-    g_tlsClient.stop();
+    g_http.setReuse(true);
+    g_http.setConnectTimeout(4500);
+    g_http.setTimeout(timeoutMs);
 
-    HTTPClient http;
-    http.setReuse(false);
-    http.setConnectTimeout(6000);
-    http.setTimeout(timeoutMs);
-
-    if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
-      g_tlsClient.stop();
-      vTaskDelay(pdMS_TO_TICKS(150));
+    if (!g_http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
+      resetHttpsConnection();
+      vTaskDelay(pdMS_TO_TICKS(40));
       continue;
     }
 
-    http.addHeader("Content-Type", "application/json");
-    http.addHeader("x-device-key", DEVICE_KEY);
-    http.addHeader("Connection", "close");
+    g_http.addHeader("Content-Type", "application/json");
+    g_http.addHeader("x-device-key", DEVICE_KEY);
+    g_http.addHeader("Connection", "keep-alive");
 
-    int httpCode = http.POST(payload);
+    unsigned long t0 = millis();
+    int httpCode = g_http.POST(payload);
     if (httpCode > 0) {
-      outBody = http.getString();
-      http.end();
-      g_tlsClient.stop();
+      outBody = g_http.getString();
+      g_http.end(); // Giữ nguyên socket TLS Keep-Alive mở sẵn cho lượt kế tiếp!
+#if ENABLE_DEBUG_SERIAL
+      Serial.printf("[PERF] POST %s -> HTTP %d (%lu ms | attempt %d)\n",
+                    endpoint.c_str(), httpCode, millis() - t0, attempt + 1);
+#endif
       return httpCode;
     }
 
 #if ENABLE_DEBUG_SERIAL
-    Serial.printf("[HTTPS POST %s] Attempt %d failed: %d (%s)\n",
-                  endpoint.c_str(), attempt + 1, httpCode, http.errorToString(httpCode).c_str());
+    Serial.printf("[HTTPS POST %s] Attempt %d failed: %d (%s) after %lu ms\n",
+                  endpoint.c_str(), attempt + 1, httpCode, g_http.errorToString(httpCode).c_str(), millis() - t0);
 #endif
 
-    http.end();
-    g_tlsClient.stop();
+    // Socket cũ đã bị server đóng -> mở kết nối mới và thử lại ngay
+    resetHttpsConnection();
 
-    if (WiFi.status() != WL_CONNECTED) {
-      return -1;
-    }
-    vTaskDelay(pdMS_TO_TICKS(200));
+    if (WiFi.status() != WL_CONNECTED) return -1;
+    vTaskDelay(pdMS_TO_TICKS(40));
   }
   return -1;
 }
 
-int performHttpsGet(const String &endpoint, String &outBody, uint16_t timeoutMs = 4500) {
+int performHttpsGet(const String &endpoint, String &outBody, uint16_t timeoutMs = 3200) {
   if (WiFi.status() != WL_CONNECTED) return -1;
 
-  g_tlsClient.stop();
+  for (int attempt = 0; attempt < 2; attempt++) {
+    g_http.setReuse(true);
+    g_http.setConnectTimeout(3500);
+    g_http.setTimeout(timeoutMs);
 
-  HTTPClient http;
-  http.setReuse(false);
-  http.setConnectTimeout(4000);
-  http.setTimeout(timeoutMs);
+    if (!g_http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
+      resetHttpsConnection();
+      return -1;
+    }
 
-  if (!http.begin(g_tlsClient, String(SERVER_URL) + endpoint)) {
-    g_tlsClient.stop();
-    return -1;
+    g_http.addHeader("x-device-key", DEVICE_KEY);
+    g_http.addHeader("Connection", "keep-alive");
+
+    int httpCode = g_http.GET();
+    if (httpCode > 0) {
+      outBody = g_http.getString();
+      g_http.end(); // Giữ kết nối ấm cho POST /quet-the sắp tới
+      return httpCode;
+    }
+
+    resetHttpsConnection();
+    if (WiFi.status() != WL_CONNECTED) return -1;
+    if (attempt == 0) vTaskDelay(pdMS_TO_TICKS(30));
   }
-
-  http.addHeader("x-device-key", DEVICE_KEY);
-  http.addHeader("Connection", "close");
-
-  int httpCode = http.GET();
-  if (httpCode > 0) {
-    outBody = http.getString();
-  }
-  http.end();
-  g_tlsClient.stop();
-  return httpCode;
+  return -1;
 }
 
 void processNetRequest(const NetRequest &req) {
@@ -898,11 +1114,11 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    int code = performHttpsPost("/quet-the", payload, body, 9000);
+    int code = performHttpsPost("/quet-the", payload, body, 8000);
 
 #if ENABLE_DEBUG_SERIAL
-    Serial.printf("[CARD POST] maKhu=%d | UID=%s | secret='%s' (len=%u) | HTTP=%d | body=%s\n",
-                  MA_KHU, req.uid, req.secret, (unsigned)strlen(req.secret), code, body.c_str());
+    Serial.printf("[CARD POST] maKhu=%d | UID=%s | HTTP=%d | body=%s\n",
+                  MA_KHU, req.uid, code, body.c_str());
 #endif
 
     if (code >= 200 && code < 500) {
@@ -917,9 +1133,12 @@ void processNetRequest(const NetRequest &req) {
         } else if (
           strcmp(rc, "MISSING_INFO") == 0 ||
           strcmp(rc, "MISSING_DATA") == 0 ||
+          strcmp(rc, "GATE_LOCKED") == 0 ||
+          strcmp(rc, "CURFEW_ACTIVE") == 0 ||
           strstr(msg, "Thiếu thông tin") != NULL ||
           strstr(msg, "Thieu thong tin") != NULL
         ) {
+          // Không tính vào bộ đếm sai 3 lần khóa thẻ
           resp.statusCode = 2;
         } else {
           resp.statusCode = 0;
@@ -946,7 +1165,7 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    int code = performHttpsPost("/kiem-tra-mat-khau", payload, body, 9000);
+    int code = performHttpsPost("/kiem-tra-mat-khau", payload, body, 8000);
 
 #if ENABLE_DEBUG_SERIAL
     Serial.printf("[PIN POST] maKhu=%d | HTTP=%d | body=%s\n", MA_KHU, code, body.c_str());
@@ -956,7 +1175,15 @@ void processNetRequest(const NetRequest &req) {
       JsonDocument resDoc;
       if (deserializeJson(resDoc, body) == DeserializationError::Ok && resDoc["allow"].is<bool>()) {
         bool allow = resDoc["allow"] | false;
-        resp.statusCode = allow ? 1 : 0;
+        const char* rc = resDoc["reasonCode"] | "";
+        if (allow) {
+          resp.statusCode = 1;
+        } else if (strcmp(rc, "GATE_LOCKED") == 0 || strcmp(rc, "CURFEW_ACTIVE") == 0) {
+          resp.statusCode = 2;
+          copySafeStr(resp.reasonCode, sizeof(resp.reasonCode), rc);
+        } else {
+          resp.statusCode = 0;
+        }
       } else {
         resp.statusCode = -2;
       }
@@ -977,7 +1204,7 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    resp.statusCode = performHttpsPost("/xac-nhan-ghi", payload, body, 9000);
+    resp.statusCode = performHttpsPost("/xac-nhan-ghi", payload, body, 8000);
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(100));
 
   } else if (req.type == NET_SEND_ALERT) {
@@ -991,19 +1218,49 @@ void processNetRequest(const NetRequest &req) {
     serializeJson(reqDoc, payload);
 
     String body;
-    performHttpsPost("/canh-bao", payload, body, 6000);
+    performHttpsPost("/canh-bao", payload, body, 5000);
+
+  } else if (req.type == NET_SEND_ACCESS_LOG) {
+    JsonDocument reqDoc;
+    reqDoc["maKhu"]         = MA_KHU;
+    reqDoc["phuongThuc"]    = req.alertType;
+    reqDoc["ketQua"]        = req.logResult;
+    reqDoc["chiTiet"]       = req.alertDetail;
+    if (req.eventEpoch >= MIN_VALID_EPOCH) {
+      reqDoc["thoiGianEpoch"] = req.eventEpoch;
+    }
+    String payload;
+    serializeJson(reqDoc, payload);
+
+    String body;
+    performHttpsPost("/nhat-ky-offline", payload, body, 5000);
+  }
+}
+
+const char* doorStateToQueryStr(DoorState st) {
+  switch (st) {
+    case DOOR_OPEN:      return "OPEN";
+    case DOOR_OPEN_HOLD: return "OPEN_HOLD";
+    case DOOR_OPENING:   return "OPENING";
+    case DOOR_CLOSING:   return "CLOSING";
+    default:             return "CLOSED";
   }
 }
 
 void runPollFromNetTask() {
+  DoorState dState = g_doorState;
+  String endpoint = "/lenh-ghi?maKhu=" + String(MA_KHU)
+                  + "&door=" + String(doorStateToQueryStr(dState))
+                  + "&curfew=" + String(g_sharedCurfewActive ? 1 : 0);
+
   String body;
-  int httpCode = performHttpsGet("/lenh-ghi?maKhu=" + String(MA_KHU), body, 4500);
+  int httpCode = performHttpsGet(endpoint, body, 3200);
   if (httpCode != 200) return;
 
   JsonDocument resDoc;
   if (deserializeJson(resDoc, body) != DeserializationError::Ok) return;
 
-  // 0. Tùy chọn đồng bộ chủ động mã băm PIN Offline nếu Backend gửi kèm trường pinHash (64 ký tự hex)
+  // 0. Đồng bộ mã băm PIN Offline nếu Backend gửi kèm pinHash (64 ký tự hex)
   const char* remotePinHash = resDoc["pinHash"] | "";
   if (strlen(remotePinHash) == 64) {
     NetResponse resp;
@@ -1013,17 +1270,80 @@ void runPollFromNetTask() {
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(30));
   }
 
-  // 1. Lệnh mở cửa từ NFC điện thoại
+  // 1. Đồng bộ chính sách cổng: thời gian server, chế độ khóa cứng/mở giữ & khung giờ giới nghiêm
+  bool hasServerTime = resDoc["serverTime"].is<int64_t>() || resDoc["serverTime"].is<long>();
+  bool hasModeField  = resDoc["gateMode"].is<const char*>() || resDoc["hardLock"].is<bool>();
+  JsonObject curfewObj = resDoc["curfew"];
+  bool hasCurfewObj  = !curfewObj.isNull();
+
+  if (hasServerTime || hasModeField || hasCurfewObj) {
+    NetResponse resp;
+    memset(&resp, 0, sizeof(resp));
+    resp.type = RESP_GATE_POLICY;
+    resp.serverTime = resDoc["serverTime"] | (int64_t)0;
+
+    if (hasModeField) {
+      resp.hasGateMode = true;
+      const char* modeStr = resDoc["gateMode"] | "";
+      if (strcmp(modeStr, "LOCKED") == 0) {
+        resp.gateMode = GATE_LOCKED;
+      } else if (strcmp(modeStr, "OPEN_HOLD") == 0) {
+        resp.gateMode = GATE_OPEN_HOLD;
+      } else if (strcmp(modeStr, "NORMAL") == 0) {
+        resp.gateMode = GATE_NORMAL;
+      } else if (resDoc["hardLock"].is<bool>()) {
+        resp.gateMode = (resDoc["hardLock"] | false) ? GATE_LOCKED : GATE_NORMAL;
+      } else {
+        resp.gateMode = GATE_NORMAL;
+      }
+    }
+
+    if (hasCurfewObj) {
+      resp.hasCurfew = true;
+      resp.curfewEnabled = curfewObj["enabled"] | false;
+      if (curfewObj["startMin"].is<int>()) {
+        resp.curfewStartMin = (int16_t)constrain((int)(curfewObj["startMin"] | 0), 0, 1439);
+      } else {
+        resp.curfewStartMin = (int16_t)parseHHMMToMinutes(curfewObj["startTime"] | "", 0);
+      }
+      if (curfewObj["endMin"].is<int>()) {
+        resp.curfewEndMin = (int16_t)constrain((int)(curfewObj["endMin"] | 360), 0, 1439);
+      } else {
+        resp.curfewEndMin = (int16_t)parseHHMMToMinutes(curfewObj["endTime"] | "", 360);
+      }
+    }
+
+    xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(40));
+  }
+
+  // 2. Lệnh điều khiển tức thời từ Quản lý / Chủ trọ (mở xuyên giới nghiêm/khóa cứng hoặc đóng ngay)
+  JsonObject cmdObj = resDoc["remoteCmd"];
+  if (!cmdObj.isNull()) {
+    const char* action = cmdObj["action"] | "";
+    if (strlen(action) > 0) {
+      NetResponse resp;
+      memset(&resp, 0, sizeof(resp));
+      resp.type = RESP_REMOTE_CMD;
+      copySafeStr(resp.cmdId, sizeof(resp.cmdId), cmdObj["id"] | "");
+      copySafeStr(resp.cmdAction, sizeof(resp.cmdAction), action);
+      copySafeStr(resp.label, sizeof(resp.label), cmdObj["label"] | "Quan ly");
+      resp.bypassLock = cmdObj["bypassLock"] | true;
+      xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(50));
+    }
+  }
+
+  // 3. Lệnh mở cửa từ NFC điện thoại (giữ nguyên tương thích ngược)
   bool remoteOpen = resDoc["openDoor"] | false;
   if (remoteOpen) {
     NetResponse resp;
     memset(&resp, 0, sizeof(resp));
     resp.type = RESP_REMOTE_OPEN;
     copySafeStr(resp.label, sizeof(resp.label), resDoc["tenPhong"] | "NFC");
+    resp.bypassLock = resDoc["bypassLock"] | false;
     xQueueSend(netRespQueue, &resp, pdMS_TO_TICKS(50));
   }
 
-  // 2. Lệnh ghi phôi thẻ mới từ Web
+  // 4. Lệnh ghi phôi thẻ mới từ Web
   if (!g_localWriteBlockPoll) {
     bool hasJob = resDoc["hasJob"] | false;
     if (hasJob) {
@@ -1048,11 +1368,14 @@ void runPollFromNetTask() {
 
 void netTask(void *pvParameters) {
   g_tlsClient.setInsecure();
-  g_tlsClient.setTimeout(10);
+  g_tlsClient.setTimeout(8);
+  g_tlsClient.setNoDelay(true);
+  g_tlsClient.setHandshakeTimeout(6);
+  g_http.setReuse(true);
 
   WiFi.mode(WIFI_STA);
   WiFi.setSleep(false);
-  WiFi.setTxPower(WIFI_POWER_15dBm);
+  WiFi.setTxPower(WIFI_POWER_17dBm); // Tối ưu độ ổn định gói tin HTTPS, tránh rớt gói gây trễ
 
   for (int i = 0; i < WIFI_COUNT; i++) {
     wifiMulti.addAP(WIFI_LIST[i].ssid, WIFI_LIST[i].pass);
@@ -1061,6 +1384,7 @@ void netTask(void *pvParameters) {
   unsigned long lastWifiTryMs = 0;
   unsigned long lastPollMs = 0;
   bool prevConnected = false;
+  bool ntpStarted = false;
 
   wifiMulti.run(4000);
   lastWifiTryMs = millis();
@@ -1071,14 +1395,20 @@ void netTask(void *pvParameters) {
 
     if (connected && !prevConnected) {
       prevConnected = true;
+      if (!ntpStarted) {
+        ntpStarted = true;
+        // Đồng bộ UTC chuẩn (khi tính giờ VN luôn cộng +7h -> không phụ thuộc chuỗi TZ)
+        configTime(0, 0, "pool.ntp.org", "time.google.com", "time.nist.gov");
+      }
       NetResponse resp;
       memset(&resp, 0, sizeof(resp));
       resp.type = RESP_WIFI_ONLINE;
       xQueueSend(netRespQueue, &resp, 0);
+      lastPollMs = 0; // Poll ngay khi vừa có mạng để đồng bộ khóa cứng & giờ giới nghiêm
     } else if (!connected) {
       if (prevConnected) {
         prevConnected = false;
-        g_tlsClient.stop();
+        resetHttpsConnection();
       }
       if (millis() - lastWifiTryMs >= WIFI_RETRY_MS) {
         lastWifiTryMs = millis();
@@ -1086,14 +1416,20 @@ void netTask(void *pvParameters) {
       }
     }
 
-    // Ưu tiên xử lý ngay tác vụ người dùng (quẹt thẻ / bấm PIN / ghi thẻ / cảnh báo)
+    // Ưu tiên cao nhất: xử lý ngay lập tức tác vụ quẹt thẻ / nhập PIN / ghi thẻ (độ trễ hàng đợi <= 10ms)
     NetRequest req;
-    if (xQueueReceive(netReqQueue, &req, pdMS_TO_TICKS(40)) == pdTRUE) {
+    if (xQueueReceive(netReqQueue, &req, pdMS_TO_TICKS(10)) == pdTRUE) {
       processNetRequest(req);
+      // Nếu còn yêu cầu người dùng đang chờ thì xử lý hết trước khi quay lại poll
+      if (uxQueueMessagesWaiting(netReqQueue) > 0) continue;
+      // Giãn nhẹ poll ngay sau khi vừa xác thực để không tranh tài nguyên
+      if (millis() - lastPollMs > POLL_INTERVAL_MS - 600) {
+        lastPollMs = millis() - (POLL_INTERVAL_MS - 600);
+      }
       continue;
     }
 
-    // Chỉ poll lệnh NFC & ghi thẻ khi không có tác vụ người dùng đang chờ
+    // Poll định kỳ giữ kết nối TLS luôn ấm & nhận lệnh từ xa / giờ giới nghiêm
     if (connected && !g_pinTypingFlag && !g_waitingNetAuth &&
         uxQueueMessagesWaiting(netReqQueue) == 0 &&
         (millis() - lastPollMs >= POLL_INTERVAL_MS)) {
@@ -1103,7 +1439,7 @@ void netTask(void *pvParameters) {
   }
 }
 
-// ===== ĐỌC / GHI RFID RC522 (CÓ TỰ ĐỌC LẠI CHỐNG HỤT SÓNG) =====
+// ===== ĐỌC / GHI RFID RC522 (TỐI ƯU TỐC ĐỘ & CHỐNG HỤT SÓNG) =====
 String getCardUID() {
   String uidStr = "";
   for (byte i = 0; i < rfid.uid.size; i++) {
@@ -1130,7 +1466,7 @@ bool writeSecretToCard(const String &secret) {
     }
 
     rfid.PCD_StopCrypto1();
-    vTaskDelay(pdMS_TO_TICKS(25));
+    vTaskDelay(pdMS_TO_TICKS(20));
     byte atqa[2];
     byte atqaSize = sizeof(atqa);
     if (rfid.PICC_WakeupA(atqa, &atqaSize) != MFRC522::STATUS_OK || !rfid.PICC_ReadCardSerial()) {
@@ -1184,7 +1520,7 @@ CardReadStatus readSecretFromCardWithRetry(String &outSecret, int maxAttempts = 
     }
 
     rfid.PCD_StopCrypto1();
-    vTaskDelay(pdMS_TO_TICKS(25));
+    vTaskDelay(pdMS_TO_TICKS(15));
 
     byte atqa[2];
     byte atqaSize = sizeof(atqa);
@@ -1195,7 +1531,7 @@ CardReadStatus readSecretFromCardWithRetry(String &outSecret, int maxAttempts = 
   return CARD_READ_FAIL;
 }
 
-// ===== ĐẨY CẢNH BÁO AN NINH KHÔNG CHẶN SANG CORE 0 =====
+// ===== ĐẨY CẢNH BÁO & LOG OFFLINE KHÔNG CHẶN SANG CORE 0 =====
 void enqueueSecurityAlert(
   const char* alertType,
   int soLanSai,
@@ -1212,8 +1548,78 @@ void enqueueSecurityAlert(
   xQueueSend(netReqQueue, &req, 0);
 }
 
+void pushOfflineAccessLog(const char* method, const char* result, const char* detail) {
+  int64_t nowEpoch = (int64_t)time(nullptr);
+
+  // Nếu đang có Wi-Fi và hàng đợi còn trống -> đẩy ngay lập tức
+  if (g_netWifiConnected && netReqQueue != NULL && uxQueueSpacesAvailable(netReqQueue) > 2) {
+    NetRequest req;
+    memset(&req, 0, sizeof(req));
+    req.type = NET_SEND_ACCESS_LOG;
+    copySafeStr(req.alertType, sizeof(req.alertType), method);
+    copySafeStr(req.logResult, sizeof(req.logResult), result);
+    copySafeStr(req.alertDetail, sizeof(req.alertDetail), detail);
+    req.eventEpoch = nowEpoch;
+    if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) return;
+  }
+
+  // Nếu mất mạng hoặc hàng đợi bận -> lưu vào bộ đệm vòng để đồng bộ bù sau
+  int tail = (g_offlineLogHead + g_offlineLogCount) % MAX_OFFLINE_LOGS;
+  if (g_offlineLogCount == MAX_OFFLINE_LOGS) {
+    g_offlineLogHead = (g_offlineLogHead + 1) % MAX_OFFLINE_LOGS;
+  } else {
+    g_offlineLogCount++;
+  }
+  copySafeStr(g_offlineLogs[tail].method, sizeof(g_offlineLogs[tail].method), method);
+  copySafeStr(g_offlineLogs[tail].result, sizeof(g_offlineLogs[tail].result), result);
+  copySafeStr(g_offlineLogs[tail].detail, sizeof(g_offlineLogs[tail].detail), detail);
+  g_offlineLogs[tail].epochSec = nowEpoch;
+}
+
+void flushOfflineAccessLogs() {
+  if (!g_netWifiConnected || g_offlineLogCount == 0 || g_waitingNetAuth) return;
+  unsigned long now = millis();
+  if (now - g_lastOfflineLogFlushMs < 1500) return;
+  if (uxQueueMessagesWaiting(netReqQueue) > 0) return;
+
+  g_lastOfflineLogFlushMs = now;
+  OfflineLogItem &item = g_offlineLogs[g_offlineLogHead];
+
+  NetRequest req;
+  memset(&req, 0, sizeof(req));
+  req.type = NET_SEND_ACCESS_LOG;
+  copySafeStr(req.alertType, sizeof(req.alertType), item.method);
+  copySafeStr(req.logResult, sizeof(req.logResult), item.result);
+  copySafeStr(req.alertDetail, sizeof(req.alertDetail), item.detail);
+  req.eventEpoch = item.epochSec;
+
+  if (xQueueSend(netReqQueue, &req, 0) == pdTRUE) {
+    g_offlineLogHead = (g_offlineLogHead + 1) % MAX_OFFLINE_LOGS;
+    g_offlineLogCount--;
+  }
+}
+
+void recordBlockedAttemptIfAllowed(const char* method, const char* detail) {
+  unsigned long now = millis();
+  if (now - g_lastBlockLogMs < BLOCK_LOG_COOLDOWN) return;
+  g_lastBlockLogMs = now;
+  pushOfflineAccessLog(method, "ThatBai", detail);
+}
+
 // ===== XÁC THỰC MẬT KHẨU OFFLINE KHI MẤT MẠNG / LỖI SERVER =====
 void handleOfflinePinCheck(const String &pin) {
+  // Kiểm tra bảo vệ 2 lớp: Khóa cứng & Giờ giới nghiêm vẫn chặn kể cả Offline
+  if (g_gateMode == GATE_LOCKED) {
+    showToast("CONG KHOA CUNG!", "Lien he quan ly", 2200);
+    recordBlockedAttemptIfAllowed("MatKhauPIN_Offline", "Co nhap PIN khi cong khoa cung (Offline)");
+    return;
+  }
+  if (isCurfewActiveNow()) {
+    showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2200);
+    recordBlockedAttemptIfAllowed("MatKhauPIN_Offline", "Co nhap PIN trong gio gioi nghiem (Offline)");
+    return;
+  }
+
   if (!g_hasOfflinePin || g_cachedPinHash.length() != 64) {
     showToast("TAM MAT MANG", "Chua co ma luu!", 2200);
     return;
@@ -1226,8 +1632,10 @@ void handleOfflinePinCheck(const String &pin) {
     syncPinStateToDisplay(false, 0, 0);
     showToast("MO CUA OFFLINE", "Che do du phong", 1800);
     triggerOpenDoor();
+    pushOfflineAccessLog("MatKhauPIN_Offline", "ThanhCong", "Mo cua bang PIN du phong (Offline)");
   } else {
     wrongPinCount++;
+    pushOfflineAccessLog("MatKhauPIN_Offline", "ThatBai", "Nhap sai mat khau ban phim (Offline)");
     if (wrongPinCount >= MAX_WRONG_PIN_ATTEMPTS) {
       pinLockUntilMs = millis() + PIN_LOCK_MS;
       syncPinStateToDisplay(false, 0, pinLockUntilMs);
@@ -1286,10 +1694,97 @@ void handleNetResponses() {
       }
     } else if (resp.type == RESP_SYNC_PIN_HASH) {
       saveOfflinePinHash(String(resp.pinHash));
+
+    } else if (resp.type == RESP_GATE_POLICY) {
+      if (resp.serverTime >= MIN_VALID_EPOCH) {
+        syncClockFromServer(resp.serverTime);
+      }
+
+      bool policyChanged = false;
+      uint8_t prevMode = g_gateMode;
+
+      if (resp.hasGateMode && resp.gateMode != g_gateMode) {
+        g_gateMode = resp.gateMode;
+        policyChanged = true;
+
+        if (g_gateMode == GATE_LOCKED) {
+          // Khóa cứng tức thì: đóng cửa ngay lập tức, hủy nhập PIN
+          triggerCloseDoor(true);
+          if (pinBuffer.length() > 0) {
+            pinBuffer = "";
+            syncPinStateToDisplay(false, 0, pinLockUntilMs);
+          }
+          showToast("CONG KHOA CUNG!", "Quan ly da khoa", 2200);
+        } else if (g_gateMode == GATE_OPEN_HOLD) {
+          triggerHoldOpenDoor(true);
+          showToast("MO GIU SU CO!", "Quan ly mo cua", 2000);
+        } else {
+          // Quay về bình thường
+          if (prevMode == GATE_OPEN_HOLD) {
+            triggerHoldOpenDoor(false);
+            showToast("DONG CUA LAI", "Che do binh thuong", 1800);
+          } else if (prevMode == GATE_LOCKED) {
+            showToast("DA MO KHOA CONG", "Hoat dong lai!", 1800);
+          }
+        }
+      }
+
+      if (resp.hasCurfew) {
+        if (resp.curfewEnabled != g_curfewEnabled ||
+            resp.curfewStartMin != g_curfewStartMin ||
+            resp.curfewEndMin != g_curfewEndMin) {
+          g_curfewEnabled  = resp.curfewEnabled;
+          g_curfewStartMin = resp.curfewStartMin;
+          g_curfewEndMin   = resp.curfewEndMin;
+          policyChanged    = true;
+        }
+      }
+
+      bool nowCurfew = isCurfewActiveNow();
+      if (policyChanged) {
+        saveGatePolicyToNvs(g_gateMode, g_curfewEnabled, g_curfewStartMin, g_curfewEndMin);
+      }
+      syncGatePolicyToDisplay(g_gateMode, nowCurfew, g_curfewEndMin);
+
+    } else if (resp.type == RESP_REMOTE_CMD) {
+      String cid = String(resp.cmdId);
+      if (cid.length() > 0 && cid == g_lastExecutedCmdId) {
+        continue; // Chống thực thi trùng 1 lệnh
+      }
+      if (cid.length() > 0) g_lastExecutedCmdId = cid;
+
+      String action = String(resp.cmdAction);
+      String lbl = strlen(resp.label) > 0 ? String(resp.label) : "Quan ly";
+
+      if (action == "CLOSE") {
+        if (g_gateMode == GATE_OPEN_HOLD) {
+          g_gateMode = GATE_NORMAL;
+          saveGatePolicyToNvs(g_gateMode, g_curfewEnabled, g_curfewStartMin, g_curfewEndMin);
+          syncGatePolicyToDisplay(g_gateMode, isCurfewActiveNow(), g_curfewEndMin);
+        }
+        triggerCloseDoor(true);
+        showToast("DONG CUA TU XA", lbl, 1800);
+      } else if (action == "OPEN") {
+        // Quản lý/Chủ trọ bấm mở cửa có bypassLock = true -> mở được xuyên giới nghiêm & khóa cứng
+        if (!resp.bypassLock && (g_gateMode == GATE_LOCKED || isCurfewActiveNow())) {
+          showToast(g_gateMode == GATE_LOCKED ? "CONG KHOA CUNG!" : "GIO GIOI NGHIEM", "Khong the mo!", 2000);
+        } else {
+          showToast(resp.bypassLock ? "QUAN LY MO CUA" : "MO CUA TU XA", lbl, 1800);
+          triggerOpenDoor();
+        }
+      }
+
     } else if (resp.type == RESP_REMOTE_OPEN) {
       String lbl = strlen(resp.label) > 0 ? String(resp.label) : "NFC";
-      showToast("MO CUA NFC", lbl, 1800);
-      triggerOpenDoor();
+      if (!resp.bypassLock && g_gateMode == GATE_LOCKED) {
+        showToast("CONG KHOA CUNG!", "NFC bi chan!", 2000);
+      } else if (!resp.bypassLock && isCurfewActiveNow()) {
+        showToast("GIO GIOI NGHIEM", "NFC bi chan!", 2000);
+      } else {
+        showToast("MO CUA NFC", lbl, 1800);
+        triggerOpenDoor();
+      }
+
     } else if (resp.type == RESP_WRITE_JOB) {
       String sid = String(resp.sessionId);
       if (sid != pendingSessionId) {
@@ -1334,7 +1829,14 @@ void handleNetResponses() {
           handleBackendRejectedCard("MA THE SAI", "Moi quet lai!", "Backend tu choi ma the", resp.uidMasked);
         }
       } else if (resp.statusCode == 2) {
-        showToast("THE KHONG HOP LE", "Moi quet lai!", 2000);
+        String rc = String(resp.reasonCode);
+        if (rc == "GATE_LOCKED") {
+          showToast("CONG KHOA CUNG!", "Lien he quan ly", 2200);
+        } else if (rc == "CURFEW_ACTIVE") {
+          showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2200);
+        } else {
+          showToast("THE KHONG HOP LE", "Moi quet lai!", 2000);
+        }
       } else if (resp.statusCode == -2) {
         showToast("LOI MAY CHU", "Thu lai sau!", 2200);
       } else {
@@ -1357,6 +1859,13 @@ void handleNetResponses() {
         pinLockUntilMs = 0;
         syncPinStateToDisplay(false, 0, 0);
         triggerOpenDoor();
+      } else if (resp.statusCode == 2) {
+        String rc = String(resp.reasonCode);
+        if (rc == "GATE_LOCKED") {
+          showToast("CONG KHOA CUNG!", "Lien he quan ly", 2200);
+        } else {
+          showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2200);
+        }
       } else if (resp.statusCode == 0) {
         wrongPinCount++;
         if (wrongPinCount >= MAX_WRONG_PIN_ATTEMPTS) {
@@ -1408,7 +1917,7 @@ void handleNetResponses() {
   }
 }
 
-// ===== XỬ LÝ BÀN PHÍM HX-543 =====
+// ===== XỬ LÝ BÀN PHÍM HX-543 (PHÍM D ĐÓNG CỬA TỨC THÌ) =====
 void handleKeypadInput() {
   unsigned long now = millis();
 
@@ -1426,13 +1935,27 @@ void handleKeypadInput() {
   char k = keypad.getKey();
   if (!k) return;
 
-  // Phím D: ưu tiên đóng cửa ngay lập tức dù chưa hết thời gian tự đóng
-  if (k == 'D' && triggerCloseDoor()) {
+  // Phím D: ưu tiên cao nhất - đóng cửa ngay lập tức nếu cửa đang mở (hoạt động cả khi khóa bàn phím/giới nghiêm)
+  if (k == 'D') {
+    if (triggerCloseDoor(false)) {
+      if (pinBuffer.length() > 0) {
+        pinBuffer = "";
+        syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      }
+      clearToast();
+      return;
+    }
+    if (g_doorState == DOOR_OPEN_HOLD) {
+      showToast("MO GIU SU CO!", "Tat tren Web", 1500);
+      return;
+    }
     if (pinBuffer.length() > 0) {
       pinBuffer = "";
       syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      showToast("DA HUY NHAP", "Quay ve cho", 1000);
+      return;
     }
-    clearToast();
+    showToast("CUA DANG DONG", "Da dong san", 1000);
     return;
   }
 
@@ -1440,6 +1963,20 @@ void handleKeypadInput() {
 
   if (isWriteMode) {
     showToast("DANG GHI THE", "Vui long cho...", 1200);
+    return;
+  }
+
+  // Chặn nhập mật khẩu nếu Quản lý đang Khóa cứng cổng
+  if (g_gateMode == GATE_LOCKED) {
+    showToast("CONG KHOA CUNG!", "Lien he quan ly", 1800);
+    recordBlockedAttemptIfAllowed("MatKhauPIN", "Co bam ban phim khi cong dang khoa cung");
+    return;
+  }
+
+  // Chặn nhập mật khẩu nếu đang trong khung giờ giới nghiêm
+  if (isCurfewActiveNow()) {
+    showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 1800);
+    recordBlockedAttemptIfAllowed("MatKhauPIN", "Co bam ban phim trong gio gioi nghiem");
     return;
   }
 
@@ -1460,12 +1997,6 @@ void handleKeypadInput() {
     if (pinBuffer.length() > 0) {
       pinBuffer.remove(pinBuffer.length() - 1);
       syncPinStateToDisplay(pinBuffer.length() > 0, pinBuffer.length(), pinLockUntilMs);
-    }
-  } else if (k == 'D') {
-    if (pinBuffer.length() > 0) {
-      pinBuffer = "";
-      syncPinStateToDisplay(false, 0, pinLockUntilMs);
-      showToast("DA HUY NHAP", "Quay ve cho", 1000);
     }
   } else if (k == '#') {
     if ((int)pinBuffer.length() < MAX_PIN_LEN) {
@@ -1501,6 +2032,35 @@ void handleKeypadInput() {
   }
 }
 
+// ===== GIÁM SÁT TỰ ĐỘNG ĐÓNG CỬA KHI ĐẾN GIỜ GIỚI NGHIÊM =====
+void monitorCurfewTransition() {
+  unsigned long now = millis();
+  if (now - g_lastCurfewCheckMs < 1000) return;
+  g_lastCurfewCheckMs = now;
+
+  bool nowCurfew = isCurfewActiveNow();
+  if (nowCurfew != g_prevCurfewActive) {
+    g_prevCurfewActive = nowCurfew;
+    syncGatePolicyToDisplay(g_gateMode, nowCurfew, g_curfewEndMin);
+
+    if (nowCurfew) {
+      // Vừa bước sang giờ giới nghiêm -> tự động đóng cửa ngay lập tức (trừ khi đang mở giữ sự cố)
+      if (g_gateMode != GATE_OPEN_HOLD) {
+        triggerCloseDoor(false);
+      }
+      if (pinBuffer.length() > 0) {
+        pinBuffer = "";
+        syncPinStateToDisplay(false, 0, pinLockUntilMs);
+      }
+      showToast("GIO GIOI NGHIEM", "Cua tu dong dong", 2400);
+    } else {
+      showToast("HET GIOI NGHIEM", "Cua hoat dong lai", 2000);
+    }
+  } else {
+    g_sharedCurfewActive = nowCurfew;
+  }
+}
+
 #if ENABLE_DEBUG_SERIAL
 void handleSerialCommand() {
   if (!Serial.available()) return;
@@ -1510,6 +2070,29 @@ void handleSerialCommand() {
 
   if (cmd == "test") {
     triggerOpenDoor();
+  } else if (cmd == "close") {
+    triggerCloseDoor(true);
+  } else if (cmd == "lock") {
+    g_gateMode = GATE_LOCKED;
+    triggerCloseDoor(true);
+    saveGatePolicyToNvs(g_gateMode, g_curfewEnabled, g_curfewStartMin, g_curfewEndMin);
+    syncGatePolicyToDisplay(g_gateMode, isCurfewActiveNow(), g_curfewEndMin);
+    showToast("CONG KHOA CUNG!", "Test Serial", 1800);
+  } else if (cmd == "unlockgate") {
+    g_gateMode = GATE_NORMAL;
+    triggerHoldOpenDoor(false);
+    saveGatePolicyToNvs(g_gateMode, g_curfewEnabled, g_curfewStartMin, g_curfewEndMin);
+    syncGatePolicyToDisplay(g_gateMode, isCurfewActiveNow(), g_curfewEndMin);
+    showToast("DA MO KHOA CONG", "Test Serial", 1800);
+  } else if (cmd == "status") {
+    int hh = 0, mm = 0;
+    bool okTime = getVietnamHourMin(hh, mm);
+    Serial.printf("[STATUS] WiFi=%d | Time=%s (%02d:%02d) | Mode=%u | Curfew=%d (%02d:%02d-%02d:%02d, active=%d) | OffLogs=%d\n",
+                  g_netWifiConnected, okTime ? "SYNC" : "NO", hh, mm,
+                  g_gateMode, g_curfewEnabled,
+                  g_curfewStartMin / 60, g_curfewStartMin % 60,
+                  g_curfewEndMin / 60, g_curfewEndMin % 60,
+                  isCurfewActiveNow(), g_offlineLogCount);
   } else if (cmd == "unlock") {
     wrongCardCount = 0;
     cardLockUntilMs = 0;
@@ -1557,24 +2140,25 @@ void handleSerialCommand() {
 void setup() {
   Serial.begin(115200);
 
-  // Nạp bản băm mật khẩu dự phòng từ Flash NVS ngay khi khởi động
-  loadOfflinePinHash();
+  // Nạp mật khẩu Offline + trạng thái khóa cứng + cấu hình giờ giới nghiêm từ Flash NVS
+  loadSecurityPrefsFromNvs();
 
   displayMutex = xSemaphoreCreateMutex();
-  netReqQueue  = xQueueCreate(6, sizeof(NetRequest));
-  netRespQueue = xQueueCreate(8, sizeof(NetResponse));
+  netReqQueue  = xQueueCreate(8, sizeof(NetRequest));
+  netRespQueue = xQueueCreate(10, sizeof(NetResponse));
 
-  // 1. Khởi tạo LCD 1602 I2C trên chân mới (SDA=23, SCL=22) tốc độ 50kHz chống nhiễu
+  // 1. Khởi tạo LCD 1602 I2C trên chân (SDA=23, SCL=22) tốc độ 50kHz chống nhiễu
   initI2cBus();
   lcd.init();
-  initI2cBus();      // Đảm bảo bus luôn khóa đúng chân (23, 22) và tốc độ 50kHz sau lcd.init()
+  initI2cBus();
   lcd.backlight();
   resyncLcd4Bit(true);
 
+  syncGatePolicyToDisplay(g_gateMode, false, g_curfewEndMin);
   setOpMessage("HE THONG CONG", "Khoi dong...");
   xTaskCreatePinnedToCore(uiTask, "UiTask", 4096, NULL, 1, NULL, 1);
 
-  // 2. Khởi tạo RC522 theo cụm chân mới (SCK=19, MISO=5, MOSI=18, SS=21, RST=17)
+  // 2. Khởi tạo RC522 theo cụm chân (SCK=19, MISO=5, MOSI=18, SS=21, RST=17)
   SPI.begin(SPI_SCK, SPI_MISO, SPI_MOSI, SS_PIN);
   rfid.PCD_Init();
   delay(40);
@@ -1582,7 +2166,7 @@ void setup() {
   rfid.PCD_SetAntennaGain(rfid.RxGain_38dB);
   for (byte i = 0; i < 6; i++) key.keyByte[i] = 0xFF;
 
-  // 3. Cấu hình bàn phím HX-543 (chống dội 35ms ổn định cho phím màng)
+  // 3. Cấu hình bàn phím HX-543
   keypad.setDebounceTime(35);
   keypad.setHoldTime(400);
 
@@ -1592,12 +2176,13 @@ void setup() {
   doorServo.write(ANGLE_CLOSE);
   xTaskCreatePinnedToCore(doorTask, "DoorTask", 3072, NULL, 2, NULL, 1);
 
-  // 5. Khởi chạy luồng mạng chuyên biệt (Core 0, 12KB stack cho TLS ổn định)
+  // 5. Khởi chạy luồng mạng chuyên biệt (Core 0, 12KB stack cho TLS Keep-Alive ổn định)
   xTaskCreatePinnedToCore(netTask, "NetTask", 12288, NULL, 1, NULL, 0);
 
   clearOpMessage();
 #if ENABLE_DEBUG_SERIAL
-  Serial.printf("[BOOT] Debug Serial ENABLED | OfflinePIN=%s\n", g_hasOfflinePin ? "READY" : "EMPTY");
+  Serial.printf("[BOOT] Debug ENABLED | OfflinePIN=%s | GateMode=%u | Curfew=%d\n",
+                g_hasOfflinePin ? "READY" : "EMPTY", g_gateMode, g_curfewEnabled);
 #else
   Serial.println("[BOOT] System Ready");
 #endif
@@ -1609,7 +2194,13 @@ void loop() {
   // 1. Nhận phản hồi mạng tức thời từ Core 0
   handleNetResponses();
 
-  // 2. Chống kẹt trạng thái chờ xác thực quá lâu (tự fallback Offline nếu là xác thực PIN)
+  // 2. Giám sát chuyển trạng thái khung giờ giới nghiêm (tự đóng cửa đúng giờ)
+  monitorCurfewTransition();
+
+  // 3. Đẩy bù các bản ghi lịch sử Offline khi có mạng trở lại
+  flushOfflineAccessLogs();
+
+  // 4. Chống kẹt trạng thái chờ xác thực quá lâu (tự fallback Offline nếu là xác thực PIN)
   if (g_waitingNetAuth && (now - g_waitingNetStartMs >= AUTH_WATCHDOG_MS)) {
     NetReqType timedOutType = g_activeReqType;
     String fallbackPin = g_pendingPinForCache;
@@ -1625,20 +2216,20 @@ void loop() {
     }
   }
 
-  // 3. Quét bàn phím & Serial debug (nếu bật)
+  // 5. Quét bàn phím & Serial debug (nếu bật)
 #if ENABLE_DEBUG_SERIAL
   handleSerialCommand();
 #endif
   handleKeypadInput();
 
-  // 4. Tự mở lại đầu đọc thẻ sau khi hết 5 phút khóa
+  // 6. Tự mở lại đầu đọc thẻ sau khi hết 5 phút khóa
   if (cardLockUntilMs > 0 && (long)(cardLockUntilMs - now) <= 0) {
     cardLockUntilMs = 0;
     wrongCardCount = 0;
     syncCardLockToDisplay(0);
   }
 
-  // 5. Kiểm tra hết hạn chế độ ghi thẻ
+  // 7. Kiểm tra hết hạn chế độ ghi thẻ
   if (isWriteMode && (now - writeModeStartMs > WRITE_TIMEOUT_MS)) {
     isWriteMode           = false;
     isRemoteWrite         = false;
@@ -1648,7 +2239,7 @@ void loop() {
     showToast("HET GIO GHI", "Quay ve cho", 1800);
   }
 
-  // 6. Quét thẻ RC522 liên tục mỗi 5ms
+  // 8. Quét thẻ RC522 liên tục mỗi 5ms
   if (g_waitingNetAuth || !rfid.PICC_IsNewCardPresent() || !rfid.PICC_ReadCardSerial()) {
     vTaskDelay(pdMS_TO_TICKS(5));
     return;
@@ -1662,7 +2253,7 @@ void loop() {
     return;
   }
 
-  // Nhánh A: Chế độ ghi phôi thẻ mới
+  // Nhánh A: Chế độ ghi phôi thẻ mới (Quản lý vẫn ghi được thẻ kể cả trong giờ giới nghiêm)
   if (isWriteMode) {
     lastCardUid = uid;
     lastCardTimeMs = now;
@@ -1716,6 +2307,39 @@ void loop() {
   }
 
   // Nhánh B: Chế độ quẹt thẻ mở cửa
+  // B1. Chặn tức thì nếu đang Khóa cứng cổng
+  if (g_gateMode == GATE_LOCKED) {
+    lastCardUid = uid;
+    lastCardTimeMs = now;
+    lastCardCooldownMs = 1800;
+    char uidMasked[16];
+    maskUidSafe(uid.c_str(), uidMasked, sizeof(uidMasked));
+    String detail = "Co quet the khi cong khoa cung (UID " + String(uidMasked) + ")";
+    recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
+    showToast("CONG KHOA CUNG!", "Lien he quan ly", 2000);
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+
+  // B2. Chặn tức thì nếu đang trong khung giờ giới nghiêm
+  if (isCurfewActiveNow()) {
+    lastCardUid = uid;
+    lastCardTimeMs = now;
+    lastCardCooldownMs = 1800;
+    char uidMasked[16];
+    maskUidSafe(uid.c_str(), uidMasked, sizeof(uidMasked));
+    String detail = "Co quet the trong gio gioi nghiem (UID " + String(uidMasked) + ")";
+    recordBlockedAttemptIfAllowed("TheTu", detail.c_str());
+    showToast("GIO GIOI NGHIEM", "Mo luc " + formatMinutesHHMM(g_curfewEndMin), 2000);
+    rfid.PICC_HaltA();
+    rfid.PCD_StopCrypto1();
+    vTaskDelay(pdMS_TO_TICKS(5));
+    return;
+  }
+
+  // B3. Chặn nếu đầu đọc đang bị khóa 5 phút do sai thẻ 3 lần
   if (cardLockUntilMs > 0 && (long)(cardLockUntilMs - millis()) > 0) {
     lastCardUid = uid;
     lastCardTimeMs = now;
@@ -1733,10 +2357,16 @@ void loop() {
     syncPinStateToDisplay(false, 0, pinLockUntilMs);
   }
 
+  unsigned long tReadStart = millis();
   String cardSecret = "";
   CardReadStatus readSt = readSecretFromCardWithRetry(cardSecret, 3);
   rfid.PICC_HaltA();
   rfid.PCD_StopCrypto1();
+#if ENABLE_DEBUG_SERIAL
+  Serial.printf("[PERF] RFID read=%d (%lu ms)\n", (int)readSt, millis() - tReadStart);
+#else
+  (void)tReadStart;
+#endif
 
   if (readSt == CARD_READ_FAIL) {
     lastCardUid = uid;

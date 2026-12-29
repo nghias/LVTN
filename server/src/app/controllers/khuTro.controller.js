@@ -2,6 +2,7 @@
 const KhuTroModel = require('../models/khuTro.model');
 const PhongTroModel = require('../models/phongTro.model');
 const NguoiDungModel = require('../models/nguoiDung.model');
+const TheRaVaoService = require('../../services/theRaVao.service');
 
 const { successResponse, errorResponse } = require('../../utils/response.util');
 const {
@@ -16,6 +17,7 @@ const GENERIC_KHU_ACCESS_ERROR =
   'Không tìm thấy khu trọ hoặc bạn không có quyền thao tác!';
 
 const VALID_KHU_STATUSES = ['HoatDong', 'NgungHoatDong'];
+const TIME_HHMM_REGEX = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
 
 function logServerError(context, req, error, extra = {}) {
   console.error(
@@ -52,6 +54,99 @@ function logServerWarn(context, req, reason, extra = {}) {
   );
 }
 
+function formatTimeHHMM(value) {
+  if (!value) return null;
+  const match = String(value).trim().match(TIME_HHMM_REGEX);
+  return match ? `${match[1]}:${match[2]}` : null;
+}
+
+function parseCurfewSchedulePayload(body = {}, existing = null) {
+  const hasKhoaField =
+    body.GioKhoaCua !== undefined || body.gioKhoaCua !== undefined;
+  const hasMoKhoaField =
+    body.GioMoKhoaCua !== undefined || body.gioMoKhoaCua !== undefined;
+  const hasBatField =
+    body.BatGioiNghiem !== undefined || body.batGioiNghiem !== undefined;
+
+  // Nếu không gửi trường giờ nào trong PUT update -> giữ nguyên cấu hình cũ
+  if (existing && !hasKhoaField && !hasMoKhoaField && !hasBatField) {
+    return { provided: false, error: null };
+  }
+
+  const rawKhoa = hasKhoaField
+    ? body.GioKhoaCua ?? body.gioKhoaCua
+    : existing?.GioKhoaCua ?? null;
+  const rawMoKhoa = hasMoKhoaField
+    ? body.GioMoKhoaCua ?? body.gioMoKhoaCua
+    : existing?.GioMoKhoaCua ?? null;
+
+  const cleanKhoaStr =
+    rawKhoa === null || rawKhoa === undefined ? '' : String(rawKhoa).trim();
+  const cleanMoKhoaStr =
+    rawMoKhoa === null || rawMoKhoa === undefined ? '' : String(rawMoKhoa).trim();
+
+  if (cleanKhoaStr && !TIME_HHMM_REGEX.test(cleanKhoaStr)) {
+    return {
+      provided: true,
+      error: 'Giờ khóa cửa không đúng định dạng HH:mm (VD: 00:00 hoặc 23:30)!',
+    };
+  }
+  if (cleanMoKhoaStr && !TIME_HHMM_REGEX.test(cleanMoKhoaStr)) {
+    return {
+      provided: true,
+      error: 'Giờ mở khóa cửa không đúng định dạng HH:mm (VD: 06:00)!',
+    };
+  }
+
+  const gioKhoaCua = cleanKhoaStr ? formatTimeHHMM(cleanKhoaStr) : null;
+  const gioMoKhoaCua = cleanMoKhoaStr ? formatTimeHHMM(cleanMoKhoaStr) : null;
+
+  if ((gioKhoaCua && !gioMoKhoaCua) || (!gioKhoaCua && gioMoKhoaCua)) {
+    return {
+      provided: true,
+      error: 'Vui lòng nhập đầy đủ cả giờ khóa cửa và giờ mở khóa cửa!',
+    };
+  }
+
+  if (gioKhoaCua && gioMoKhoaCua && gioKhoaCua === gioMoKhoaCua) {
+    return {
+      provided: true,
+      error: 'Giờ khóa cửa và giờ mở khóa cửa không được trùng nhau!',
+    };
+  }
+
+  let batGioiNghiem = false;
+  if (hasBatField) {
+    const rawFlag = body.BatGioiNghiem ?? body.batGioiNghiem;
+    batGioiNghiem =
+      rawFlag === true ||
+      rawFlag === 1 ||
+      String(rawFlag).toLowerCase() === 'true' ||
+      String(rawFlag) === '1';
+  } else if (gioKhoaCua && gioMoKhoaCua) {
+    // Nếu người dùng truyền giờ mà không truyền cờ BatGioiNghiem -> mặc định bật
+    batGioiNghiem = existing
+      ? Boolean(existing.BatGioiNghiem) || hasKhoaField || hasMoKhoaField
+      : true;
+  }
+
+  if (batGioiNghiem && (!gioKhoaCua || !gioMoKhoaCua)) {
+    return {
+      provided: true,
+      error:
+        'Vui lòng thiết lập cả giờ khóa cửa và giờ mở khóa cửa trước khi bật giờ giới nghiêm!',
+    };
+  }
+
+  return {
+    provided: true,
+    error: null,
+    GioKhoaCua: gioKhoaCua,
+    GioMoKhoaCua: gioMoKhoaCua,
+    BatGioiNghiem: gioKhoaCua && gioMoKhoaCua ? batGioiNghiem : false,
+  };
+}
+
 class KhuTroController {
   safeDecryptPhone(encryptedPhone) {
     if (!encryptedPhone) return null;
@@ -62,12 +157,26 @@ class KhuTroController {
     }
   }
 
-  // Ẩn tuyệt đối MatKhau và MaMoCua khỏi JSON trả về Frontend
+  // Ẩn tuyệt đối MatKhau và MaMoCua khỏi JSON trả về Frontend; bổ sung trạng thái cổng & giới nghiêm
   sanitizeKhuTro(khu) {
     if (!khu) return null;
     const { MatKhau, MaMoCua, ...safeFields } = khu;
+    const gioKhoaCua = formatTimeHHMM(safeFields.GioKhoaCua);
+    const gioMoKhoaCua = formatTimeHHMM(safeFields.GioMoKhoaCua);
+    const batGioiNghiem = Boolean(safeFields.BatGioiNghiem) && Boolean(gioKhoaCua && gioMoKhoaCua);
+    const trangThaiCong = safeFields.TrangThaiCong || 'NORMAL';
+
     return {
       ...safeFields,
+      GioKhoaCua: gioKhoaCua,
+      GioMoKhoaCua: gioMoKhoaCua,
+      BatGioiNghiem: batGioiNghiem,
+      TrangThaiCong: trangThaiCong,
+      DangTrongGioGioiNghiem: TheRaVaoService.isCurfewActiveForKhu({
+        GioKhoaCua: gioKhoaCua,
+        GioMoKhoaCua: gioMoKhoaCua,
+        BatGioiNghiem: batGioiNghiem,
+      }),
       DaCoMatKhau: Boolean(MatKhau),
       DaGanTheNFC: Boolean(MaMoCua),
     };
@@ -262,6 +371,11 @@ class KhuTroController {
         return errorResponse(res, 'Vui lòng nhập tên khu trọ và địa chỉ!', 400);
       }
 
+      const curfewParsed = parseCurfewSchedulePayload(req.body || {}, null);
+      if (curfewParsed.error) {
+        return errorResponse(res, curfewParsed.error, 400);
+      }
+
       const cleanTenKhu = String(TenKhu).trim();
       const dupName = await KhuTroModel.checkDuplicateTenKhu(cleanTenKhu);
       if (dupName) {
@@ -293,7 +407,6 @@ class KhuTroController {
           );
         }
         hashedDoorCode = hashAccessCode(cleanCode);
-        // UK(MaMoCua) áp dụng toàn bộ bảng KhuTro
         const existed = await KhuTroModel.findByMaMoCua(hashedDoorCode, {
           onlyHoatDong: false,
         });
@@ -312,7 +425,8 @@ class KhuTroController {
         }
       }
 
-      const ownerMaND = Number(MaND) || Number(req.user?.maND || req.user?.MaND);
+      const ownerMaND =
+        Number(MaND) || Number(req.user?.maND || req.user?.MaND);
       const assignee = await NguoiDungModel.findById(ownerMaND);
       if (
         !assignee ||
@@ -333,9 +447,15 @@ class KhuTroController {
         DiaChi: String(DiaChi).trim(),
         MatKhau: hashedPass,
         MaMoCua: hashedDoorCode,
+        GioKhoaCua: curfewParsed.GioKhoaCua ?? null,
+        GioMoKhoaCua: curfewParsed.GioMoKhoaCua ?? null,
+        BatGioiNghiem: curfewParsed.BatGioiNghiem ? 1 : 0,
         TrangThai:
           TrangThai === 'NgungHoatDong' ? 'NgungHoatDong' : 'HoatDong',
       });
+
+      TheRaVaoService.capNhatPinHashOffline(newMaKhu, rawPass);
+      TheRaVaoService.invalidateGatePolicyCache(newMaKhu);
 
       const created = await KhuTroModel.getById(newMaKhu);
       return successResponse(
@@ -382,8 +502,16 @@ class KhuTroController {
         return errorResponse(res, 'Vui lòng nhập tên khu trọ và địa chỉ!', 400);
       }
 
+      const curfewParsed = parseCurfewSchedulePayload(req.body || {}, khuTro);
+      if (curfewParsed.error) {
+        return errorResponse(res, curfewParsed.error, 400);
+      }
+
       const cleanTenKhu = String(TenKhu).trim();
-      const dupName = await KhuTroModel.checkDuplicateTenKhu(cleanTenKhu, maKhu);
+      const dupName = await KhuTroModel.checkDuplicateTenKhu(
+        cleanTenKhu,
+        maKhu
+      );
       if (dupName) {
         return errorResponse(
           res,
@@ -425,7 +553,16 @@ class KhuTroController {
         MoTa: MoTa ? String(MoTa).trim() : '',
         DiaChi: String(DiaChi).trim(),
         TrangThai: nextTrangThai,
+        ...(curfewParsed.provided
+          ? {
+              GioKhoaCua: curfewParsed.GioKhoaCua,
+              GioMoKhoaCua: curfewParsed.GioMoKhoaCua,
+              BatGioiNghiem: curfewParsed.BatGioiNghiem,
+            }
+          : {}),
       });
+
+      TheRaVaoService.invalidateGatePolicyCache(maKhu);
 
       const updated = await KhuTroModel.getById(maKhu);
       return successResponse(
@@ -442,6 +579,46 @@ class KhuTroController {
           409
         );
       }
+      return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
+    }
+  }
+
+  // 5b. [PUT] /api/khu-tro/:maKhu/gio-dong-mo-cua (Cập nhật nhanh khung giờ khóa/mở khóa cửa)
+  async updateGioDongMoCua(req, res) {
+    try {
+      const maKhu = Number(req.params.maKhu);
+      if (!Number.isInteger(maKhu) || maKhu <= 0) {
+        return errorResponse(res, 'Thông tin khu trọ không hợp lệ!', 400);
+      }
+
+      const { error, status, khuTro } = await this.checkKhuTroPermission(
+        maKhu,
+        req.user,
+        req
+      );
+      if (error) return errorResponse(res, error, status);
+
+      const curfewParsed = parseCurfewSchedulePayload(req.body || {}, khuTro);
+      if (curfewParsed.error) {
+        return errorResponse(res, curfewParsed.error, 400);
+      }
+
+      await KhuTroModel.updateGioDongMoCua(maKhu, {
+        GioKhoaCua: curfewParsed.GioKhoaCua,
+        GioMoKhoaCua: curfewParsed.GioMoKhoaCua,
+        BatGioiNghiem: curfewParsed.BatGioiNghiem,
+      });
+
+      TheRaVaoService.invalidateGatePolicyCache(maKhu);
+
+      const updated = await KhuTroModel.getById(maKhu);
+      const msg = curfewParsed.BatGioiNghiem
+        ? `Đã bật giờ giới nghiêm cho ${khuTro.TenKhu}: khóa lúc ${curfewParsed.GioKhoaCua}, mở lại lúc ${curfewParsed.GioMoKhoaCua}!`
+        : `Đã cập nhật và tắt chế độ tự động khóa giờ giới nghiêm cho ${khuTro.TenKhu}!`;
+
+      return successResponse(res, msg, this.sanitizeKhuTro(updated));
+    } catch (error) {
+      logServerError('KhuTroController.updateGioDongMoCua', req, error);
       return errorResponse(res, GENERIC_SERVER_ERROR_MESSAGE, 500);
     }
   }
@@ -480,6 +657,8 @@ class KhuTroController {
       }
 
       await KhuTroModel.updateTrangThai(maKhu, nextTrangThai);
+      TheRaVaoService.invalidateGatePolicyCache(maKhu);
+
       const updated = await KhuTroModel.getById(maKhu);
       return successResponse(
         res,
@@ -494,7 +673,7 @@ class KhuTroController {
     }
   }
 
-  // 7. [PUT] /api/khu-tro/:maKhu/mat-khau (Đổi mật khẩu mở cửa 6 chữ số -> băm Bcrypt)
+  // 7. [PUT] /api/khu-tro/:maKhu/mat-khau (Đổi mật khẩu mở cửa 6 chữ số -> băm Bcrypt & đồng bộ Offline PIN ESP32)
   async updateMatKhauCua(req, res) {
     try {
       const maKhu = Number(req.params.maKhu);
@@ -522,6 +701,10 @@ class KhuTroController {
 
       const hashedPass = await hashPassword(rawPass);
       await KhuTroModel.updateMatKhau(maKhu, hashedPass);
+
+      // Tự động đẩy mã băm HMAC-SHA256 xuống ESP32 ở chu kỳ poll tiếp theo
+      TheRaVaoService.capNhatPinHashOffline(maKhu, rawPass);
+
       const updated = await KhuTroModel.getById(maKhu);
       return successResponse(
         res,
@@ -564,8 +747,6 @@ class KhuTroController {
       }
 
       const hashedCode = hashAccessCode(cleanCode);
-
-      // Kiểm tra trùng mã thẻ NFC trên toàn bộ bảng KhuTro
       const existed = await KhuTroModel.findByMaMoCua(hashedCode, {
         onlyHoatDong: false,
         excludeMaKhu: maKhu,
@@ -653,6 +834,7 @@ class KhuTroController {
         });
       }
 
+      TheRaVaoService.invalidateGatePolicyCache(maKhu);
       return successResponse(res, 'Đã xóa cơ sở thành công!');
     } catch (error) {
       logServerError('KhuTroController.deleteKhuTro', req, error);
@@ -681,6 +863,7 @@ module.exports = {
   getKhuTroDetail: controller.getKhuTroDetail.bind(controller),
   createKhuTro: controller.createKhuTro.bind(controller),
   updateKhuTro: controller.updateKhuTro.bind(controller),
+  updateGioDongMoCua: controller.updateGioDongMoCua.bind(controller),
   updateTrangThaiKhuTro: controller.updateTrangThaiKhuTro.bind(controller),
   updateMatKhauCua: controller.updateMatKhauCua.bind(controller),
   updateMaMoCua: controller.updateMaMoCua.bind(controller),

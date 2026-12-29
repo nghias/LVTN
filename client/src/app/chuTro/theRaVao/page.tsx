@@ -17,6 +17,58 @@ import { isWebNfcSupported, readNfcDoorTag } from "@/utils/webNfc.util";
 
 const AUTO_REFRESH_MS = 4000;
 
+const METHOD_META: Record<string, { label: string; className: string }> = {
+  RFID: {
+    label: "Thẻ từ RFID",
+    className: "bg-teal-50 text-teal-800 border-teal-200",
+  },
+  NFC: {
+    label: "NFC điện thoại",
+    className: "bg-sky-50 text-sky-800 border-sky-200",
+  },
+  PIN: {
+    label: "Mật khẩu PIN",
+    className: "bg-indigo-50 text-indigo-800 border-indigo-200",
+  },
+  PIN_Offline: {
+    label: "PIN (Offline)",
+    className: "bg-amber-50 text-amber-800 border-amber-200",
+  },
+  RemoteWeb: {
+    label: "Điều khiển Web",
+    className: "bg-purple-50 text-purple-800 border-purple-200",
+  },
+};
+
+function renderMethodBadge(method?: string) {
+  const meta = METHOD_META[method || "RFID"] || {
+    label: method || "RFID",
+    className: "bg-slate-100 text-slate-700 border-slate-200",
+  };
+  return (
+    <span
+      className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[11px] font-bold whitespace-nowrap ${meta.className}`}
+    >
+      {meta.label}
+    </span>
+  );
+}
+
+function renderResultBadge(ketQua?: string) {
+  if (ketQua === "ThatBai") {
+    return (
+      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border bg-rose-50 text-rose-700 border-rose-200 text-[11px] font-bold whitespace-nowrap">
+        Bị chặn / Thất bại
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full border bg-emerald-50 text-emerald-800 border-emerald-200 text-[11px] font-bold whitespace-nowrap">
+      Thành công
+    </span>
+  );
+}
+
 function formatCountdown(remainMs: number) {
   const totalSec = Math.max(0, Math.ceil(remainMs / 1000));
   const mins = Math.floor(totalSec / 60);
@@ -93,6 +145,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   const nfcAbortRef = useRef<AbortController | null>(null);
 
   const [selectedMaKhu, setSelectedMaKhu] = useState<string>("");
+  const [selectedPhuongThuc, setSelectedPhuongThuc] = useState<string>("");
+  const [selectedKetQua, setSelectedKetQua] = useState<string>("");
   const [keyword, setKeyword] = useState<string>("");
   const [tuNgay, setTuNgay] = useState<string>("");
   const [denNgay, setDenNgay] = useState<string>("");
@@ -101,6 +155,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
     maKhu: "",
     tuNgay: "",
     denNgay: "",
+    phuongThuc: "",
+    ketQua: "",
     keyword: "",
   });
   const isFetchingRef = useRef<boolean>(false);
@@ -131,6 +187,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
         maKhu?: string;
         tuNgay?: string;
         denNgay?: string;
+        phuongThuc?: string;
+        ketQua?: string;
         keyword?: string;
       },
       silent = false
@@ -142,6 +200,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
         maKhu: isChuTro ? (overrides?.maKhu ?? current.maKhu) : undefined,
         tuNgay: overrides?.tuNgay ?? current.tuNgay,
         denNgay: overrides?.denNgay ?? current.denNgay,
+        phuongThuc: overrides?.phuongThuc ?? current.phuongThuc,
+        ketQua: overrides?.ketQua ?? current.ketQua,
         keyword: overrides?.keyword ?? current.keyword,
       };
 
@@ -279,6 +339,8 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
       maKhu: selectedMaKhu,
       tuNgay,
       denNgay,
+      phuongThuc: selectedPhuongThuc,
+      ketQua: selectedKetQua,
       keyword,
     };
     initializedRef.current = false;
@@ -288,16 +350,24 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
   const handleClearFilter = () => {
     setTuNgay("");
     setDenNgay("");
+    setSelectedPhuongThuc("");
+    setSelectedKetQua("");
     setKeyword("");
     appliedFiltersRef.current = {
       maKhu: selectedMaKhu,
       tuNgay: "",
       denNgay: "",
+      phuongThuc: "",
+      ketQua: "",
       keyword: "",
     };
     initializedRef.current = false;
     fetchLichSu(appliedFiltersRef.current, false);
   };
+
+  const hasActiveFilter = Boolean(
+    tuNgay || denNgay || keyword || selectedPhuongThuc || selectedKetQua
+  );
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-slate-900">
@@ -312,11 +382,17 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
                 : "Quản Lý Ra Vào (Cơ Sở Phụ Trách)"}
             </h1>
             <p className="text-xs text-slate-500 mt-1">
-              Mở cổng bằng NFC trên điện thoại, nhận cảnh báo xâm nhập bất thường và theo dõi lịch sử mở cửa trực tiếp.
+              Theo dõi toàn bộ nhật ký mở cửa (Thẻ RFID, Mật khẩu PIN, NFC điện thoại, Điều khiển từ xa) và cảnh báo an ninh trực tiếp.
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Link
+              href="/chuTro/khuTro"
+              className="inline-flex items-center justify-center px-4 py-2.5 rounded-full bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-bold transition no-underline"
+            >
+              Điều khiển cổng &amp; Giờ khóa
+            </Link>
             <Link
               href="/chuTro/theRaVao/danhSach"
               className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold shadow-xs transition no-underline"
@@ -529,11 +605,12 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           </div>
         )}
 
+        {/* Bộ lọc mở rộng: Từ khóa, Phương thức, Kết quả, Từ ngày, Đến ngày */}
         <form
           onSubmit={handleFilterSubmit}
-          className="bg-slate-50 p-4 rounded-2xl border border-slate-200 flex flex-col lg:flex-row lg:items-end gap-3 w-full"
+          className="bg-slate-50 p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-end w-full"
         >
-          <div className="flex-1">
+          <div className="lg:col-span-3">
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Tìm kiếm
             </label>
@@ -541,12 +618,45 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="text"
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
-              placeholder="Tên người mở cửa, tên phòng, tên cơ sở..."
+              placeholder="Tên người mở, phòng, chi tiết..."
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs focus:outline-none focus:ring-2 focus:ring-[#00FFCC]"
             />
           </div>
 
-          <div>
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Phương thức
+            </label>
+            <select
+              value={selectedPhuongThuc}
+              onChange={(e) => setSelectedPhuongThuc(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+            >
+              <option value="">Tất cả phương thức</option>
+              <option value="RFID">Thẻ từ RFID</option>
+              <option value="NFC">NFC điện thoại</option>
+              <option value="PIN">Mật khẩu PIN</option>
+              <option value="PIN_Offline">PIN (Offline)</option>
+              <option value="RemoteWeb">Điều khiển Web</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
+            <label className="block text-xs font-bold text-slate-700 mb-1">
+              Kết quả
+            </label>
+            <select
+              value={selectedKetQua}
+              onChange={(e) => setSelectedKetQua(e.target.value)}
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold"
+            >
+              <option value="">Tất cả kết quả</option>
+              <option value="ThanhCong">Thành công</option>
+              <option value="ThatBai">Bị chặn / Thất bại</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Từ ngày
             </label>
@@ -554,11 +664,11 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="date"
               value={tuNgay}
               onChange={(e) => setTuNgay(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
             />
           </div>
 
-          <div>
+          <div className="lg:col-span-2">
             <label className="block text-xs font-bold text-slate-700 mb-1">
               Đến ngày
             </label>
@@ -566,24 +676,25 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               type="date"
               value={denNgay}
               onChange={(e) => setDenNgay(e.target.value)}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
+              className="w-full px-3 py-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold"
             />
           </div>
 
-          <div className="flex gap-2">
+          <div className="lg:col-span-1 flex gap-1.5">
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer whitespace-nowrap"
+              className="flex-1 px-3 py-2.5 rounded-xl bg-[#00FFCC] hover:bg-[#00e6b8] text-slate-900 border border-teal-300 text-xs font-bold cursor-pointer whitespace-nowrap"
             >
-              Lọc lịch sử
+              Lọc
             </button>
-            {(tuNgay || denNgay || keyword) && (
+            {hasActiveFilter && (
               <button
                 type="button"
                 onClick={handleClearFilter}
-                className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer whitespace-nowrap"
+                title="Xóa bộ lọc"
+                className="px-2.5 py-2.5 rounded-xl bg-white hover:bg-slate-100 border border-slate-300 text-slate-700 text-xs font-bold cursor-pointer"
               >
-                Xóa lọc
+                ✕
               </button>
             )}
           </div>
@@ -595,7 +706,7 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
           </div>
         ) : lichSu.length === 0 ? (
           <div className="p-12 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-300 text-sm text-slate-600">
-            Chưa có lượt quẹt thẻ mở cửa nào được ghi nhận.
+            Chưa có lượt ra vào nào được ghi nhận phù hợp bộ lọc.
           </div>
         ) : (
           <>
@@ -603,30 +714,46 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
             <div className="grid grid-cols-1 gap-3 md:hidden">
               {lichSu.map((ls) => {
                 const isNew = newLogIds.includes(ls.MaLS);
+                const isFailed = ls.KetQua === "ThatBai";
                 const { dateLabel, timeLabel } = extractScanDateAndTime(ls);
                 return (
                   <div
                     key={ls.MaLS}
-                    className={`p-4 rounded-2xl border flex items-center justify-between gap-3 transition-colors duration-700 ${
+                    className={`p-4 rounded-2xl border space-y-2 transition-colors duration-700 ${
                       isNew
                         ? "border-emerald-400 bg-emerald-50"
-                        : "border-slate-200 bg-white"
+                        : isFailed
+                          ? "border-rose-200 bg-rose-50/40"
+                          : "border-slate-200 bg-white"
                     }`}
                   >
-                    <div>
-                      <p className="font-bold text-slate-900 text-sm">
-                        {ls.HoTen}
-                      </p>
-                      <p className="text-xs text-slate-500">
-                        {ls.TenPhong || "—"} • {ls.TenKhu || "—"}
-                      </p>
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <p className="font-bold text-slate-900 text-sm">
+                          {ls.HoTen}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {ls.TenPhong || "—"} • {ls.TenKhu || "—"}
+                        </p>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <p className="font-mono font-bold text-teal-700 text-sm">
+                          {timeLabel}
+                        </p>
+                        <p className="text-xs text-slate-500">{dateLabel}</p>
+                      </div>
                     </div>
-                    <div className="text-right shrink-0">
-                      <p className="font-mono font-bold text-teal-700 text-sm">
-                        {timeLabel}
-                      </p>
-                      <p className="text-xs text-slate-500">{dateLabel}</p>
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {renderMethodBadge(ls.PhuongThuc)}
+                      {renderResultBadge(ls.KetQua)}
                     </div>
+
+                    {ls.LyDo && (
+                      <p className="text-xs text-slate-600 leading-relaxed pt-1 border-t border-slate-100">
+                        {ls.LyDo}
+                      </p>
+                    )}
                   </div>
                 );
               })}
@@ -637,36 +764,57 @@ function LichSuRaVaoContent({ user }: { user: UserProfile }) {
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 text-xs uppercase">
-                    <th className="py-3.5 px-4 font-bold">Ngày Quẹt</th>
-                    <th className="py-3.5 px-4 font-bold">Giờ Mở Cửa</th>
-                    <th className="py-3.5 px-4 font-bold">Người Mở Cửa</th>
-                    <th className="py-3.5 px-4 font-bold">Phòng</th>
-                    <th className="py-3.5 px-4 font-bold">Cơ Sở</th>
+                    <th className="py-3.5 px-4 font-bold">Thời Gian</th>
+                    <th className="py-3.5 px-4 font-bold">Người Thực Hiện</th>
+                    <th className="py-3.5 px-4 font-bold">Phương Thức</th>
+                    <th className="py-3.5 px-4 font-bold">Kết Quả</th>
+                    <th className="py-3.5 px-4 font-bold">Cơ Sở / Phòng</th>
+                    <th className="py-3.5 px-4 font-bold">Chi Tiết / Lý Do</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200 text-xs">
                   {lichSu.map((ls) => {
                     const isNew = newLogIds.includes(ls.MaLS);
+                    const isFailed = ls.KetQua === "ThatBai";
                     const { dateLabel, timeLabel } = extractScanDateAndTime(ls);
                     return (
                       <tr
                         key={ls.MaLS}
                         className={`transition-colors duration-700 ${
-                          isNew ? "bg-emerald-50" : "hover:bg-slate-50/80"
+                          isNew
+                            ? "bg-emerald-50"
+                            : isFailed
+                              ? "bg-rose-50/40 hover:bg-rose-50/70"
+                              : "hover:bg-slate-50/80"
                         }`}
                       >
-                        <td className="py-3.5 px-4 font-semibold">
-                          {dateLabel}
-                        </td>
-                        <td className="py-3.5 px-4 font-mono font-bold text-teal-700">
-                          {timeLabel}
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="font-mono font-bold text-teal-700">
+                            {timeLabel}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {dateLabel}
+                          </div>
                         </td>
                         <td className="py-3.5 px-4 font-bold text-slate-900">
                           {ls.HoTen}
                         </td>
-                        <td className="py-3.5 px-4">{ls.TenPhong || "—"}</td>
-                        <td className="py-3.5 px-4 text-slate-600">
-                          {ls.TenKhu || "—"}
+                        <td className="py-3.5 px-4">
+                          {renderMethodBadge(ls.PhuongThuc)}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          {renderResultBadge(ls.KetQua)}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="font-semibold text-slate-800">
+                            {ls.TenKhu || "—"}
+                          </div>
+                          <div className="text-[11px] text-slate-500">
+                            {ls.TenPhong || "—"}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 text-slate-600 max-w-xs">
+                          {ls.LyDo || "—"}
                         </td>
                       </tr>
                     );
