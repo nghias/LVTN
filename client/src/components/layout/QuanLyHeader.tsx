@@ -36,6 +36,7 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
     {
       groupLabel: 'Không gian & Phòng',
       items: [
+        { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
         { label: 'Quản lý cơ sở', href: '/chuTro/khuTro' },
         { label: 'Phòng trọ', href: '/chuTro/phongTro' },
         { label: 'Tiện ích phòng', href: '/chuTro/tienIch' },
@@ -48,7 +49,6 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
         { label: 'Khách thuê', href: '/chuTro/khachThue' },
         { label: 'Hợp đồng', href: '/chuTro/hopDong' },
         { label: 'Tạm trú', href: '/chuTro/tamTru' },
-        { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
       ],
     },
     {
@@ -65,6 +65,7 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
   // Danh sách đầy đủ hiển thị trên giao diện Điện thoại (14 mục = 7 hàng x 2 cột, đồng bộ V2-Clean)
   const allMobileNavItems: NavItem[] = [
     { label: 'Thống kê', href: '/chuTro/thongKe' },
+    { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
     { label: 'Quản lý cơ sở', href: '/chuTro/khuTro' },
     { label: 'Phòng trọ', href: '/chuTro/phongTro' },
     { label: 'Tiện ích', href: '/chuTro/tienIch' },
@@ -72,7 +73,6 @@ export default function QuanLyHeader({ user }: QuanLyHeaderProps) {
     { label: 'Khách thuê', href: '/chuTro/khachThue' },
     { label: 'Hợp đồng', href: '/chuTro/hopDong' },
     { label: 'Tạm trú', href: '/chuTro/tamTru' },
-    { label: 'Quản lý ra vào', href: '/chuTro/theRaVao' },
     { label: 'Phí dịch vụ', href: '/chuTro/phiDichVu' },
     { label: 'Điện nước', href: '/chuTro/dienNuoc' },
     { label: 'Hóa đơn', href: '/chuTro/hoaDon' },
