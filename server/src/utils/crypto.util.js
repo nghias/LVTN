@@ -23,7 +23,7 @@ const getAesSecretKey = () => {
     .substring(0, 32);
 };
 
-// Kiểm tra chuỗi đã ở định dạng bản mã AES-256-CBC (32 hex IV : bội số 32 hex cipher)
+// Kiểm tra chuỗi đã ở định dạng bản mã AES-256-CBC
 const isAesEncrypted = (value) => {
   if (typeof value !== 'string') return false;
   const trimmed = value.trim();
