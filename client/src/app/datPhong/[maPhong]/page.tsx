@@ -50,10 +50,12 @@ const MIN_LEAD_MINUTES = 30;
 const MAX_VISIT_DAYS = 7;
 const MAX_NOTE_LENGTH = 300;
 
-const VIETNAM_NAME_REGEX = /^[a-zA-ZÀ-ỹ\s]+$/;
+// Regex kiểm tra Họ tên (tiếng Việt có dấu), SĐT di động VN và Email
+const VIETNAM_NAME_REGEX = /^[\p{L}\s]+$/u;
 const VIETNAM_PHONE_REGEX =
   /^(0|\+84)(3[2-9]|5[25689]|7[06-9]|8[1-9]|9[0-9])[0-9]{7}$/;
-const EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+const EMAIL_REGEX =
+  /^(?!.*\.\.)[a-zA-Z0-9._%+-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}$/;
 
 // Danh sách tên miền phổ biến & bản đồ các lỗi gõ nhầm thường gặp
 const COMMON_EMAIL_DOMAINS = [
@@ -151,7 +153,6 @@ const getEmailDomainSuggestion = (
     };
   }
 
-  // So khớp gần đúng (lệch 1-2 ký tự) với các tên miền phổ biến
   if (domain.length >= 6) {
     let bestDomain: string | null = null;
     let bestDist = Infinity;
@@ -240,7 +241,6 @@ type FieldName =
   | 'hoTenKhach'
   | 'sdt'
   | 'email'
-  | 'confirmEmail'
   | 'ngayHenXem'
   | 'ghiChu';
 type FieldErrors = Partial<Record<FieldName, string>>;
@@ -261,8 +261,6 @@ export default function DatPhongPage() {
   const [hoTenKhach, setHoTenKhach] = useState('');
   const [sdt, setSdt] = useState('');
   const [email, setEmail] = useState('');
-  const [confirmEmail, setConfirmEmail] = useState('');
-  const [pasteBlockedNotice, setPasteBlockedNotice] = useState(false);
   const [ngayHen, setNgayHen] = useState('');
   const [gioHen, setGioHen] = useState('09:00');
   const [ghiChu, setGhiChu] = useState('');
@@ -274,7 +272,6 @@ export default function DatPhongPage() {
     hoTenKhach: useRef<HTMLInputElement>(null),
     sdt: useRef<HTMLInputElement>(null),
     email: useRef<HTMLInputElement>(null),
-    confirmEmail: useRef<HTMLInputElement>(null),
     ngayHenXem: useRef<HTMLInputElement>(null),
     ghiChu: useRef<HTMLTextAreaElement>(null),
   };
@@ -324,16 +321,6 @@ export default function DatPhongPage() {
     [email]
   );
 
-  const isEmailMatched = useMemo(() => {
-    const cleanEmail = email.trim().toLowerCase();
-    const cleanConfirm = confirmEmail.trim().toLowerCase();
-    return (
-      Boolean(cleanEmail) &&
-      EMAIL_REGEX.test(cleanEmail) &&
-      cleanEmail === cleanConfirm
-    );
-  }, [email, confirmEmail]);
-
   const { minVisitDate, maxVisitDate } = useMemo(() => {
     if (!now) return { minVisitDate: '', maxVisitDate: '' };
 
@@ -371,7 +358,6 @@ export default function DatPhongPage() {
       hoTenKhach?: string;
       sdt?: string;
       email?: string;
-      confirmEmail?: string;
       ngayHen?: string;
       gioHen?: string;
       ghiChu?: string;
@@ -380,7 +366,6 @@ export default function DatPhongPage() {
     const valHoTen = overrides?.hoTenKhach ?? hoTenKhach;
     const valSdt = overrides?.sdt ?? sdt;
     const valEmail = overrides?.email ?? email;
-    const valConfirmEmail = overrides?.confirmEmail ?? confirmEmail;
     const valNgay = overrides?.ngayHen ?? ngayHen;
     const valGio = overrides?.gioHen ?? gioHen;
     const valGhiChu = overrides?.ghiChu ?? ghiChu;
@@ -415,18 +400,6 @@ export default function DatPhongPage() {
         if (cleaned.length > 150) return 'Email không được vượt quá 150 ký tự.';
         if (/\s/.test(cleaned) || !EMAIL_REGEX.test(cleaned)) {
           return 'Định dạng Email không hợp lệ (VD: nguyenvana@gmail.com).';
-        }
-        return undefined;
-      }
-
-      case 'confirmEmail': {
-        const cleanedConfirm = valConfirmEmail.trim().toLowerCase();
-        const cleanedEmail = valEmail.trim().toLowerCase();
-        if (!cleanedConfirm) {
-          return 'Vui lòng nhập lại Email để xác nhận chính xác.';
-        }
-        if (cleanedConfirm !== cleanedEmail) {
-          return 'Email xác nhận không khớp với Email nhận hóa đơn phía trên.';
         }
         return undefined;
       }
@@ -497,14 +470,6 @@ export default function DatPhongPage() {
     setErrors((prev) => ({
       ...prev,
       email: validateField('email', { email: suggestedEmail }),
-      ...(touched.confirmEmail || confirmEmail
-        ? {
-            confirmEmail: validateField('confirmEmail', {
-              email: suggestedEmail,
-              confirmEmail,
-            }),
-          }
-        : {}),
     }));
   };
 
@@ -560,7 +525,6 @@ export default function DatPhongPage() {
       'hoTenKhach',
       'sdt',
       'email',
-      'confirmEmail',
       'ngayHenXem',
       'ghiChu',
     ];
@@ -731,7 +695,7 @@ export default function DatPhongPage() {
                   Phòng chỉ được khóa giữ chỗ sau khi chuyển đủ đúng số tiền cọc
                   (mã QR có hiệu lực trong <b>15 phút</b>). Bạn có thể chọn ngày hẹn xem phòng
                   trong vòng <b>tối đa {MAX_VISIT_DAYS} ngày</b> kể từ ngày đặt cọc; khi đến xem
-                  đúng hẹn, quản lý sẽ <b>hoàn lại tiền cọc</b>
+                  đúng hẹn, quản lý sẽ <b>hoàn lại tiền cọc</b>.
                 </div>
 
                 {submitError && (
@@ -827,7 +791,7 @@ export default function DatPhongPage() {
                   </div>
                 </div>
 
-                {/* Khối cảnh báo tầm quan trọng của Email + 2 ô nhập & xác nhận Email */}
+                {/* Khối cảnh báo tầm quan trọng của Email + 1 ô nhập Email */}
                 <div className="rounded-2xl border border-amber-300 bg-amber-50/60 p-4 space-y-3">
                   <div
                     role="note"
@@ -837,163 +801,83 @@ export default function DatPhongPage() {
                       !
                     </span>
                     <p>
-                      <b className="text-amber-950">
-                         Vui lòng nhập đúng email:
-                      </b>{' '}
-                      Để nhận được <b>Biên lai đặt cọc</b>, <b>Mã tra cứu</b>,
+                      <b className="text-amber-950">Vui lòng nhập đúng email:</b>{' '}
+                      Để nhận được <b>Biên lai đặt cọc</b> và <b>Mã tra cứu</b>.
                       Nhập sai Email có thể khiến bạn không nhận được hóa đơn đối soát.
                     </p>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label
-                        htmlFor="email"
-                        className="block text-xs font-bold text-slate-700 mb-1"
-                      >
-                        Email nhận hóa đơn <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        ref={fieldRefs.email}
-                        id="email"
-                        type="email"
-                        maxLength={150}
-                        autoComplete="email"
-                        spellCheck={false}
-                        placeholder="ban@gmail.com"
-                        value={email}
-                        aria-invalid={Boolean(touched.email && errors.email)}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setEmail(val);
-                          setSubmitError(null);
-                          if (touched.email) {
-                            setErrors((prev) => ({
-                              ...prev,
-                              email: validateField('email', { email: val }),
-                            }));
-                          }
-                          if (touched.confirmEmail || confirmEmail) {
-                            setErrors((prev) => ({
-                              ...prev,
-                              confirmEmail: validateField('confirmEmail', {
-                                email: val,
-                                confirmEmail,
-                              }),
-                            }));
-                          }
-                        }}
-                        onBlur={() => handleBlur('email')}
-                        className={getInputClass(
-                          Boolean(touched.email && errors.email),
-                          'bg-white'
-                        )}
-                      />
-
-                      {touched.email && errors.email && (
-                        <p className="mt-1 text-xs font-medium text-rose-600">
-                          {errors.email}
-                        </p>
+                  <div>
+                    <label
+                      htmlFor="email"
+                      className="block text-xs font-bold text-slate-700 mb-1"
+                    >
+                      Email nhận hóa đơn <span className="text-rose-500">*</span>
+                    </label>
+                    <input
+                      ref={fieldRefs.email}
+                      id="email"
+                      type="email"
+                      maxLength={150}
+                      autoComplete="email"
+                      spellCheck={false}
+                      placeholder="ban@gmail.com"
+                      value={email}
+                      aria-invalid={Boolean(touched.email && errors.email)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEmail(val);
+                        setSubmitError(null);
+                        if (touched.email) {
+                          setErrors((prev) => ({
+                            ...prev,
+                            email: validateField('email', { email: val }),
+                          }));
+                        }
+                      }}
+                      onBlur={() => handleBlur('email')}
+                      className={getInputClass(
+                        Boolean(touched.email && errors.email),
+                        'bg-white'
                       )}
+                    />
 
-                      {/* Cảnh báo gõ nhầm tên miền Email */}
-                      {emailDomainSuggestion && (
-                        <div
-                          role="alert"
-                          className="mt-2 rounded-xl border border-amber-400 bg-white px-3 py-2 text-xs text-amber-950 shadow-2xs space-y-1.5"
+                    {touched.email && errors.email && (
+                      <p className="mt-1 text-xs font-medium text-rose-600">
+                        {errors.email}
+                      </p>
+                    )}
+
+                    {/* Cảnh báo gõ nhầm tên miền Email */}
+                    {emailDomainSuggestion && (
+                      <div
+                        role="alert"
+                        className="mt-2 rounded-xl border border-amber-400 bg-white px-3 py-2 text-xs text-amber-950 shadow-2xs space-y-1.5"
+                      >
+                        <p className="leading-snug">
+                          Có vẻ bạn gõ nhầm tên miền{' '}
+                          <b className="text-rose-600">
+                            @{emailDomainSuggestion.typedDomain}
+                          </b>
+                          . Ý bạn là{' '}
+                          <b className="text-teal-700 break-all">
+                            {emailDomainSuggestion.suggestedEmail}
+                          </b>
+                          ?
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleApplyEmailSuggestion(
+                              emailDomainSuggestion.suggestedEmail
+                            )
+                          }
+                          className="inline-flex items-center rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 cursor-pointer transition"
                         >
-                          <p className="leading-snug">
-                            Có vẻ bạn gõ nhầm tên miền{' '}
-                            <b className="text-rose-600">
-                              @{emailDomainSuggestion.typedDomain}
-                            </b>
-                            . Ý bạn là{' '}
-                            <b className="text-teal-700 break-all">
-                              {emailDomainSuggestion.suggestedEmail}
-                            </b>
-                            ?
-                          </p>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleApplyEmailSuggestion(
-                                emailDomainSuggestion.suggestedEmail
-                              )
-                            }
-                            className="inline-flex items-center rounded-lg bg-[#00FFCC] hover:bg-[#00e6b8] border border-teal-300 px-2.5 py-1 text-[11px] font-bold text-slate-900 cursor-pointer transition"
-                          >
-                            Sửa thành {emailDomainSuggestion.suggestedEmail}
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    <div>
-                      <label
-                        htmlFor="confirmEmail"
-                        className="block text-xs font-bold text-slate-700 mb-1"
-                      >
-                        Xác nhận lại Email <span className="text-rose-500">*</span>
-                      </label>
-                      <input
-                        ref={fieldRefs.confirmEmail}
-                        id="confirmEmail"
-                        type="email"
-                        maxLength={150}
-                        autoComplete="off"
-                        spellCheck={false}
-                        placeholder="Nhập lại đúng địa chỉ Email bên trái"
-                        value={confirmEmail}
-                        aria-invalid={Boolean(
-                          touched.confirmEmail && errors.confirmEmail
-                        )}
-                        onPaste={(e) => {
-                          e.preventDefault();
-                          setPasteBlockedNotice(true);
-                        }}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setConfirmEmail(val);
-                          setPasteBlockedNotice(false);
-                          setSubmitError(null);
-                          if (touched.confirmEmail || val.length > 0) {
-                            setTouched((prev) => ({
-                              ...prev,
-                              confirmEmail: true,
-                            }));
-                            setErrors((prev) => ({
-                              ...prev,
-                              confirmEmail: validateField('confirmEmail', {
-                                confirmEmail: val,
-                              }),
-                            }));
-                          }
-                        }}
-                        onBlur={() => handleBlur('confirmEmail')}
-                        className={getInputClass(
-                          Boolean(touched.confirmEmail && errors.confirmEmail),
-                          'bg-white'
-                        )}
-                      />
-
-                      {touched.confirmEmail && errors.confirmEmail ? (
-                        <p className="mt-1 text-xs font-medium text-rose-600">
-                          {errors.confirmEmail}
-                        </p>
-                      ) : pasteBlockedNotice ? (
-                        <p className="mt-1 text-[11px] font-semibold text-amber-800">
-                          Vui lòng tự gõ lại địa chỉ Email (không sao chép/dán) để tránh sai chính tả.
-                        </p>
-                      ) : isEmailMatched ? (
-                        <p className="mt-1 text-[11px] font-bold text-emerald-700">
-                          ✓ Địa chỉ Email xác nhận đã khớp.
-                        </p>
-                      ) : (
-                        <p className="mt-1 text-[11px] text-slate-500">
-                          Tự gõ lại Email một lần nữa để đảm bảo nhận đúng hóa đơn.
-                        </p>
-                      )}
-                    </div>
+                          Sửa thành {emailDomainSuggestion.suggestedEmail}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 
