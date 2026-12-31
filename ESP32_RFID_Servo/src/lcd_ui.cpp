@@ -218,7 +218,7 @@ static void renderLcdFrame() {
     int hh = 0, mm = 0;
     if (getVietnamHourMin(hh, mm)) {
       char buf[17];
-      snprintf(buf, sizeof(buf), "GIOI NGHIEM %02d:%02d", hh, mm);
+      snprintf(buf, sizeof(buf), "G NGHIEM %02d:%02d", hh, mm);
       l1 = String(buf);
     } else {
       l1 = "GIO GIOI NGHIEM";
